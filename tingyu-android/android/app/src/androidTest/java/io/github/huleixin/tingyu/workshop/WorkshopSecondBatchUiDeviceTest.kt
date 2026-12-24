@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The driver only reads state and writes sanitized receipts, leaving installation/selection to UI input. */
 @RunWith(AndroidJUnit4::class)
 class WorkshopSecondBatchUiDeviceTest {
-    @Test fun actualMainActivityWorkshopUi() {
+    @Test fun actualMainActivityWorkshopUi() = kotlinx.coroutines.runBlocking {
         val inst=InstrumentationRegistry.getInstrumentation()
         val ctx=inst.targetContext
         val args=InstrumentationRegistry.getArguments()
@@ -57,7 +57,7 @@ class WorkshopSecondBatchUiDeviceTest {
             try {
                 fun manifestRows(rows:JSONArray?):List<JSONObject> =
                     (0 until (rows?.length()?:0)).mapNotNull{idx->rows?.optJSONObject(idx)?.optJSONObject("manifest")}
-                fun status():JSONObject {
+                suspend fun status():JSONObject {
                     val s=store.state.value
                     val catalog=manifestRows(s.optJSONArray("catalogEntries"))
                     val installed=manifestRows(s.optJSONArray("installed"))

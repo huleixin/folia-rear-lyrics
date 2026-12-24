@@ -106,7 +106,7 @@ class WorkshopStableTransportTest {
                 assertEquals("Bearer fixture-ticket",req.header("Authorization"));builder.code(200).body(bytes.toResponseBody()).build()
             }
         }.build()
-        val transport=WorkshopStableTransport(context,listOf(host),{now},client,previewCatalog=true)
+        val transport=WorkshopStableTransport(context,listOf(host),{now},client,previewCatalog=true,betaAuthStore=beta)
         fun row(id:String,url:String)=WorkshopEntry(WorkshopManifest(JSONObject(),id,1,"pro",setOf("front","rear"),true,2),url,bytes.size,bytes.sha256())
         val old=row("ext:cloudy.huanjing",base+"stable/packages/ext%3Acloudy.huanjing/1")
         val fresh=row("ext:tingyu.hz52",base+"mobile-preview-v1/packages/ext%3Atingyu.hz52/1")

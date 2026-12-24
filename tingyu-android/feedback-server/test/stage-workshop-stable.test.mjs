@@ -40,7 +40,7 @@ async function createSignedDevice(installId) {
         async signReq(path, bodyObj, deviceToken) {
             const raw = JSON.stringify({ ...bodyObj, installId });
             const ts = Date.now();
-            const nonce = `n_${Math.random().toString(36).slice(2, 14)}`;
+            const nonce = randomUUID().replace(/-/g, "");
             const bodySha = await hash(raw);
             const canonical = `POST|${path}|${installId}|${ts}|${nonce}|${bodySha}`;
             return new Request(`https://feedback.20262000.xyz${path}`, {

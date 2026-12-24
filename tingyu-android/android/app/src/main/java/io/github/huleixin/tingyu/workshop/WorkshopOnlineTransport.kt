@@ -18,7 +18,7 @@ internal class WorkshopSourceReceipt(val releaseId:String,val apkSha256:String,v
 /** Finite protected theme ABI; immutable manifest and route must agree exactly. */
 internal object ProtectedThemeVersionPolicy {
     fun minimum(version:String):Long?=when(version){"1.2.26"->588L;"1.2.27"->590L;"1.2.28"->595L;"1.2.29"->601L;else->null}
-    fun accepts(version:String,buildId:String,min:Long,proofVersion:Long):Boolean = minimum(version)==min&&proofVersion>=min&&buildId.matches(Regex("tingyu-theme-"+Regex.escape(version)+"-[0-9a-f]{12}-maml"))
+    fun accepts(version:String,buildId:String,min:Long,proofVersion:Long):Boolean = minimum(version)==min&&proofVersion>=min&&buildId.matches(Regex("tingyu-theme-"+Regex.escape(version)+"-[0-9a-f]{12}-maml"))&&(version!="1.2.29"||buildId=="tingyu-theme-1.2.29-8ca66410523f-maml")
 }
 internal class WorkshopGrantToken(val value:String,val expiresAtMs:Long)
 internal class WorkshopGrantSession(
@@ -247,6 +247,7 @@ internal class WorkshopStableTransport(
         .connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).callTimeout(30,TimeUnit.SECONDS).build(),
     private val ticketProvider:((String,WorkshopEntry,()->Boolean)->String)?=null,
     private val previewCatalog:Boolean=false,
+    private val betaAuthStore:io.github.huleixin.tingyu.update.BetaAuthStore=io.github.huleixin.tingyu.update.BetaAuthStore(context.applicationContext),
 ):WorkshopTransport {
     private val stablePrefix="/api/stage-workshop/stable/"
     private val previewPrefix="/api/stage-workshop/mobile-preview-v1/"
@@ -351,7 +352,7 @@ internal class WorkshopStableTransport(
             val ent=io.github.huleixin.tingyu.pro.ProAuthStore(context.applicationContext).loadEntitlement()
             if(ent.deviceToken.isBlank()||!workshopProEntitled(ent,clock()))"not_entitled"
             else if(entry.id in WORKSHOP_SECOND_BATCH_RENDERERS&&
-                (!previewCatalog||io.github.huleixin.tingyu.update.BetaAuthStore(context.applicationContext).loadAuthorization()?.isCurrentlyValid()!=true))"beta_authorization_required"
+                (!previewCatalog||betaAuthStore.loadAuthorization()?.isCurrentlyValid()!=true))"beta_authorization_required"
             else null
         }else null
 
@@ -373,7 +374,7 @@ internal class WorkshopStableTransport(
         demand(record.deviceToken.isNotBlank()&&workshopProEntitled(record,clock()),"not_entitled")
         val installId=store.getOrCreateProInstallId()
         val path="${pathPrefix}pro-ticket"
-        val betaStore=if(pathPrefix==previewPrefix)io.github.huleixin.tingyu.update.BetaAuthStore(context.applicationContext)else null
+        val betaStore=if(pathPrefix==previewPrefix)betaAuthStore else null
         val beta=betaStore?.loadAuthorization()
         if(pathPrefix==previewPrefix)demand(beta?.isCurrentlyValid()==true,"beta_authorization_required")
         val betaInstallId=betaStore?.getOrCreateBetaInstallId()
