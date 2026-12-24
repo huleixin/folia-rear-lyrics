@@ -60,7 +60,7 @@ internal object WorkshopInstrumentationFixture {
     /** Isolated Android instrumentation process injects dependencies via reflection solely in androidTest.
      * The production singleton factory exposes no test switch or public injection path.
      * Persist test ledger in distinct instrumentation-only private directory; never production ledger. */
-    fun install(instrumentation:Instrumentation=InstrumentationRegistry.getInstrumentation(),entitled:()->Boolean={false},reopenSecondBatch:Boolean=false):Session {
+    fun install(instrumentation:Instrumentation=InstrumentationRegistry.getInstrumentation(),reopenSecondBatch:Boolean=false,entitled:()->Boolean={false}):Session {
         val args=InstrumentationRegistry.getArguments()
         val key=args.getString("workshopPublicKey")?:error("Pass public key as instrumentation argument")
         val url=args.getString("workshopCatalogUrl")?:error("Pass isolated emulator endpoint")
