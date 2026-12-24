@@ -31,6 +31,7 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /** Recreate a signed native ledger with a simulated app-owned native track identity, no MainActivity
@@ -57,6 +58,7 @@ class WorkshopRearColdBootDeviceTest {
         var presentation:Presentation?=null
         val grant=AtomicBoolean(true)
         val authPending=AtomicBoolean(false)
+        val coldTransportAttempts=AtomicInteger(0)
         val ledgerRead=CountDownLatch(1)
         val allowRestore=CountDownLatch(1)
         val timeline=Collections.synchronizedList(mutableListOf<JSONObject>())
@@ -136,7 +138,7 @@ class WorkshopRearColdBootDeviceTest {
             UnifiedLyricsStore.get(context).put("qa-cold-native-song","ok",JSONObject().put("lyric","[00:00.00]QA COLD FRAME ALPHA\n[00:12.00]QA COLD FRAME BRAVO\n").toString(),false,false,"test","test",false,"default")
             RearNativeTrack.onPlayback(false,1600)
             if(delayAuthorization){grant.set(false);authPending.set(true);record(JSONObject().put("type","authorization-read-pending"))}
-            WorkshopInstrumentationFixture.install(inst,entitled={grant.get()},reopenSecondBatch=true,testEntitlementReadPending=if(delayAuthorization)({authPending.get()})else null,beforeLedgerRead={
+            WorkshopInstrumentationFixture.install(inst,entitled={grant.get()},reopenSecondBatch=true,coldTransportAttempt={kind->coldTransportAttempts.incrementAndGet();record(JSONObject().put("type","forbidden-cold-transport").put("kind",kind))},testEntitlementReadPending=if(delayAuthorization)({authPending.get()})else null,beforeLedgerRead={
                 record(JSONObject().put("type","ledger-read-start"));ledgerRead.countDown()
                 if(!delayAuthorization)check(allowRestore.await(60,TimeUnit.SECONDS)){"timed out at controlled local restore fence"}
             }).use{s->
@@ -218,16 +220,17 @@ class WorkshopRearColdBootDeviceTest {
                 s.store.clear("rear")
                 assertNull(WorkshopRearAutomation.resolve(context,null).descriptor)
                 val finalBrowser=browserEvents()
-                report.writeText(JSONObject().put("scope","actual Android app-owned virtual-display WebView, signed isolated ledger delayed reopen, simulated paused native identity, authored synthetic timing, no audio/physical host/MainActivity").put("firstCanvasOpaque",true).put("revocationCleared",true).put("ordinaryClear",true).put("delay",if(delayAuthorization)"local-authorization" else "local-signed-ledger").put("restoreReleasedWallMs",restoredAt).put("pendingPacketBeforeRelease",pendingPacket).put("firstActualContent",firstContent?:JSONObject.NULL).put("prematureBuiltinFrames",JSONArray(premature)).put("browserBeforeRevocation",browser).put("browserAfterRevocation",finalBrowser).put("nativeTimeline",synchronized(timeline){JSONArray(timeline)}).toString(2))
+                report.writeText(JSONObject().put("scope","actual Android app-owned virtual-display WebView, signed isolated ledger delayed reopen, simulated paused native identity, authored synthetic timing, no audio/physical host/MainActivity").put("firstCanvasOpaque",true).put("revocationCleared",true).put("ordinaryClear",true).put("offlineReopen",true).put("catalogOrPackageTransportAttempts",coldTransportAttempts.get()).put("delay",if(delayAuthorization)"local-authorization" else "local-signed-ledger").put("restoreReleasedWallMs",restoredAt).put("pendingPacketBeforeRelease",pendingPacket).put("firstActualContent",firstContent?:JSONObject.NULL).put("prematureBuiltinFrames",JSONArray(premature)).put("browserBeforeRevocation",browser).put("browserAfterRevocation",finalBrowser).put("nativeTimeline",synchronized(timeline){JSONArray(timeline)}).toString(2))
                 assertNotNull("first actual stage content missing; no pass on blank output",firstContent)
                 assertEquals("first actual lyric-bearing content must be the stored workshop; see report", "workshop",firstContent?.optString("content"))
                 assertEquals(id,firstContent?.optString("workshop"))
                 assertTrue("built-in content flickered before workshop; see timeline",premature.isEmpty())
                 assertTrue("initial native state must explicitly communicate pending restore",pendingPacket)
+                assertEquals("cold restore must not request catalog/package, even if denied internally",0,coldTransportAttempts.get())
             }
         }finally{
             allowRestore.countDown()
-            if(!report.exists()){runCatching{if(web!=null)browser=browserEvents()};report.writeText(JSONObject().put("scope","partial cold test evidence; no pass inferred").put("browser",browser).put("nativeTimeline",synchronized(timeline){JSONArray(timeline)}).toString(2))}
+            if(!report.exists()){runCatching{if(web!=null)browser=browserEvents()};report.writeText(JSONObject().put("scope","partial cold test evidence; no pass inferred").put("offlineReopen",true).put("catalogOrPackageTransportAttempts",coldTransportAttempts.get()).put("browser",browser).put("nativeTimeline",synchronized(timeline){JSONArray(timeline)}).toString(2))}
             RearNativeTrack.clear()
             inst.runOnMainSync{presentation?.dismiss();web?.destroy();display?.release();reader?.close()}
             synchronized(RearLyricsState::class.java){fields.forEachIndexed{i,f->f.set(null,previous[i])}}

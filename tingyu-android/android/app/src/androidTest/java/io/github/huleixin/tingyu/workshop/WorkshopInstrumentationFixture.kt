@@ -60,7 +60,7 @@ internal object WorkshopInstrumentationFixture {
     /** Isolated Android instrumentation process injects dependencies via reflection solely in androidTest.
      * The production singleton factory exposes no test switch or public injection path.
      * Persist test ledger in distinct instrumentation-only private directory; never production ledger. */
-    fun install(instrumentation:Instrumentation=InstrumentationRegistry.getInstrumentation(),reopenSecondBatch:Boolean=false,beforeLedgerRead:(()->Unit)?=null,testEntitlementReadPending:(()->Boolean)?=null,entitled:()->Boolean={false}):Session {
+    fun install(instrumentation:Instrumentation=InstrumentationRegistry.getInstrumentation(),reopenSecondBatch:Boolean=false,beforeLedgerRead:(()->Unit)?=null,testEntitlementReadPending:(()->Boolean)?=null,coldTransportAttempt:((String)->Unit)?=null,entitled:()->Boolean={false}):Session {
         val args=InstrumentationRegistry.getArguments()
         val key=args.getString("workshopPublicKey")?:error("Pass public key as instrumentation argument")
         val url=args.getString("workshopCatalogUrl")?:error("Pass isolated emulator endpoint")
@@ -76,14 +76,17 @@ internal object WorkshopInstrumentationFixture {
         val offline=args.getString("workshopOfflineFixture")=="1"
         check(!offline||second) // This test-only path supplies already signed exact bytes; it never grants rights.
         val offlineRoot=File(instrumentation.targetContext.filesDir,"qa-workshop-offline-v1")
+        val coldOffline=reopenSecondBatch&&(beforeLedgerRead!=null||testEntitlementReadPending!=null)
+        check(coldTransportAttempt==null||coldOffline)
+        fun refuseColdFetch(kind:String){if(coldOffline){coldTransportAttempt?.invoke(kind);throw IllegalStateException("Cold ledger must restore without catalog/package transport: $kind")}}
         val transport=object:WorkshopTransport{
-            override fun getCatalog(canceled:()->Boolean)=if(offline){
+            override fun getCatalog(canceled:()->Boolean):ByteArray{refuseColdFetch("catalog");return if(offline){
                 check(!canceled());File(offlineRoot,"catalog.json").inputStream().use{it.bounded(WORKSHOP_CATALOG_LIMIT)}
-            } else get(url,WORKSHOP_CATALOG_LIMIT,null,canceled,{},port)
-            override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit)=if(offline){
+            } else get(url,WORKSHOP_CATALOG_LIMIT,null,canceled,{},port)}
+            override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit):ByteArray{refuseColdFetch("package");return if(offline){
                 check(!canceled()&&entry.id in setOf("ext:tingyu.hz52","ext:tingyu.iron-time","ext:tingyu.word-tide","ext:tingyu.vinyl")&&entry.version==(if(fidelity)2 else 1))
                 File(offlineRoot,entry.id.substringAfterLast('.')+".zip").inputStream().use{it.bounded(entry.size)}.also{progress(it.size)}
-            } else get(entry.url,entry.size,if(entry.manifest.access=="pro")bearer else null,canceled,progress,port)
+            } else get(entry.url,entry.size,if(entry.manifest.access=="pro")bearer else null,canceled,progress,port)}
         }
         val run=if(second)(args.getString("workshopFixtureRun")?:error("Provide unique second batch QA run")).also{check(it.matches(Regex("[A-Za-z0-9_-]{1,32}")))}else ""
         val root=File(instrumentation.targetContext.noBackupFilesDir,when(fixtureScope){"second-batch-v1","second-batch-v2"->"isolated-workshop-$fixtureScope-ledger-$run";"four-exact-release-bytes"->"isolated-workshop-four-exact-release-bytes-ledger";"four-preview-v2"->"isolated-workshop-four-preview-v2-ledger";"four-v2"->"isolated-workshop-four-v2-ledger";"sweet-v2"->"isolated-workshop-sweet-v2-ledger";else->"isolated-workshop-instrumentation-ledger"})
