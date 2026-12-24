@@ -5,7 +5,7 @@ import type { RearUploadedFont } from './rearLyricsFont';
 
 // src/services/rearStateRelay.ts
 // One native state read feeds both same-origin rear documents; only the intended iframe may subscribe.
-export type RearStateSnapshot = { revision: number; workshopRearStage?:unknown; stageProSelection?: import('../types/rearStagePro').RearStageProSelection|null; track?: RearNativeTrack|null; owner?: RearNativeTrack; config?: ObsBrowserSourceConfig; uploadedFont?: RearUploadedFont | null; clock?: RearLyricsClock; audio?: ObsBrowserSourceAudio };
+export type RearStateSnapshot = { revision: number; workshopRearStage?:unknown; workshopRearPending?:boolean; stageProSelection?: import('../types/rearStagePro').RearStageProSelection|null; track?: RearNativeTrack|null; owner?: RearNativeTrack; config?: ObsBrowserSourceConfig; uploadedFont?: RearUploadedFont | null; clock?: RearLyricsClock; audio?: ObsBrowserSourceAudio };
 const SUBSCRIBE = 'tingyu-rear-state-subscribe', UNSUBSCRIBE = 'tingyu-rear-state-unsubscribe', STATE = 'tingyu-rear-state', READY = 'tingyu-rear-relay-ready';
 export type RearSnapshotReceiver = (snapshot: (value: RearStateSnapshot) => void, connected: (value: boolean) => void) => () => void;
 
@@ -39,7 +39,7 @@ export function createRearStateRelay(frame: () => Window | null | undefined, hos
             if (disposed) return;
             // Retain only semantics for subscribers. Live duplicates still forward their clock,
             // but cannot replay a beat through an iframe that lost its local sequence watermark.
-            latest = { ...latest, ...withoutPulse(snapshot), workshopRearStage:snapshot.workshopRearStage??null };
+            latest = { ...latest, ...withoutPulse(snapshot), workshopRearStage:snapshot.workshopRearStage??null, workshopRearPending:snapshot.workshopRearPending===true };
             const receipt = snapshot.stageProSelection;
             const sequence = receipt?.music?.sequence;
             const identity = receipt && JSON.stringify([receipt.trackId, receipt.epoch, receipt.outputSessionId, receipt.generation]);

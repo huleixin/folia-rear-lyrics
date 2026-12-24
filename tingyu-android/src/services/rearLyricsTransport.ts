@@ -112,7 +112,7 @@ export function createRearLyricsTransport(onClock: (clock: ObsBrowserSourceClock
         let activeTrack: RearNativeTrack | null = null,renderedOwner:RearNativeTrack|null=null;
         let stageProSelection: RearStageProSelection | null = null;
         let stageProTrack: RearNativeTrack | null = null;
-        let rearWorkshopStage:RuntimeDescriptor|null=null;
+        let rearWorkshopStage:RuntimeDescriptor|null=null, workshopRearPending=false;
         let fixedRear:FixedRearReceipt|null=null,lastBuiltin:VisualizerMode='classic',fixedRevisionFloor=-1,fixedRevisionSession='';
         let appliedStageReceipt = "";
         let boundaryTimer = 0, boundaryKey = '', boundaryPending = false;
@@ -188,7 +188,7 @@ export function createRearLyricsTransport(onClock: (clock: ObsBrowserSourceClock
             lyricLines = lastConfig.lyrics?.lines.length ?? 0;
             const display = fixedRear?lastConfig:bindRearStagePro(lastConfig, stageProTrack, stageProSelection);
             // Never inherit a descriptor from the front/OBS config. Only the scoped native packet can supply one.
-            const projected = { ...display, rearWorkshopStage,
+            const projected = { ...display, rearWorkshopStage, workshopRearPending,
                 ...(boundaryPending && !options.onSnapshot ? {rearWaitingForStageDecision: true} : {}) };
             const local=bindFixedRearReceipt(projected,fixedRear);events.config(local); onConfig(local);
         };
@@ -326,10 +326,12 @@ export function createRearLyricsTransport(onClock: (clock: ObsBrowserSourceClock
                 const oldFixed=fixedRear;fixedRear=staleFixedRevision?null:projectFixedRearReceipt(snapshot,stageProTrack,authority.blocked,oldFixed);
                 const fixedChanged=oldFixed?.key!==fixedRear?.key;if(oldFixed!==fixedRear)revokeFixedRearReceipt(oldFixed);
                 // An absent or null native field is authoritative revocation/unsupported transport.
-                const previousWorkshop=JSON.stringify(rearWorkshopStage);
-                rearWorkshopStage=projectRearWorkshopDescriptor(snapshot.workshopRearStage,stageProTrack,
-                    typeof window!=='undefined' && window.location.origin==='https://rear.folia.local' && !authority.blocked);
-                const workshopChanged=JSON.stringify(rearWorkshopStage)!==previousWorkshop;
+                const previousWorkshop=JSON.stringify([rearWorkshopStage,workshopRearPending]);
+                const workshopOrigin=typeof window!=='undefined' && window.location?.origin==='https://rear.folia.local' && !authority.blocked;
+                workshopRearPending=workshopOrigin && snapshot.workshopRearPending===true;
+                rearWorkshopStage=projectRearWorkshopDescriptor(workshopRearPending?null:snapshot.workshopRearStage,stageProTrack,
+                    workshopOrigin);
+                const workshopChanged=JSON.stringify([rearWorkshopStage,workshopRearPending])!==previousWorkshop;
                 updateStageBoundary(candidate);
                 publishRearMusicFor(stageProSelection, candidate);
                 const stageReceipt = JSON.stringify([boundaryPending, stageProTrack?.epoch, stageProTrack?.outputSessionId,
@@ -452,7 +454,7 @@ export function createRearLyricsTransport(onClock: (clock: ObsBrowserSourceClock
         const receive = async (snapshot: RearStateSnapshot) => {
             if (closed || inactive()) return;
             // Coalesce clocks while a font loads, retaining any new configuration in that batch.
-            pending = { ...pending, ...snapshot, workshopRearStage:snapshot.workshopRearStage??null };
+            pending = { ...pending, ...snapshot, workshopRearStage:snapshot.workshopRearStage??null, workshopRearPending:snapshot.workshopRearPending===true };
             if (consuming) return;
             consuming = true;
             try { while (pending && !closed && !inactive()) { const next = pending; pending = null; await accept(next); } }
@@ -492,7 +494,7 @@ export function createRearLyricsTransport(onClock: (clock: ObsBrowserSourceClock
                 // The native track is part of the key: it is the one field that still moves while
                 // the foreground WebView is frozen, and skipping it would keep the old lyrics.
                 const key = JSON.stringify([snapshot.revision, snapshot.clock, snapshot.audio?.sentAtMs,
-                    snapshot.workshopRearStage,
+                    snapshot.workshopRearStage, snapshot.workshopRearPending===true,
                     snapshot.stageProSelection?.trackId, snapshot.stageProSelection?.epoch,
                     snapshot.stageProSelection?.outputSessionId, snapshot.stageProSelection?.stage,
                     snapshot.stageProSelection?.rhythm, snapshot.stageProSelection?.params, snapshot.stageProSelection?.generation,

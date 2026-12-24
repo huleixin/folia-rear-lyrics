@@ -58,7 +58,7 @@ final class RearLyricsWebClient extends WebViewClient {
             WorkshopRearAutomation.Receipt result = "rear.folia.local".equals(uri.getEncodedAuthority())
                 ? WorkshopRearAutomation.resolve(context, RearLyricsState.appOwnedRandomInput()) : null;
             return text("application/json", RearLyricsState.snapshotAppOwned(revision,
-                result == null ? null : result.getDescriptor(), result == null ? null : result.getBuiltin()));
+                result == null ? null : result.getDescriptor(), result == null ? null : result.getBuiltin(), result != null && result.getPending()));
         }
         // A single verified WOFF2 asset, only for the currently selected compatible rear stage.
         // No path access, arbitrary URL, installation, or mutable bridge is available here.

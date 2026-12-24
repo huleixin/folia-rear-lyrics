@@ -31,9 +31,10 @@ import { getRearSafeInset, getVisualizerSurface } from '../../utils/visualizerSu
 import { rearMachiInteractionAllowed } from '../rear/rearMachiInteraction';
 import type { WorkshopStageProps } from '../visualizer/workshop/WorkshopStageRenderer';
 const WorkshopStageRenderer=React.lazy(()=>import('../visualizer/workshop/WorkshopStageRenderer'));
-class WorkshopRearErrorBoundary extends React.Component<{fallback:React.ReactNode;children:React.ReactNode},{failed:boolean}> {
+class WorkshopRearErrorBoundary extends React.Component<{fallback:React.ReactNode;children:React.ReactNode;onError?:()=>void},{failed:boolean}> {
     state={failed:false};
     static getDerivedStateFromError(){return {failed:true};}
+    componentDidCatch(){this.props.onError?.();}
     render(){return this.state.failed?this.props.fallback:this.props.children;}
 }
 
@@ -219,22 +220,6 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
         };
     }, [audioPower, bass, lowMid, mid, spectrum, treble, vocal, transport]);
 
-    useEffect(() => {
-        if (!config || !onConfigured || !surfaceActive) return;
-        const confirm = () => {
-            // A lazy mode must have mounted its shell/canvas before the native display can report success.
-            if (surfaceRef.current?.querySelector('.font-sans, .font-serif, .font-mono, canvas')) {
-                observer.disconnect(); onConfigured();
-            }
-        };
-        // A hidden preparatory card may not receive rAF. This reports DOM preparation only;
-        // native visual-state + onDraw remain mandatory before taking ownership.
-        const observer = new MutationObserver(confirm);
-        if (surfaceRef.current) observer.observe(surfaceRef.current, {childList:true,subtree:true});
-        confirm();
-        return () => observer.disconnect();
-    }, [config, onConfigured, surfaceActive]);
-
     // At a track boundary the previous style can remain visible while the first candidate
     // renders. It still receives the current song using its own line layout (not the new style's).
     const linesForMode = useMemo(() => {
@@ -340,6 +325,37 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
         } : undefined,
     [stageActive, connected, pro, config?.visualizerMode, config?.staticMode, tuningLimited]);
 
+    // Only app-owned Shizuku receives this ephemeral, verified readiness flag.
+    // Do not mount the ordinary renderer while the actual choice is unknown.
+    const workshopPending = !!transport && (config?.workshopRearPending === true || (!!config?.rearWorkshopStage && !connected));
+    const selectedWorkshop = transport && stageActive && connected && config?.hasTrack && config.activePlaybackContext==='main'
+        && ((pro?.mode==='smart'||pro?.mode==='random') ? (directorMatches||directorManual)
+            : (!config.randomVisualizer?.enabled || config.rearWorkshopStage?.scope==='song'
+                || config.rearWorkshopStage?.scope==='manual'))
+        ? config.rearWorkshopStage : null;
+    const selectedWorkshopKey=selectedWorkshop?JSON.stringify([selectedWorkshop.id,selectedWorkshop.versionCode,selectedWorkshop.generation]):'';
+    const selectedWorkshopActive=!!selectedWorkshop && failedWorkshop!==selectedWorkshopKey && (!directorKey||failedDirector!==directorKey);
+    const workshopPaintKey=selectedWorkshopActive?JSON.stringify([selectedWorkshopKey,config?.playbackSongKey,config?.playbackSessionId,config?.playbackEpoch]):'';
+    const liveWorkshopPaintKey=useRef('');
+    liveWorkshopPaintKey.current=workshopPending?'':workshopPaintKey;
+    const workshopConfiguredKey=useRef('');
+
+    useEffect(() => {
+        if (!config || !onConfigured || !surfaceActive || workshopPending || (selectedWorkshopActive && !rearPreparing)) return;
+        const confirm = () => {
+            // A lazy mode must have mounted its shell/canvas before the native display can report success.
+            if (surfaceRef.current?.querySelector('.font-sans, .font-serif, .font-mono, canvas')) {
+                observer.disconnect(); onConfigured();
+            }
+        };
+        // A hidden preparatory card may not receive rAF. This reports DOM preparation only;
+        // native visual-state + onDraw remain mandatory before taking ownership.
+        const observer = new MutationObserver(confirm);
+        if (surfaceRef.current) observer.observe(surfaceRef.current, {childList:true,subtree:true});
+        confirm();
+        return () => observer.disconnect();
+    }, [config, onConfigured, surfaceActive, workshopPending, selectedWorkshopActive, rearPreparing]);
+
     if (!config) {
         return (
             <div className="h-screen w-screen bg-transparent grid place-items-center text-white/70 text-sm">
@@ -350,12 +366,7 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
 
     const displayMode = isFixedRearMode(config.visualizerMode)?(transport?lastTrustedBuiltin.current:'classic'):config.visualizerMode;
     const activeFixed=transport&&stageActive&&connected&&!rearPreparing&&config.hasTrack&&config.activePlaybackContext==='main'&&fixedRear===fixedRearReceipt(config)?fixedRear:null;
-    const workshop = transport && stageActive && connected && config.hasTrack && config.activePlaybackContext==='main'
-        && ((pro?.mode==='smart'||pro?.mode==='random') ? (directorMatches||directorManual)
-            : (!config.randomVisualizer?.enabled || config.rearWorkshopStage?.scope==='song'
-                || config.rearWorkshopStage?.scope==='manual'))
-        ? config.rearWorkshopStage : null;
-    const workshopKey=workshop?JSON.stringify([workshop.id,workshop.versionCode,workshop.generation]):'';
+    const workshop=selectedWorkshop,workshopKey=selectedWorkshopKey;
     const workshopProps:WorkshopStageProps|null=workshop?{
         descriptor:workshop,enabled:surfaceActive && connected && !rearPreparing,
         // Artwork stays full-panel; only the actual rear reading rect avoids the camera.
@@ -369,7 +380,11 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
         subtitleFontScale:config.subtitleFontScale,subtitleOverlayOpacity:config.subtitleOverlayOpacity,
         showSubtitleTranslation:config.showSubtitleTranslation??true,hideTranslationSubtitle:config.hideTranslationSubtitle,
         subtitleContentMode:config.subtitleContentMode,
-        onSurfaceReady:()=>{if(pro?.sceneId&&directorMatches&&directorExpected&&!directorStarted.current.presented&&directorStarted.current.key===directorKey){
+        onSurfaceReady:()=>{
+            if(workshopPaintKey && liveWorkshopPaintKey.current===workshopPaintKey && workshopConfiguredKey.current!==workshopPaintKey){
+                workshopConfiguredKey.current=workshopPaintKey;onConfigured?.();
+            }
+            if(pro?.sceneId&&directorMatches&&directorExpected&&!directorStarted.current.presented&&directorStarted.current.key===directorKey){
             directorStarted.current.presented=true;
             reportRearScenePresented(pro,{id:pro.sceneId,style:directorExpected},Math.round(performance.now()-directorStarted.current.at));
         }},
@@ -430,7 +445,8 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
     return (
         <div
             ref={surfaceRef}
-            data-visualizer-mode={displayMode}
+            data-visualizer-mode={workshopPending?'pending':selectedWorkshopActive?workshop?.id:displayMode}
+            data-workshop-rear-pending={workshopPending?'true':undefined}
             data-rear-spectrum={pro?.rhythm
                 ? pro.musicSupported === false ? 'unavailable' : stageMusicBinding ? 'enabled' : 'inactive'
                 : 'off'}
@@ -448,9 +464,9 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
             }}
         >
             <MotionConfig reducedMotion={aod&&!transport?"always":"user"}>
-                {surfaceActive && (activeFixed ? renderMode(displayMode,false,activeFixed) : workshopProps && failedWorkshop!==workshopKey && (!directorKey||failedDirector!==directorKey) ?
-                    <WorkshopRearErrorBoundary key={workshopKey} fallback={renderMode(displayMode)}>
-                        <React.Suspense fallback={renderMode(displayMode)}>
+                {surfaceActive && !workshopPending && (activeFixed ? renderMode(displayMode,false,activeFixed) : workshopProps && failedWorkshop!==workshopKey && (!directorKey||failedDirector!==directorKey) ?
+                    <WorkshopRearErrorBoundary key={workshopKey} fallback={renderMode(displayMode)} onError={workshopProps.onSurfaceError}>
+                        <React.Suspense fallback={null}>
                             <WorkshopStageRenderer {...workshopProps}/>
                         </React.Suspense>
                     </WorkshopRearErrorBoundary>

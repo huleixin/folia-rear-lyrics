@@ -93,3 +93,15 @@ it('replays the prior appearance, never its PCM envelope, when the rear iframe r
     expect(received.mock.lastCall?.[0].stageProSelection?.music?.sequence).toBe(8);
     stop();relay.dispose();
 });
+
+it('replays pending selection across child reload, then clears it on same-revision settled packet',()=>{
+    const {host,child}=windows(),relay=createRearStateRelay(()=>child,host),received=vi.fn();
+    relay.publish({...snapshot(10,true),workshopRearPending:true});
+    const stop=subscribeRearStateRelay(received,vi.fn(),child);
+    expect(received.mock.lastCall?.[0].workshopRearPending).toBe(true);
+    relay.publish({...snapshot(10),workshopRearPending:false,workshopRearStage:null});
+    expect(received.mock.lastCall?.[0].workshopRearPending).toBe(false);
+    const next=vi.fn(),stopNext=subscribeRearStateRelay(next,vi.fn(),child);
+    expect(next.mock.lastCall?.[0].workshopRearPending).toBe(false);
+    relay.reset();stop();stopNext();relay.dispose();
+});

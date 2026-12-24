@@ -49,6 +49,8 @@ export interface ObsBrowserSourceConfig {
     rearStageProSelection?: import('./rearStagePro').RearStageProSelection;
     /** Projected by the app-owned rear transport, never persisted or accepted from OBS. */
     rearWorkshopStage?: import('../components/visualizer/workshop/stageContext').RuntimeDescriptor|null;
+    /** App-owned rear registry/entitlement selection hydration; never a persisted or OBS preference. */
+    workshopRearPending?: boolean;
     /** Renderer-local handoff state; not a persisted configuration or a pending scene. */
     rearWaitingForStageDecision?: boolean;
     playbackSongKey?: string;
