@@ -43,7 +43,10 @@ public final class RearLyricsState {
     }
     /** Only the app-owned rear WebView supplies this verified DTO. Existing LSP/theme snapshots stay unchanged. */
     static synchronized String snapshotAppOwned(int knownRevision, JSONObject workshopRearStage, String appRandomBuiltin) {
-        return snapshotInternal(knownRevision, workshopRearStage, true, appRandomBuiltin);
+        return snapshotAppOwned(knownRevision, workshopRearStage, appRandomBuiltin, false);
+    }
+    static synchronized String snapshotAppOwned(int knownRevision, JSONObject workshopRearStage, String appRandomBuiltin, boolean workshopRearPending) {
+        return snapshotInternal(knownRevision, workshopRearStage, true, appRandomBuiltin, true, workshopRearPending);
     }
     static synchronized JSONObject appOwnedRandomInput() {
         if(config==null || !"main".equals(config.optString("activePlaybackContext"))) return null;
@@ -54,9 +57,9 @@ public final class RearLyricsState {
         catch(Exception ignored){return null;}
     }
     private static String snapshotInternal(int knownRevision, JSONObject workshopRearStage, boolean appOwned, String appRandomBuiltin) {
-        return snapshotInternal(knownRevision,workshopRearStage,appOwned,appRandomBuiltin,true);
+        return snapshotInternal(knownRevision,workshopRearStage,appOwned,appRandomBuiltin,true,false);
     }
-    private static String snapshotInternal(int knownRevision, JSONObject workshopRearStage, boolean appOwned, String appRandomBuiltin, boolean allowFixed) {
+    private static String snapshotInternal(int knownRevision, JSONObject workshopRearStage, boolean appOwned, String appRandomBuiltin, boolean allowFixed, boolean workshopRearPending) {
         try {
             JSONObject value = new JSONObject().put("clock", clock).put("audio", audio);
             // Native track authority: present on every packet, because it is cheap and because a
@@ -122,10 +125,10 @@ public final class RearLyricsState {
                 delivered.put("rearQualityLimited", !manual);
                 value.put("config", delivered).put("uploadedFont", uploadedFont);
             }
-            if (appOwned) value.put("workshopRearStage", workshopRearStage == null ? JSONObject.NULL : workshopRearStage);
+            if (appOwned) value.put("workshopRearStage", workshopRearPending || workshopRearStage == null ? JSONObject.NULL : workshopRearStage).put("workshopRearPending", workshopRearPending);
             String wire=value.toString();
             // Recompute the ordinary fallback at most once if the native selection changed during composition.
-            if(fixedMode!=null&&!fixedMode.equals(RearFixedBuiltinMode.projectedMode(track,appOwned))||lspBuiltin!=null&&!lspBuiltin.equals(RearFixedBuiltinMode.projectedBuiltin(track,appOwned)))return snapshotInternal(knownRevision,workshopRearStage,appOwned,appRandomBuiltin,false);
+            if(fixedMode!=null&&!fixedMode.equals(RearFixedBuiltinMode.projectedMode(track,appOwned))||lspBuiltin!=null&&!lspBuiltin.equals(RearFixedBuiltinMode.projectedBuiltin(track,appOwned)))return snapshotInternal(knownRevision,workshopRearStage,appOwned,appRandomBuiltin,false,workshopRearPending);
             return wire;
         } catch (Exception error) { return "{}"; }
     }
