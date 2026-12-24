@@ -1,12 +1,13 @@
 import React from 'react';
 import type {VisualizerSharedProps} from '../definition';
-import {isGeometryDescriptor,isSweetDescriptor,isSceneShiftDescriptor,isPixelDescriptor,isMoonfallDescriptor,type RuntimeDescriptor,type WorkshopFontLoader,type SweetRuntimeDescriptor} from './stageContext';
+import {isGeometryDescriptor,isSweetDescriptor,isSceneShiftDescriptor,isPixelDescriptor,isMoonfallDescriptor,isSecondBatchDescriptor,type RuntimeDescriptor,type WorkshopFontLoader,type SweetRuntimeDescriptor} from './stageContext';
 import {loadWorkshopFont,loadRearWorkshopFont} from '../../../services/stageWorkshopBridge';
 const Geometry=React.lazy(()=>import('./WorkshopGeometryStage'));
 const Sweet=React.lazy(()=>import('./SweetLyricsStage'));
 const SceneShift=React.lazy(()=>import('./SceneShiftStage'));
 const Pixel=React.lazy(()=>import('./PixelJourneyStage'));
 const Moonfall=React.lazy(()=>import('./MoonfallStage'));
+const SecondBatch=React.lazy(()=>import('./secondBatch/SecondBatchStage'));
 
 import type {WorkshopFrameDriver} from './stageRuntime';
 
@@ -24,5 +25,6 @@ export default function WorkshopStageRenderer({descriptor,loadFont,...props}:Wor
     if(isSceneShiftDescriptor(descriptor))return <SceneShift {...props} descriptor={descriptor}/>;
     if(isPixelDescriptor(descriptor))return <Pixel {...props} descriptor={descriptor}/>;
     if(isMoonfallDescriptor(descriptor))return <Moonfall {...props} descriptor={descriptor}/>;
+    if(isSecondBatchDescriptor(descriptor))return <SecondBatch {...props} descriptor={descriptor}/>;
     return null;
 }

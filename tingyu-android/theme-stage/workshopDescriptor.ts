@@ -1,7 +1,7 @@
-import {isSceneShiftDescriptor,isPixelDescriptor,isMoonfallDescriptor,isSweetDescriptor,projectWorkshopPreview,projectSongIdentity,sameSongIdentity,type RuntimeDescriptor,type SweetRuntimeDescriptor} from '@tingyu/components/visualizer/workshop/stageContext';
+import {isSceneShiftDescriptor,isPixelDescriptor,isMoonfallDescriptor,isSweetDescriptor,isSecondBatchDescriptor,projectWorkshopPreview,projectSongIdentity,sameSongIdentity,type RuntimeDescriptor,type SweetRuntimeDescriptor} from '@tingyu/components/visualizer/workshop/stageContext';
 
 export const WORKSHOP_THEME_ABI=1;
-export const THEME_WORKSHOP_IDS=['ext:cloudy.huanjing','ext:zilux.pixel-journey','ext:folium.moonfall','ext:wjk.sweet-lyrics'] as const;
+export const THEME_WORKSHOP_IDS=['ext:cloudy.huanjing','ext:zilux.pixel-journey','ext:folium.moonfall','ext:wjk.sweet-lyrics','ext:tingyu.hz52','ext:tingyu.iron-time','ext:tingyu.word-tide','ext:tingyu.vinyl'] as const;
 export interface ThemeWorkshopSelection {descriptor:RuntimeDescriptor; binding:Readonly<{session:string;generation:number;transactionId:string;songId:string;leaseMs:30000}>; key:string;expiresAt:number;}
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown,max:number):v is string=>typeof v==='string'&&v.length>0&&v.length<=max;
@@ -14,7 +14,7 @@ export function projectThemeWorkshop(s:unknown,now=performance.now()):ThemeWorks
         b.session!==s.session||b.generation!==s.generation||b.transactionId!==s.transactionId||b.songId!==s.songId||b.leaseMs!==30000)return null;
     const common=new Set(['id','versionCode','generation','target','scope','songIdentity','stage','settings','fontAsset']);
     if(Object.keys(raw).some(k=>!common.has(k))||raw.target!=='rear'||(raw.scope!=='song'&&raw.scope!=='manual'))return null;
-    const projected=projectWorkshopPreview(raw,'rear');if(!projected||(!isSceneShiftDescriptor(projected)&&!isPixelDescriptor(projected)&&!isMoonfallDescriptor(projected)&&!isSweetDescriptor(projected)))return null;
+    const projected=projectWorkshopPreview(raw,'rear');if(!projected||(!isSceneShiftDescriptor(projected)&&!isPixelDescriptor(projected)&&!isMoonfallDescriptor(projected)&&!isSweetDescriptor(projected)&&!isSecondBatchDescriptor(projected)))return null;
     if(!exactScalars(raw.stage,projected.stage)||!exactScalars(raw.settings,projected.settings))return null;
     if(isSweetDescriptor(projected)){if(!exactScalars(raw.fontAsset,projected.fontAsset))return null;}
     else if(Object.prototype.hasOwnProperty.call(raw,'fontAsset'))return null;

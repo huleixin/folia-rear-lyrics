@@ -1,7 +1,10 @@
 import React,{useEffect,useRef,useState,useCallback} from 'react';
 import type {VisualizerSharedProps} from '../definition';
+import type {SecondBatchId} from './stageContext';
 import {getRearSafeInset} from '../../../utils/visualizerSurface';
 import {isFixedRearReceipt,type FixedRearReceipt} from '../../../services/rearFixedStageProjection';
+const SecondBatch=React.lazy(()=>import('./secondBatch/SecondBatchStage').then(m=>({default:m.FixedSecondBatch})));
+const secondIds={ 'workshop-hz52-fixed':'ext:tingyu.hz52','workshop-iron-time-fixed':'ext:tingyu.iron-time','workshop-word-tide-fixed':'ext:tingyu.word-tide','workshop-vinyl-fixed':'ext:tingyu.vinyl'} as const;
 const components={
  'workshop-scene-shift-fixed':React.lazy(()=>import('./FixedSceneShiftStage')),
  'workshop-pixel-journey-fixed':React.lazy(()=>import('./FixedPixelJourneyStage')),
@@ -18,7 +21,8 @@ export default function FixedRearRenderer({receipt,props,fallback,onReady,onErro
  const ready=useCallback(()=>{const c=root.current?.querySelector<HTMLCanvasElement>('canvas[data-fixed-stage]');if(!alive.current||failed.current||reported.current||!isFixedRearReceipt(receipt)||!c||c.dataset.fixedStage!==receipt.mode||c.dataset.fixedLine===undefined||c.width<=0||c.height<=0||c.clientWidth<=0||c.clientHeight<=0)return;reported.current=true;setState('visible');onReady?.();},[receipt,onReady]);
  useEffect(()=>{alive.current=true;const id=window.setTimeout(()=>{if(!reported.current)fail();},4200);return()=>{alive.current=false;clearTimeout(id);};},[receipt.key,fail]);
  if(!isFixedRearReceipt(receipt)||state==='failed')return <>{fallback}</>;
- const Component=components[receipt.mode];return <>{state!=='visible'&&fallback}<div ref={root} data-fixed-rear-mode={receipt.mode} style={{position:'absolute',inset:0,visibility:state==='visible'?'visible':'hidden',pointerEvents:'none'}}>
-  <FixedErrorBoundary onError={fail}><React.Suspense fallback={null}><Component {...props} rearSafeArea={props.rearSafeArea??getRearSafeInset()??undefined} onFixedReady={ready} onFixedError={fail}/></React.Suspense></FixedErrorBoundary>
+ const id=secondIds[receipt.mode as keyof typeof secondIds] as SecondBatchId|undefined;
+ const Component=components[receipt.mode as keyof typeof components];return <>{state!=='visible'&&fallback}<div ref={root} data-fixed-rear-mode={receipt.mode} style={{position:'absolute',inset:0,visibility:state==='visible'?'visible':'hidden',pointerEvents:'none'}}>
+  <FixedErrorBoundary onError={fail}><React.Suspense fallback={null}>{id?<SecondBatch {...props} id={id} mode={receipt.mode} rearSafeArea={props.rearSafeArea??getRearSafeInset()??undefined} onFixedReady={ready} onFixedError={fail}/>:<Component {...props} rearSafeArea={props.rearSafeArea??getRearSafeInset()??undefined} onFixedReady={ready} onFixedError={fail}/>}</React.Suspense></FixedErrorBoundary>
  </div></>;
 }

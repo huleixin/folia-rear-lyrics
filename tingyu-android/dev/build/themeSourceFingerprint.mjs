@@ -15,6 +15,6 @@ export async function themeSourceFingerprint(){
    }
   }else if(!/\.(test|spec)\./.test(relative))hash.update(relative+'\0').update(await fs.readFile(absolute));
  }
- for(const relative of ['src','theme-stage','android/app/src/main/assets/standby','package-lock.json','dev/build/buildThemeStage.mjs','dev/build/buildThemePackage.mjs','dev/build/packageThemeStage.py','dev/build/themeSourceFingerprint.mjs'])await visit(relative);
+ for(const relative of ['src','theme-stage','shared/workshopSecondBatch.mjs','android/app/src/main/assets/standby','package-lock.json','dev/build/buildThemeStage.mjs','dev/build/buildThemePackage.mjs','dev/build/packageThemeStage.py','dev/build/themeSourceFingerprint.mjs'])await visit(relative);
  return hash.digest('hex');
 }
