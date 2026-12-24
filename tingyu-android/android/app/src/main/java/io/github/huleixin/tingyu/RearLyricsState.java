@@ -1,6 +1,7 @@
 package io.github.huleixin.tingyu;
 
 import org.json.JSONObject;
+import android.content.Context;
 
 /** In-memory relay: full visual configuration changes rarely, clock/audio are cheap incremental updates. */
 public final class RearLyricsState {
@@ -14,6 +15,7 @@ public final class RearLyricsState {
     private static String fixedModeStamp;
     private static volatile boolean fixedMainPlayback;
     private static String coldOwnerStamp;
+    private static final RearFixedConfigProjection.FirstConfigGate lspFirstConfig=new RearFixedConfigProjection.FirstConfigGate();
     static synchronized boolean ecoRequested() {
         return config != null && "eco".equals(config.optString("rearQuality"))
             && io.github.huleixin.tingyu.pro.ProAuthManager.rearQualityEntitled();
@@ -41,6 +43,13 @@ public final class RearLyricsState {
     static synchronized String snapshot(int knownRevision) {
         return snapshotInternal(knownRevision, null, false, null);
     }
+    /** Existing native-card resource endpoint only; never publish a guessed first
+     * stage while the exact persisted selection and its current owner are unresolved. */
+    static synchronized String snapshotLsp(int knownRevision,Context context,String session) {
+        if(session==null||session.isEmpty()||!RearHostBridge.matches(session))return "{}";
+        lspFirstConfig.open(session);
+        return snapshotInternal(knownRevision,null,false,null,true,false,context,session);
+    }
     /** Only the app-owned rear WebView supplies this verified DTO. Existing LSP/theme snapshots stay unchanged. */
     static synchronized String snapshotAppOwned(int knownRevision, JSONObject workshopRearStage, String appRandomBuiltin) {
         return snapshotAppOwned(knownRevision, workshopRearStage, appRandomBuiltin, false);
@@ -60,7 +69,12 @@ public final class RearLyricsState {
         return snapshotInternal(knownRevision,workshopRearStage,appOwned,appRandomBuiltin,true,false);
     }
     private static String snapshotInternal(int knownRevision, JSONObject workshopRearStage, boolean appOwned, String appRandomBuiltin, boolean allowFixed, boolean workshopRearPending) {
+        return snapshotInternal(knownRevision,workshopRearStage,appOwned,appRandomBuiltin,allowFixed,workshopRearPending,null,null);
+    }
+    private static String snapshotInternal(int knownRevision, JSONObject workshopRearStage, boolean appOwned, String appRandomBuiltin, boolean allowFixed, boolean workshopRearPending, Context lspContext, String lspSession) {
         try {
+            boolean firstLsp=lspContext!=null&&lspFirstConfig.isFirst(lspSession,knownRevision);
+            boolean deliveredFirst=false;
             JSONObject value = new JSONObject().put("clock", clock).put("audio", audio);
             // Native track authority: present on every packet, because it is cheap and because a
             // rear surface that reconnects must be able to tell "this is a different song now"
@@ -79,12 +93,19 @@ public final class RearLyricsState {
             boolean mainTrack=RearFixedConfigProjection.mainTrackActive(config!=null?config:cold);
             String fixedMode=allowFixed&&mainTrack?RearFixedBuiltinMode.projectedMode(track,appOwned):null;
             String lspBuiltin=allowFixed&&mainTrack&&fixedMode==null?RearFixedBuiltinMode.projectedBuiltin(track,appOwned):null;
-            String fixedStampValue=fixedMode!=null?fixedMode:lspBuiltin==null?null:"builtin:"+lspBuiltin;
+            String fixedStampValue=RearFixedConfigProjection.fixedStamp(fixedMode!=null?fixedMode:lspBuiltin==null?null:"builtin:"+lspBuiltin,track);
             if(!appOwned&&RearFixedConfigProjection.changed(fixedModeStamp,fixedStampValue)){fixedModeStamp=fixedStampValue;revision++;}
             // Cold state carries only real native owner and safe visual preferences.
             // Until the registry approves an exact fixed stage, the ordinary visual fallback remains available.
             // On revocation the ordinary config is sent again, rather than leaving a stale fixed stage mounted.
             JSONObject effective = config!=null?config:cold;
+            // No new schema is required on the LSP wire. Without a first config the existing
+            // rear document has no renderer to guess; the real track/clock remain available.
+            // The ordinary host lease retains its existing bounded preparation timeout.
+            if(firstLsp&&RearFixedConfigProjection.firstVisualMayWait(effective,track,RearNativeTrack.standbyFor(track.optString("songKey")))&&
+                (!allowFixed||fixedMode==null&&RearFixedBuiltinMode.firstProjectionPending(lspContext,track))) {
+                return value.put("revision",revision).put("stageProSelection",JSONObject.NULL).toString();
+            }
             String nextColdStamp=effective==cold&&cold!=null?track.optString("outputSessionId")+":"+track.optString("epoch")+":"+track.optString("title")+":"+track.optString("artist"):null;
             if(!java.util.Objects.equals(coldOwnerStamp,nextColdStamp)){coldOwnerStamp=nextColdStamp;revision++;}
             if(fixedMode==null&&lspBuiltin==null&&config!=null&&config.optJSONObject("randomVisualizer")!=null){
@@ -111,8 +132,10 @@ public final class RearLyricsState {
             // the existing base configuration revision and do not deep-copy them for it.
             value.put("revision", revision)
                 .put("stageProSelection", pro == null ? JSONObject.NULL : pro);
-            if (knownRevision != revision && effective != null) {
-                JSONObject delivered = RearFixedConfigProjection.deliver(effective,fixedMode);
+            if ((knownRevision != revision||firstLsp) && effective != null) {
+                JSONObject delivered = lspContext!=null
+                    ?RearFixedConfigProjection.deliverForOwner(effective,fixedMode,track,RearNativeTrack.standbyFor(track.optString("songKey")))
+                    :RearFixedConfigProjection.deliver(effective,fixedMode);
                 if(delivered==null)return "{}";
                 if(lspBuiltin!=null){delivered.put("visualizerMode",lspBuiltin).put("randomVisualizerSelectedMode",lspBuiltin).put("randomVisualizerSongKey",track.optString("songKey"));}
                 // App-owned random receipt never changes the shared LSP/theme snapshot or ledger.
@@ -124,11 +147,13 @@ public final class RearLyricsState {
                 if (!manual) delivered.put("rearQuality", "auto");
                 delivered.put("rearQualityLimited", !manual);
                 value.put("config", delivered).put("uploadedFont", uploadedFont);
+                deliveredFirst=firstLsp;
             }
             if (appOwned) value.put("workshopRearStage", workshopRearPending || workshopRearStage == null ? JSONObject.NULL : workshopRearStage).put("workshopRearPending", workshopRearPending);
             String wire=value.toString();
             // Recompute the ordinary fallback at most once if the native selection changed during composition.
-            if(fixedMode!=null&&!fixedMode.equals(RearFixedBuiltinMode.projectedMode(track,appOwned))||lspBuiltin!=null&&!lspBuiltin.equals(RearFixedBuiltinMode.projectedBuiltin(track,appOwned)))return snapshotInternal(knownRevision,workshopRearStage,appOwned,appRandomBuiltin,false,workshopRearPending);
+            if(fixedMode!=null&&!fixedMode.equals(RearFixedBuiltinMode.projectedMode(track,appOwned))||lspBuiltin!=null&&!lspBuiltin.equals(RearFixedBuiltinMode.projectedBuiltin(track,appOwned)))return snapshotInternal(knownRevision,workshopRearStage,appOwned,appRandomBuiltin,false,workshopRearPending,lspContext,lspSession);
+            if(deliveredFirst&&RearHostBridge.matches(lspSession))lspFirstConfig.delivered(lspSession);
             return wire;
         } catch (Exception error) { return "{}"; }
     }

@@ -69,6 +69,8 @@ object RearFixedBuiltinMode {
         val builtin=receipt.builtin?.takeIf{it in RearStageProProjection.APP_STYLES}
         val gen=store.fixedGeneration()
         if(!eligible(c)||owner(RearNativeTrack.snapshot())!=identity||gen<0){publish(null);return}
+        // Null descriptor/builtin during restoration is not a definitive ordinary choice.
+        if(receipt.pending&&selected==null){publish(null);return}
         publish(Decision(identity,gen,selected,builtin))
     }
     @JvmStatic fun registryChanged(c:Context){schedule(c)}
@@ -96,6 +98,23 @@ object RearFixedBuiltinMode {
         val fixed=d.fixed
         if(fixed!=null&&(suppresses(fixed)||store.lspFixedSelected()!=fixed))return null
         return d.takeIf{decision===d&&eligible(c)&&owner(RearNativeTrack.snapshot())==identity&&store.fixedGeneration()==d.generation&&(fixed==null||store.lspFixedSelected()==fixed)}
+    }
+    /** Only a first native-card config is gated. Actual renderer preparation remains
+     * asynchronous, and the existing bounded host lease controls failed startup/retry. */
+    @JvmStatic fun firstProjectionPending(context:Context,track:JSONObject):Boolean {
+        val c=context.applicationContext
+        if(!selectedBackend(c)||!c.getSharedPreferences(REAR_PREFS,Context.MODE_PRIVATE).getBoolean("auto_enabled",false)||
+            !RearHostBridge.connected()||!RearLyricsState.fixedMainPlaybackAvailable())return false
+        // A true compatible-output owner cannot use LSP fixed modes. A native owner
+        // not yet bound (none/handoff) only waits if local selected intent is restoring.
+        if(owner(track)==null){
+            return track.optString("engine") in setOf("none","handoff")&&!RearNativeTrack.standbyFor(track.optString("songKey"))&&WorkshopStore.rearRestorePending(c)
+        }
+        val resolved=validDecision(track,false)
+        if(resolved?.fixed!=null)return false
+        if(resolved!=null&&!WorkshopStore.rearRestorePending(c))return false
+        schedule(c)
+        return true
     }
     @JvmStatic fun projectedMode(track:JSONObject,appOwned:Boolean):String?=validDecision(track,appOwned)?.fixed?.candidate?.mode
     @JvmStatic fun projectedBuiltin(track:JSONObject,appOwned:Boolean):String?=validDecision(track,appOwned)?.takeIf{it.fixed==null}?.builtin

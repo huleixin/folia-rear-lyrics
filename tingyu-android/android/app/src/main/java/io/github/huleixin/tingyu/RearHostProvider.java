@@ -114,7 +114,11 @@ public final class RearHostProvider extends ContentProvider {
                     int revision=-1;try{revision=Integer.parseInt(url.getQueryParameter("revision"));}catch(Exception ignored){}
                     RearStageProProjection.onRendererRead(getContext(),false,RearLyricsState.ecoRequested()
                         || "1".equals(url.getQueryParameter("aod")));
-                    source=bytes(RearLyricsState.snapshot(revision));
+                    // Existing app-owned native-card endpoint: bootstrap local verification and
+                    // withhold only the unresolved first visual configuration for this real lease.
+                    io.github.huleixin.tingyu.workshop.WorkshopStore.prepareRear(getContext());
+                    RearColdVisualConfig.prepare(getContext());
+                    source=bytes(RearLyricsState.snapshotLsp(revision,getContext(),request.getQueryParameter("session")));
                 }else if("/__folia_rear/lyrics".equals(resource))source=bytes(RearNativeLyricLines.json(getContext(),url.getQueryParameter("key"),url.getQueryParameter("epoch")));
                 else if("/registerSW.js".equals(resource))source=bytes("/* no host service worker */");
                 else if(resource.startsWith("/__folia_rear/"))throw new FileNotFoundException("Unsupported host resource");
