@@ -248,10 +248,11 @@ internal class WorkshopStableTransport(
     private val ticketProvider:((String,WorkshopEntry,()->Boolean)->String)?=null,
     private val previewCatalog:Boolean=false,
     private val betaAuthStore:io.github.huleixin.tingyu.update.BetaAuthStore=io.github.huleixin.tingyu.update.BetaAuthStore(context.applicationContext),
+    private val previewCatalogueVersion:Int=1,
 ):WorkshopTransport {
     private val stablePrefix="/api/stage-workshop/stable/"
     private val previewPrefix="/api/stage-workshop/mobile-preview-v1/"
-    private val prefix=if(previewCatalog)previewPrefix else stablePrefix
+    private val prefix=if(previewCatalog&&previewCatalogueVersion==2)"/api/stage-workshop/mobile-preview-v2/" else if(previewCatalog)previewPrefix else stablePrefix
     private val cnbReleasePrefix="/tingyu-2026/releases/-/releases/download/"
     private data class Trace(val host:String,val phase:String,val http:Int?,val elapsedMs:Long,val code:String?)
     @Volatile private var lastTrace:Trace?=null

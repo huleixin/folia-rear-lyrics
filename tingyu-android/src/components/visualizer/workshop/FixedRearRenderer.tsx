@@ -4,7 +4,7 @@ import type {SecondBatchId} from './stageContext';
 import {getRearSafeInset} from '../../../utils/visualizerSurface';
 import {isFixedRearReceipt,type FixedRearReceipt} from '../../../services/rearFixedStageProjection';
 const SecondBatch=React.lazy(()=>import('./secondBatch/SecondBatchStage').then(m=>({default:m.FixedSecondBatch})));
-const secondIds={ 'workshop-hz52-fixed':'ext:tingyu.hz52','workshop-iron-time-fixed':'ext:tingyu.iron-time','workshop-word-tide-fixed':'ext:tingyu.word-tide','workshop-vinyl-fixed':'ext:tingyu.vinyl'} as const;
+const secondIds={ 'workshop-hz52-fixed':'ext:tingyu.hz52','workshop-iron-time-fixed':'ext:tingyu.iron-time','workshop-word-tide-fixed':'ext:tingyu.word-tide','workshop-vinyl-fixed':'ext:tingyu.vinyl','workshop-hz52-v2-fixed':'ext:tingyu.hz52','workshop-iron-time-v2-fixed':'ext:tingyu.iron-time','workshop-word-tide-v2-fixed':'ext:tingyu.word-tide','workshop-vinyl-v2-fixed':'ext:tingyu.vinyl'} as const;
 const components={
  'workshop-scene-shift-fixed':React.lazy(()=>import('./FixedSceneShiftStage')),
  'workshop-pixel-journey-fixed':React.lazy(()=>import('./FixedPixelJourneyStage')),

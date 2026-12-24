@@ -108,7 +108,7 @@ internal class WorkshopRepository(
             val params=doc.optJSONObject("parameters")?:JSONObject();demand(params.length()<=96,"storage_limit")
             for(k in params.keys())params.optJSONObject(k)?.let{value->
                 val target=k.substringBefore(":");val id=k.substringAfter(":");val schemas=packs.values.filter{it.entry.id==id}.map{it.pack.manifest}
-                val limit=schemas.maxOfOrNull{it.json.getJSONArray("settings").length()}?:when(id){WORKSHOP_MOON_ID->69;"ext:tingyu.hz52"->10;WORKSHOP_PIXEL_ID->16;WORKSHOP_SCENE_ID->14;else->8}
+                val limit=schemas.maxOfOrNull{it.json.getJSONArray("settings").length()}?:when(id){WORKSHOP_MOON_ID->69;"ext:tingyu.hz52"->10;"ext:tingyu.iron-time"->24;"ext:tingyu.word-tide"->20;"ext:tingyu.vinyl"->12;WORKSHOP_PIXEL_ID->16;WORKSHOP_SCENE_ID->14;else->8}
                 if(target in supportedTargets&&WORKSHOP_ID.matches(id)&&value.length()<=limit)parameters[k]=copyJson(value)
             }
         }catch(_:Exception){
@@ -255,7 +255,7 @@ internal class WorkshopRepository(
         // revocation, expiry or mode changes publish a new immutable descriptor.
         if(changed){activeCache=supportedTargets.mapNotNull{t->buildActive(t)?.let{t to it}}.toMap()
             fixedCache=FixedBuiltinCandidates(generation,packs.values.mapNotNull{p->
-                val e=p.entry;val pin=FixedBuiltinReviewed.pins[e.id]?:return@mapNotNull null
+                val e=p.entry;val pin=FixedBuiltinReviewed.pinFor(e.id,e.version)?:return@mapNotNull null
                 if(e.version!=pin.version||e.hash!=pin.sha||"rear" !in e.manifest.targets||availability(e,"front")!=null)return@mapNotNull null
                 if(e.id==WORKSHOP_SWEET_ID&&(p.pack.fontHash!=WORKSHOP_SWEET_FONT_SHA256||p.pack.font?.size!=1119336))return@mapNotNull null
                 FixedBuiltinCandidate(e.id,pin.mode,e.version,e.hash,e.manifest.access,generation,e.manifest.json.optString("name").take(80))
@@ -338,7 +338,7 @@ internal class WorkshopRepository(
                     demand(packs.size<48,"storage_limit")
                     // Never migrate a private ZIP or selection, nor override previous stable preferences.
                     // Only first successful explicit install of the reviewed exact stable Pro resource can copy compatible values.
-                    val reviewed=FixedBuiltinReviewed.pins[id]
+                    val reviewed=FixedBuiltinReviewed.pinFor(id,e.version)
                     if(floors[id]==null&&reviewed!=null&&reviewed.version==e.version&&reviewed.sha==e.hash&&e.manifest.access=="pro"){
                         val old=runCatching{legacyParameters?.invoke(id).orEmpty()}.getOrDefault(emptyMap())
                         old.forEach{(target,input)->
@@ -353,6 +353,14 @@ internal class WorkshopRepository(
                     }
                     packs[id to e.version]=Installed(e,proof,bytes.clone(),pack)
                     floors[id]=Floor(e.version,e.hash)
+                    // A requested fidelity upgrade retains the user's manually selected stage identity.
+                    // A still-old theme host cannot render v2: leave its verified v1 selection intact.
+                    if(id in WORKSHOP_SECOND_BATCH_RENDERERS&&e.version==2){
+                        for((target,choice) in selections.toMap()){
+                            if(choice.id==id&&choice.version==1&&compatibilityReason(e,target)==null)
+                                selections[target]=Selection(id,e.version)
+                        }
+                    }
                 }
                 jobs[id]=WorkshopJob(id,"installed",e.size,e.size);publish()
             }
@@ -476,7 +484,7 @@ internal class WorkshopRepository(
     /** App-owned preview only: reviewed fixed signed defaults, never saved per-stage parameters. */
     fun activeFixedDefaultRear():JSONObject?=synchronized(lock){
         ensureInitialized();val v=buildActive("rear",true)?:return@synchronized null
-        val pin=FixedBuiltinReviewed.pins[v.id]?:return@synchronized null
+        val pin=FixedBuiltinReviewed.pinFor(v.id,v.version)?:return@synchronized null
         v.descriptor.takeIf{v.version==pin.version&&v.packageHash==pin.sha}
     }
     fun cachedStage(target:String):JSONObject?=currentCached(target)?.descriptor?.let{copyJson(it)}

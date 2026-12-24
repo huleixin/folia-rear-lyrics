@@ -9,7 +9,7 @@ import { allowedPublicOrigin, validateStaticWebp, signCatalogEnvelope, readBound
 
 // New-client-only beta catalogue; old stable path/table/sequence/package objects untouched.
 // Only real private-beta device PoP plus an active paid unified Pro grant permits new pack bytes.
-const P='/api/stage-workshop/mobile-preview-v1', A='/api/admin/stage-workshop/mobile-preview-v1';
+const P='/api/stage-workshop/mobile-preview-v1', P2='/api/stage-workshop/mobile-preview-v2', A='/api/admin/stage-workshop/mobile-preview-v1';
 const STABLE='/api/stage-workshop/stable';
 const HASH=/^[a-f0-9]{64}$/;
 const NO_STORE={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'};
@@ -20,9 +20,9 @@ const toB64=bytes=>{let raw='';for(let i=0;i<bytes.length;i+=8192)raw+=String.fr
 const fromB64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const preState=env=>env.DB.prepare('SELECT * FROM workshop_mobile_preview_state WHERE id=1').first();
 const bump=(env,now)=>env.DB.prepare('UPDATE workshop_mobile_preview_state SET sequence=sequence+1, issued_at=? WHERE id=1').bind(now);
-const previewRows=async env=>(await env.DB.prepare(`SELECT p.*,q.sha256 AS preview_sha,q.base64 FROM workshop_mobile_preview_packages p
+const previewRows=async (env,version)=>(await env.DB.prepare(`SELECT p.*,q.sha256 AS preview_sha,q.base64 FROM workshop_mobile_preview_packages p
  LEFT JOIN workshop_mobile_preview_previews q ON p.id=q.id AND p.version_code=q.version_code
- WHERE p.status='live' AND p.version_code=(SELECT MAX(x.version_code) FROM workshop_mobile_preview_packages x WHERE x.id=p.id AND x.status='live') ORDER BY p.id`).all()).results||[];
+ WHERE p.status='live' AND p.version_code=(SELECT MAX(x.version_code) FROM workshop_mobile_preview_packages x WHERE x.id=p.id AND x.status='live' AND x.version_code<=?) ORDER BY p.id`).bind(version).all()).results||[];
 const stableRows=async env=>(await env.DB.prepare(`SELECT p.*,q.sha256 AS preview_sha,q.base64 FROM workshop_stable_packages p
  LEFT JOIN workshop_stable_previews q ON p.id=q.id AND p.version_code=q.version_code
  WHERE p.status='live' AND p.version_code=(SELECT MAX(x.version_code) FROM workshop_stable_packages x WHERE x.id=p.id AND x.status='live') ORDER BY p.id`).all()).results||[];
@@ -104,6 +104,7 @@ export async function routeStageWorkshopPreview(req,env){
             if(p===A+'/activate'&&req.method==='POST'){
                 const body=await limitedJson(req,8192);
                 if(body?.confirm!==true||!Array.isArray(body.entries)||body.entries.length!==Object.keys(SECOND_BATCH_SCHEMAS).length)return fail('confirmation_required');
+                const versions=new Set(body.entries.map(x=>x?.versionCode));if(versions.size!==1||![1,2].includes(body.entries[0]?.versionCode))return fail('invalid_stage_set');
                 const atStart=await preState(env);
                 if(!atStart||!Number.isSafeInteger(atStart.sequence))return fail('preview_unavailable',503);
                 const seen=new Set(),rows=[];
@@ -132,7 +133,8 @@ export async function routeStageWorkshopPreview(req,env){
                 const sequenceGuard='EXISTS(SELECT 1 FROM workshop_mobile_preview_state s WHERE s.id=1 AND s.sequence=?)';
                 const now=Date.now(),actions=[];
                 for(const r of rows){
-                    actions.push(env.DB.prepare("UPDATE workshop_mobile_preview_packages SET status='retired' WHERE id=? AND status='live' AND version_code<>? AND "+sequenceGuard+' AND '+guard).bind(r.id,r.version_code,atStart.sequence,...guardArgs));
+                    // Version 1 remains live for 601 clients. It is immutable, and not retired by a v2 activation.
+                    if(r.version_code>1)actions.push(env.DB.prepare("UPDATE workshop_mobile_preview_packages SET status='retired' WHERE id=? AND status='live' AND version_code>1 AND version_code<>? AND "+sequenceGuard+' AND '+guard).bind(r.id,r.version_code,atStart.sequence,...guardArgs));
                     actions.push(env.DB.prepare("UPDATE workshop_mobile_preview_packages SET status='live' WHERE id=? AND version_code=? AND sha256=? AND status IN ('staged','live') AND "+sequenceGuard+' AND '+guard).bind(r.id,r.version_code,r.sha256,atStart.sequence,...guardArgs));
                 }
                 actions.push(env.DB.prepare('UPDATE workshop_mobile_preview_state SET enabled=1, sequence=sequence+1, issued_at=? WHERE id=1 AND sequence=? AND '+guard).bind(now,atStart.sequence,...guardArgs));
@@ -140,6 +142,13 @@ export async function routeStageWorkshopPreview(req,env){
                 if(committed.at(-1)?.meta?.changes!==1)return fail('activation_conflict',409);
                 await audit(env,'activate','mobile-preview-v1',0,{count:rows.length});
                 return json({ok:true,enabled:true,count:rows.length},200,NO_STORE);
+            }
+            if(p===A+'/deactivate-v2'&&req.method==='POST'){
+                const body=await limitedJson(req,2048);if(body?.confirm!==true)return fail('confirmation_required');
+                const now=Date.now();
+                await env.DB.batch([env.DB.prepare("UPDATE workshop_mobile_preview_packages SET status='retired' WHERE status='live' AND version_code=2"),bump(env,now)]);
+                await audit(env,'deactivate-v2','mobile-preview-v2',0,{});
+                return json({ok:true,enabled:false,versionCode:2},200,NO_STORE);
             }
             if(p===A+'/deactivate'&&req.method==='POST'){
                 const body=await limitedJson(req,2048);if(body?.confirm!==true)return fail('confirmation_required');
@@ -176,7 +185,8 @@ export async function routeStageWorkshopPreview(req,env){
         return json({token,expiresIn:120},200,NO_STORE);
     }
     if(req.method!=='GET')return fail('method_not_allowed',405);
-    if(p===P+'/catalog'){
+    if(p===P+'/catalog'||p===P2+'/catalog'){
+        const fidelity=p===P2+'/catalog', catalogueOrigin=fidelity&&url.hostname==='tingyu-feedback-api.2473297053.workers.dev'?new URL('https://feedback.20262000.xyz'):url;
         // Read legacy state only. Refresh the new endpoint's own independent clock/sequence.
         const now=Date.now();
         await env.DB.prepare('UPDATE workshop_mobile_preview_state SET sequence=sequence+1, issued_at=? WHERE id=1 AND issued_at<?').bind(now,now-6*3600_000).run();
@@ -185,14 +195,14 @@ export async function routeStageWorkshopPreview(req,env){
             const stable=await env.DB.prepare('SELECT * FROM workshop_stable_state WHERE id=1').first(),pre=await preState(env);
             if(stable?.enabled!==1||!pre)return fail('stage_workshop_disabled',503);
             try{
-                const entries=[];for(const r of await stableRows(env))entries.push(await entry(url,r,false));
-                if(pre.enabled===1)for(const r of await previewRows(env))entries.push(await entry(url,r,true));
-                const retired=(await env.DB.prepare("SELECT id,version_code FROM workshop_mobile_preview_packages WHERE status='retired' ORDER BY id,version_code").all()).results||[];
+                const entries=[];for(const r of await stableRows(env))entries.push(await entry(catalogueOrigin,r,false));
+                if(pre.enabled===1)for(const r of await previewRows(env,fidelity?2:1))entries.push(await entry(catalogueOrigin,r,true));
+                const retired=(await env.DB.prepare("SELECT id,version_code FROM workshop_mobile_preview_packages WHERE status='retired' AND version_code<=? ORDER BY id,version_code").bind(fidelity?2:1).all()).results||[];
                 const rev=retired.map(r=>({id:r.id,versionCode:r.version_code}));
                 const currentStable=await env.DB.prepare('SELECT * FROM workshop_stable_state WHERE id=1').first(),currentPre=await preState(env);
                 if(currentStable?.sequence!==stable.sequence||currentPre?.sequence!==pre.sequence)continue;
                 const issuedAt=Math.max(Number(stable.issued_at),Number(pre.issued_at));
-                const payload={schemaVersion:1,sequence:Number(stable.sequence)+Number(pre.sequence)+1,issuedAt,expiresAt:issuedAt+24*3600_000,channel:'stable',entries,revoked:rev};
+                const payload={schemaVersion:1,sequence:Number(stable.sequence)+Number(pre.sequence)+1+(fidelity?1000000000:0),issuedAt,expiresAt:issuedAt+24*3600_000,channel:'stable',entries,revoked:rev};
                 if(!Number.isSafeInteger(payload.sequence)||entries.length>64||rev.length>512)return fail('catalogue_size',503);
                 const envelope=await signCatalogEnvelope(payload,env.WORKSHOP_STABLE_SIGNING_PKCS8);
                 if(JSON.stringify(envelope).length>384*1024)return fail('catalogue_size',503);

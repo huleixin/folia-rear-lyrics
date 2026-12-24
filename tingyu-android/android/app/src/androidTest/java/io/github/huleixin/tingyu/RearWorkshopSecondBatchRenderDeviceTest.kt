@@ -57,8 +57,9 @@ class RearWorkshopSecondBatchRenderDeviceTest {
         val screen=AtomicReference<Bitmap?>()
         val error=AtomicReference<String?>()
         val receipts=JSONArray()
-        check(InstrumentationRegistry.getArguments().getString("workshopFixtureScope")=="second-batch-v1")
-        val expectedVersions=ids.associateWith{1}
+        val fidelity=InstrumentationRegistry.getArguments().getString("workshopFixtureScope")=="second-batch-v2"
+        check(fidelity||InstrumentationRegistry.getArguments().getString("workshopFixtureScope")=="second-batch-v1")
+        val expectedVersions=ids.associateWith{if(fidelity)2 else 1}
 
         val key="workshop-second-batch-authored-rear-fixture"
         // Author an isolated compatible-output lease through the same ownership API used by
@@ -144,7 +145,7 @@ class RearWorkshopSecondBatchRenderDeviceTest {
             await("Missing actual render $id at $t") {
                 val test=readCanvas(id)
                 if(test!=null&&test.optInt("line",-1)==expectedLine&&test.optInt("word",-1)>=0&&
-                    test.optInt("nonblack",0)>0&&test.optJSONArray("owners")?.length()==1&&!test.optBoolean("placeholderVisible")&&kotlin.math.abs(test.optDouble("time",-100.0)-t)<.5){
+                    (fidelity||test.optInt("nonblack",0)>0)&&test.optJSONArray("owners")?.length()==1&&!test.optBoolean("placeholderVisible")&&kotlin.math.abs(test.optDouble("time",-100.0)-t)<.5){
                     result=test;true
                 }else false
             }
@@ -231,16 +232,21 @@ class RearWorkshopSecondBatchRenderDeviceTest {
                     val first=frame(id,1.6,0);screenshot(id.substringAfter(':')+"-line1",1.6)
                     val second=frame(id,8.1,1);screenshot(id.substringAfter(':')+"-line2",8.1)
                     assertEquals(installedVersion,first.optInt("version"));assertEquals(installedVersion,second.optInt("version"))
-                    assertNotEquals("Actual canvas pixels did not change: $id",first.getString("pixelHash"),second.getString("pixelHash"))
+                    if(fidelity){
+                        // The reviewed original may use DOM text and independent GL layers, not one Canvas2D surface.
+                        val screenshotA=File(output,id.substringAfter(':')+"-line1.png").readBytes()
+                        val screenshotB=File(output,id.substringAfter(':')+"-line2.png").readBytes()
+                        assertFalse("Actual combined rear frame unchanged: $id",screenshotA.contentEquals(screenshotB))
+                    }else assertNotEquals("Actual canvas pixels did not change: $id",first.getString("pixelHash"),second.getString("pixelHash"))
                     File(output,"latest-render-${id.substringAfter(':')}.json").writeText(JSONArray().put(first).put(second).toString(2))
                     for(receipt in listOf(first,second)){
                         assertEquals("Fixture has no PCM, must not claim audio", "unavailable",receipt.optString("audio"))
                         assertFalse("No placeholder over fully rendered lyrics: $id",receipt.optBoolean("placeholderVisible"))
                         assertEquals("Exactly one owned workshop canvas: $id",1,receipt.getJSONArray("owners").length())
                         assertEquals(id,receipt.getJSONArray("owners").getString(0))
-                        assertTrue("Full backdrop has opaque pixels on both camera and lyric sides: $id",receipt.optInt("leftOpaque")>=1250&&receipt.optInt("rightOpaque")>=1250)
-                        assertTrue("Backdrop covers whole raster: $id",receipt.optInt("opaque")>=5100)
-                        assertTrue("Canvas fills viewport: $id",kotlin.math.abs(receipt.getDouble("canvasWidth")-receipt.getDouble("viewportWidth"))<=2&&
+                        if(!fidelity)assertTrue("Full backdrop has opaque pixels on both camera and lyric sides: $id",receipt.optInt("leftOpaque")>=1250&&receipt.optInt("rightOpaque")>=1250)
+                        if(!fidelity)assertTrue("Backdrop covers whole raster: $id",receipt.optInt("opaque")>=5100)
+                        if(!fidelity)assertTrue("Canvas fills viewport: $id",kotlin.math.abs(receipt.getDouble("canvasWidth")-receipt.getDouble("viewportWidth"))<=2&&
                             kotlin.math.abs(receipt.getDouble("canvasHeight")-receipt.getDouble("viewportHeight"))<=2&&
                             kotlin.math.abs(receipt.getDouble("canvasLeft"))<=2&&kotlin.math.abs(receipt.getDouble("canvasTop"))<=2)
                     }

@@ -1,5 +1,5 @@
 // Worker-compatible isolated validator; no Node-only APIs.
-import { SECOND_BATCH_SCHEMAS } from '../../shared/workshopSecondBatch.mjs';
+import { SECOND_BATCH_SCHEMAS, secondBatchSchema } from '../../shared/workshopSecondBatch.mjs';
 
 const bad=(code)=>{throw Object.assign(new Error(code),{code})};
 const HASH=/^[a-f0-9]{64}$/;
@@ -54,12 +54,12 @@ export async function validateStage(raw){
  fields(m,['schemaVersion','id','versionCode','versionName','hostApi','minAppVersionCode','entryType','entryPath','targets','backends','access','name','description','author','sourceUrl','license','sourceCommit','reviewed','files','settings','visual','quality','changelog'],['maxAppVersionCode']);
  const abi2=m.schemaVersion===2&&m.hostApi===2&&m.entryType==='declarative-v2';
  const sweet=abi2&&m.id===SWEET_ID&&m.license==='MIT';
- const fixed=abi2&&Object.hasOwn(FIXED_SCHEMAS,m.id)?FIXED_SCHEMAS[m.id]:null;
+ const fixed=abi2&&Object.hasOwn(FIXED_SCHEMAS,m.id)?(Object.hasOwn(SECOND_BATCH_SCHEMAS,m.id)?secondBatchSchema(m.id,m.versionCode):FIXED_SCHEMAS[m.id]):null;
  if(fixed&&m.license!==fixed.license)bad('manifest_license');
  if(!abi2&&(m.id===SWEET_ID||Object.hasOwn(FIXED_SCHEMAS,m.id)))bad('manifest_reserved_id');
  if((!sweet&&!fixed&&(m.schemaVersion!==1||m.hostApi!==1||m.entryType!=='declarative-v1'))||m.reviewed!==true||m.entryPath!=='stage.json')bad('manifest_capability');
  if(!ID.test(str(m.id,96)))bad('manifest_id');int(m.versionCode);if(!/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(str(m.versionName,32)))bad('manifest_version');int(m.minAppVersionCode);if(m.maxAppVersionCode!==undefined)int(m.maxAppVersionCode,m.minAppVersionCode);
- arr(m.targets,['front','rear']);arr(m.backends,['web']);one(m.access,['free','pro']);if(Object.hasOwn(SECOND_BATCH_SCHEMAS,m.id)&&(!abi2||m.minAppVersionCode<601||m.access!=='pro'||m.targets.length!==2))bad('preview_policy');str(m.name,64);str(m.description,512);str(m.author,96);str(m.license,64);str(m.sourceCommit,128);str(m.changelog,1024);
+ arr(m.targets,['front','rear']);arr(m.backends,['web']);one(m.access,['free','pro']);if(Object.hasOwn(SECOND_BATCH_SCHEMAS,m.id)&&(!abi2||(![1,2].includes(m.versionCode)||m.minAppVersionCode<(m.versionCode===2?602:601))||m.access!=='pro'||m.targets.length!==2))bad('preview_policy');str(m.name,64);str(m.description,512);str(m.author,96);str(m.license,64);str(m.sourceCommit,128);str(m.changelog,1024);
  let url;try{url=new URL(str(m.sourceUrl,512))}catch{bad('source_url')};if(url.protocol!=='https:'||url.username||url.password||url.port||url.hash)bad('source_url');
  const required=sweet?['stage.json','font.woff2','font-LICENSE.txt']:['stage.json'];
  if((!sweet&&raw.byteLength>MAX_ZIP_V1)||map.size!==required.length+1||!Array.isArray(m.files)||m.files.length!==required.length)bad('files');

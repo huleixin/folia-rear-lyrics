@@ -7,6 +7,8 @@ internal object FixedBuiltinReviewed {
         val rear=doc.optJSONObject("screens")?.optJSONObject("rear")?:return false
         return doc.optBoolean("installed")&&rear.optBoolean("configured")&&rear.optString("mode") in setOf("smart","random")
     }
+    internal fun pinFor(id:String,version:Int):Pin? = pins[id]?.takeIf{it.version==version} ?: fidelityPins[id]?.takeIf{it.version==version}
+    internal val fidelityPins:Map<String,Pin> = emptyMap() // populated from the final v2 pack receipt
     val pins=mapOf(
         WORKSHOP_SCENE_ID to Pin("workshop-scene-shift-fixed",3,"acae0057a4cd868e45d5370ea66c9f54f2709a790b72e522d30bcea1af61ef02"),
         WORKSHOP_PIXEL_ID to Pin("workshop-pixel-journey-fixed",3,"62853c46d1a3685f70867eb56c7c8781173992acb6934bfa097c2f5068fc465a"),

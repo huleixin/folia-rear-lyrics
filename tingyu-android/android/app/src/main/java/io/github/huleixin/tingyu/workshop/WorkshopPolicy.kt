@@ -190,7 +190,7 @@ internal class WorkshopPolicy(
         val targets=root.strings("targets",setOf("front","rear"))
         root.strings("backends",setOf("web"))
         val access=root.text("access",8);demand(access in setOf("free","pro"))
-        if(id in WORKSHOP_SECOND_BATCH_RENDERERS)demand(abi==2&&host==2&&access=="pro"&&min>=601&&targets==setOf("front","rear"),"preview_policy")
+        if(id in WORKSHOP_SECOND_BATCH_RENDERERS)demand(abi==2&&host==2&&access=="pro"&&((ver==1&&min>=601)||(ver==2&&min>=602))&&targets==setOf("front","rear"),"preview_policy")
         root.text("name",64);root.text("description",300);root.text("author",100);root.text("license",100);root.text("sourceCommit",128);root.text("changelog",1500)
         val source=try{URI(root.text("sourceUrl",512))}catch(_:Exception){throw WorkshopException("schema")}
         demand(source.scheme=="https"&&source.host!=null&&source.userInfo==null&&source.fragment==null)
@@ -214,7 +214,7 @@ internal class WorkshopPolicy(
             WORKSHOP_PIXEL_ID->validatePixelSettings(settings)
             WORKSHOP_SCENE_ID->validateSceneSettings(settings)
             WORKSHOP_MOON_ID->validateMoonSettings(settings)
-            in WORKSHOP_SECOND_BATCH_RENDERERS->validateSecondBatchSettings(id,settings)
+            in WORKSHOP_SECOND_BATCH_RENDERERS->validateSecondBatchSettings(id,ver,settings)
             else->throw WorkshopException("renderer_id")
         }
         val ids=HashSet<String>()
@@ -343,7 +343,18 @@ internal class WorkshopPolicy(
                 }
             }
         }
-        private fun validateSecondBatchSettings(id:String,settings:JSONArray){
+        private fun validateSecondBatchSettings(id:String,version:Int,settings:JSONArray){
+            if(version==2){
+                when(id){
+                "ext:tingyu.hz52" -> verifyFixedSettings(settings, mapOf("reach" to listOf(0.4,2.0,0.05,1.0),"beatSensitivity" to listOf(0.4,2.5,0.05,1.0),"sensitivity" to listOf(0.2,3.0,0.05,1.0),"opacity" to listOf(0.1,1.0,0.05,0.8),"fontScale" to listOf(0.6,1.6,0.05,1.0)), mapOf("transparentBackground" to false), emptyMap())
+                "ext:tingyu.iron-time" -> verifyFixedSettings(settings, mapOf("lyricScale" to listOf(70.0,140.0,5.0,100.0),"glow" to listOf(0.0,2.0,0.01,2.0),"peak" to listOf(0.0,1.0,0.01,1.0),"cool" to listOf(0.5,2.0,0.01,0.7),"density" to listOf(0.0,3.0,0.01,2.1),"gravity" to listOf(200.0,1000.0,10.0,200.0),"speed" to listOf(0.5,1.8,0.01,0.5),"life" to listOf(0.5,2.0,0.01,2.0),"shake" to listOf(0.0,1.0,0.01,1.0),"shock" to listOf(0.0,1.5,0.01,1.5),"rhythm" to listOf(0.0,1.0,0.01,1.0),"asym" to listOf(0.0,1.0,0.01,1.0),"vig" to listOf(0.0,1.0,0.01,0.6),"bloomStrength" to listOf(0.0,1.5,0.01,0.75),"vlift" to listOf(-10.0,20.0,1.0,8.0),"fscale" to listOf(0.6,1.6,0.05,1.0),"fjitter" to listOf(0.0,0.5,0.01,0.22)), mapOf("transparentBackground" to false,"bloom" to true,"ambient" to true,"firstToss" to true,"reduce" to false,"flashLimit" to false), mapOf("palette" to (setOf("standard","whitehot","quench") to "standard")))
+                "ext:tingyu.word-tide" -> verifyFixedSettings(settings, mapOf("lyricsLead" to listOf(0.0,1.0,0.05,0.2),"tempo" to listOf(0.0,1.0,0.05,0.5),"texture" to listOf(0.0,1.0,0.05,0.5),"emphasis" to listOf(0.0,1.0,0.05,0.75),"camera" to listOf(0.0,3.0,0.1,1.6),"bounce" to listOf(0.0,0.6,0.05,0.35),"perspective" to listOf(0.1,1.5,0.05,1.0),"lutAmount" to listOf(0.0,1.0,0.05,0.5),"cometSize" to listOf(0.4,3.0,0.05,1.0),"grainRate" to listOf(1.0,24.0,1.0,6.0),"defocus" to listOf(0.0,1.0,0.01,0.05),"drift" to listOf(0.0,3.0,0.1,1.0),"glowSaturation" to listOf(0.0,2.0,0.05,0.2)), mapOf("transparentBackground" to false,"cinema" to false,"comets" to true), mapOf("layout" to (setOf("rich","simple") to "rich"),"grade" to (setOf("none","neutral","cinema","retro","vivid") to "neutral"),"cinemaAspect" to (setOf("none","academy","imax","flat","scope") to "scope"),"cinemaStyle" to (setOf("none","detached","linger","classic","pure") to "none")))
+                "ext:tingyu.vinyl" -> verifyFixedSettings(settings, mapOf("discSize" to listOf(30.0,100.0,1.0,62.0),"spinSeconds" to listOf(6.0,60.0,1.0,20.0),"labelRatio" to listOf(50.0,85.0,1.0,60.0),"textScale" to listOf(60.0,180.0,5.0,125.0)), mapOf("transparentBackground" to false,"showSpindle" to false,"showArm" to true,"sheen" to true,"showNext" to true), mapOf("discSide" to (setOf("left","right") to "right"),"textAlign" to (setOf("left","center") to "left"),"halo" to (setOf("off","cover","theme") to "cover")))
+                    else -> throw WorkshopException("renderer_id")
+                }
+                return
+            }
+            demand(version==1,"preview_policy")
             val numbers=mutableMapOf("lyricScale" to listOf(70.0,140.0,5.0,100.0))
             val enums=mutableMapOf<String,Pair<Set<String>,String>>()
             val accent=when(id){

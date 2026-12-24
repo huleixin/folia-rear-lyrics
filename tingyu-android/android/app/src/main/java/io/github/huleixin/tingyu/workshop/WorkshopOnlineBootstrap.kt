@@ -28,7 +28,7 @@ internal object WorkshopOnlineBootstrap {
         if(BuildConfig.DEBUG||context.packageName!=UpdateTrustAnchors.APP_ID)return WorkshopStore(context,null,null)
         val app=context.applicationContext
         return try {
-            val transport=WorkshopStableTransport(app,STABLE_HOSTS,previewCatalog=BuildConfig.VERSION_CODE>=601)
+            val transport=WorkshopStableTransport(app,STABLE_HOSTS,previewCatalog=BuildConfig.VERSION_CODE>=601,previewCatalogueVersion=if(BuildConfig.VERSION_CODE>=602)2 else 1)
             val policy=WorkshopPolicy(BuildConfig.VERSION_CODE,"stable",STABLE_SIGNING_PUBLIC_KEY_SPKI,AndroidWorkshopBase64,transport::approvedUrl,setOf("front","rear"))
             // The old private ledger is only inspected after an explicit successful stable install.
             // It is never a selector, a network source, or input to the stable ledger's trust floors.

@@ -2,7 +2,7 @@ import type {ObsBrowserSourceConfig} from '../types/obsBrowserSource';
 import type {RearStateSnapshot} from './rearStateRelay';
 import type {RearNativeTrack} from './rearLyricsTransport';
 import {isBuiltinVisualizerMode} from '../types/visualizerModes';
-export const FIXED_REAR_MODES=['workshop-scene-shift-fixed','workshop-pixel-journey-fixed','workshop-moonfall-fixed','workshop-sweet-lyrics-fixed','workshop-hz52-fixed','workshop-iron-time-fixed','workshop-word-tide-fixed','workshop-vinyl-fixed'] as const;
+export const FIXED_REAR_MODES=['workshop-scene-shift-fixed','workshop-pixel-journey-fixed','workshop-moonfall-fixed','workshop-sweet-lyrics-fixed','workshop-hz52-fixed','workshop-iron-time-fixed','workshop-word-tide-fixed','workshop-vinyl-fixed','workshop-hz52-v2-fixed','workshop-iron-time-v2-fixed','workshop-word-tide-v2-fixed','workshop-vinyl-v2-fixed'] as const;
 export type FixedRearMode=typeof FIXED_REAR_MODES[number];
 export const isFixedRearMode=(value:unknown):value is FixedRearMode=>typeof value==='string'&&(FIXED_REAR_MODES as readonly string[]).includes(value);
 export const isNativeRearCard=()=>typeof window!=='undefined'&&window.location.origin==='https://rear.folia.local'&&new URLSearchParams(window.location.search).get('nativeCard')==='1';

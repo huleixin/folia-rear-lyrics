@@ -66,6 +66,7 @@ public final class ThemeWorkshopProjection {
  }
  private static boolean secondId(String id){return "ext:tingyu.hz52".equals(id)||"ext:tingyu.iron-time".equals(id)||"ext:tingyu.word-tide".equals(id)||"ext:tingyu.vinyl".equals(id);}
  public static synchronized boolean supportedId(Context c,String id){return supported(c)&&allowedId(id)&&(!secondId(id)||lease.matchesProfile(MAML_129,SystemClock.elapsedRealtime()));}
+ public static synchronized boolean supportedVersion(Context c,String id,int version){return supportedId(c,id)&&(!secondId(id)||version==1);}
  static boolean allowedId(String id){
   return "ext:cloudy.huanjing".equals(id)||"ext:zilux.pixel-journey".equals(id)||"ext:folium.moonfall".equals(id)||"ext:wjk.sweet-lyrics".equals(id)||secondId(id);
  }
@@ -90,7 +91,7 @@ public final class ThemeWorkshopProjection {
   d.put("themeBinding",new JSONObject().put("session",snapshot.getString("session")).put("generation",snapshot.getLong("generation")).put("transactionId",snapshot.getString("transactionId")).put("songId",snapshot.getString("songId")).put("leaseMs",LEASE_MS));
   JSONObject currentBinding=new JSONObject().put("enabled",true).put("session",snapshot.getString("session")).put("generation",snapshot.getLong("generation")).put("transactionId",snapshot.getString("transactionId")).put("songId",snapshot.getString("songId")).put("nonce",snapshot.getString("nonce")).put("workshopId",d.getJSONObject("manifest").getString("id")).put("workshopVersion",d.getJSONObject("manifest").getInt("versionCode")).put("selectionGeneration",d.getLong("generation"));
   if(!sameSelection(c,currentBinding)||!identityMatches(snapshot,RearNativeTrack.snapshot()))return snapshot;
-  synchronized(ThemeWorkshopProjection.class){if(authorizedLease(c,uid,false)&&supportedId(c,currentBinding.optString("workshopId"))){binding=currentBinding;snapshot.put("workshopRearStage",d);}}
+  synchronized(ThemeWorkshopProjection.class){if(authorizedLease(c,uid,false)&&supportedVersion(c,currentBinding.optString("workshopId"),currentBinding.optInt("workshopVersion"))){binding=currentBinding;snapshot.put("workshopRearStage",d);}}
   return snapshot;
  }
  private static boolean sameSelection(Context c,JSONObject binding){JSONObject d=WorkshopRearAutomation.resolveTheme(c,RearLyricsState.appOwnedRandomInput()).getDescriptor();JSONObject manifest=d==null?null:d.optJSONObject("manifest");return manifest!=null&&binding.optLong("selectionGeneration",-1)==d.optLong("generation",-2)&&binding.optString("workshopId").equals(manifest.optString("id"))&&binding.optInt("workshopVersion")==manifest.optInt("versionCode");}

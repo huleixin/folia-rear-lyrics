@@ -74,8 +74,9 @@ internal class WorkshopStore internal constructor(
     private fun rearAllowed()=appOwnedRear()||themeRear()||lspRear()
     private fun entryAllowed(target:String,id:String)=target!="rear"||appOwnedRear()||(themeRear()&&ThemeWorkshopProjection.supportedId(app,id)||lspRear())&&id in FixedBuiltinReviewed.pins
     private fun entryVersionAllowed(target:String,id:String,version:Int,hash:String):Boolean{
+        if(target=="rear"&&rearMode()=="theme")return ThemeWorkshopProjection.supportedVersion(app,id,version)
         if(target!="rear"||rearMode()!="lsp")return true
-        val pin=FixedBuiltinReviewed.pins[id]?:return false
+        val pin=FixedBuiltinReviewed.pinFor(id,version)?:return false
         return pin.version==version&&pin.sha==hash
     }
     private fun withRearCapability(snapshot:JSONObject):JSONObject{

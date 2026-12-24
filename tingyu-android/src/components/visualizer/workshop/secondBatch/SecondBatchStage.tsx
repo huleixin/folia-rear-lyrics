@@ -10,20 +10,23 @@ import {makeStageContext,projectLyrics,projectAudio,NO_AUDIO,type SecondBatchRun
 import {StageRuntime,type StageSize} from '../stageRuntime';
 import {resolveRearWorkshopContentForViewport} from '../rearWorkshopLayout';
 import {createSceneShiftPresentationTask} from '../sceneShiftPresentationTask';
-import {SECOND_BATCH_SCHEMAS} from '../../../../../shared/workshopSecondBatch.mjs';
+import {secondBatchSchema} from '../../../../../shared/workshopSecondBatch.mjs';
 import {drawHz52} from './Hz52';
 import {drawIronTime} from './IronTime';
 import {drawWordTide} from './WordTide';
 import {drawVinyl} from './Vinyl';
+import {drawVinylFidelity,vinylFidelityNeedsFrame} from './VinylFidelity';
+const Hz52Fidelity=React.lazy(()=>import('./Hz52FidelityStage'));
+const IronTimeFidelity=React.lazy(()=>import('./IronTimeRenderer'));
+const WordTideFidelity=React.lazy(()=>import('./WordTideFidelityStage'));
 
 const DRAWERS={ 'hz52-canvas-v1':drawHz52,'iron-time-canvas-v1':drawIronTime,'word-tide-canvas-v1':drawWordTide,'vinyl-canvas-v1':drawVinyl };
 const names:Record<SecondBatchId,string>={'ext:tingyu.hz52':'52Hz','ext:tingyu.iron-time':'IronTime','ext:tingyu.word-tide':'字潮','ext:tingyu.vinyl':'黑胶唱片'};
-const version=1;
 const finiteBound=(n:number,lo:number,hi:number)=>Number.isFinite(n)?Math.min(hi,Math.max(lo,n)):lo;
 type Props=Omit<WorkshopStageProps,'descriptor'|'loadFont'|'verifyFont'>&{descriptor:SecondBatchRuntimeDescriptor;fixedMode?:string};
 
-export function fixedDescriptor(id:SecondBatchId):SecondBatchRuntimeDescriptor {
-    const schema=SECOND_BATCH_SCHEMAS[id];
+export function fixedDescriptor(id:SecondBatchId,version:1|2=1):SecondBatchRuntimeDescriptor {
+    const schema=secondBatchSchema(id,version);if(!schema)throw new Error("fixed_stage_schema");
     const settings=Object.freeze(Object.fromEntries(schema.settings.map(s=>[s.id,s.default])) as Record<string,Scalar>);
     return Object.freeze({id,versionCode:version,generation:0,target:'rear',scope:'manual',songIdentity:null,
         stage:Object.freeze({renderer:schema.renderer as SecondBatchRenderer}),settings});
@@ -31,7 +34,7 @@ export function fixedDescriptor(id:SecondBatchId):SecondBatchRuntimeDescriptor {
 
 /** Trusted statically bundled Canvas code only. All time and audio originate from the host;
  * data packs merely select one reviewed renderer and finite tuning schema. */
-const SecondBatchStage=React.memo(function SecondBatchStage(props:Props) {
+const CanvasSecondBatchStage=React.memo(function CanvasSecondBatchStage(props:Props) {
     const canvas=useRef<HTMLCanvasElement>(null),runtime=useRef<StageRuntime|null>(null),latest=useRef(props);
     const ready=useRef<unknown>(null),cover=useRef<CanvasImageSource|null>(null),resizeCurrent=useRef<(()=>void)|null>(null);
     const fence=useRef({notify:props.onSurfaceReady,request:props.surfaceRequest});
@@ -59,6 +62,7 @@ const SecondBatchStage=React.memo(function SecondBatchStage(props:Props) {
         const enabled=()=>latest.current.enabled&&(latest.current.frameDriver?.visible()??!document.hidden);
         const driver=new StageRuntime(current.current,{
             enabled,continuous:()=>false,
+            needsPausedFrame:()=>latest.current.descriptor.id==="ext:tingyu.vinyl"&&latest.current.descriptor.versionCode===2&&vinylFidelityNeedsFrame(painter),
             schedule:props.frameDriver?.schedule??(cb=>!firstPaint||!!latest.current.onSurfaceReady&&latest.current.onSurfaceReady!==ready.current?task?task.schedule(cb):requestVisualizerAnimationFrame(cb):requestVisualizerAnimationFrame(cb)),
             cancel:props.frameDriver?.cancel??(n=>{if(!task?.cancel(n))cancelVisualizerAnimationFrame(n);}),
             sample(){
@@ -73,7 +77,7 @@ const SecondBatchStage=React.memo(function SecondBatchStage(props:Props) {
                 if(contextLost)throw new Error('workshop-canvas-context-lost');
                 if(s.safeArea.width<=0||s.safeArea.height<=0)return;
                 const p=latest.current;
-                const draw=DRAWERS[p.descriptor.stage.renderer];if(!draw)throw new Error('workshop-renderer');
+                const draw=p.descriptor.id==="ext:tingyu.vinyl"&&p.descriptor.versionCode===2?drawVinylFidelity:DRAWERS[p.descriptor.stage.renderer];if(!draw)throw new Error('workshop-renderer');
                 painter.setTransform(surface.width/s.width,0,0,surface.height/s.height,0,0);
                 painter.save();try{painter.clearRect(0,0,s.width,s.height);draw(painter,reduced?.matches&&!c.appearance.staticMode?{...c,appearance:{...c.appearance,staticMode:true}}:c,f,s,p.descriptor.settings,cover.current);}finally{painter.restore();}
                 firstPaint=true;
@@ -150,9 +154,16 @@ const SecondBatchStage=React.memo(function SecondBatchStage(props:Props) {
       data-fixed-stage={props.fixedMode} data-fixed-version={props.fixedMode?props.descriptor.versionCode:undefined}
       role="img" aria-label={names[props.descriptor.id]} style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none',opacity:props.visualizerOpacity??1}}/>;
 });
-export default SecondBatchStage;
+export default function SecondBatchStage(props:Props){
+    if(props.descriptor.versionCode===2){
+        if(props.descriptor.id==="ext:tingyu.hz52")return <Hz52Fidelity {...props}/>;
+        if(props.descriptor.id==="ext:tingyu.iron-time")return <IronTimeFidelity {...props}/>;
+        if(props.descriptor.id==="ext:tingyu.word-tide")return <WordTideFidelity {...props}/>;
+    }
+    return <CanvasSecondBatchStage {...props}/>;
+}
 
 export function FixedSecondBatch({id,mode,onFixedReady,onFixedError,...props}:VisualizerSharedProps&{id:SecondBatchId;mode:string;onFixedReady:()=>void;onFixedError:()=>void}) {
-    const descriptor=useMemo(()=>fixedDescriptor(id),[id]);
+    const descriptor=useMemo(()=>fixedDescriptor(id,mode.includes("-v2-")?2:1),[id,mode]);
     return <SecondBatchStage {...props} descriptor={descriptor} fixedMode={mode} enabled={true} trackInstance={String(props.seed??props.songTitle??'no-track')} onSurfaceReady={onFixedReady} onSurfaceError={onFixedError}/>;
 }

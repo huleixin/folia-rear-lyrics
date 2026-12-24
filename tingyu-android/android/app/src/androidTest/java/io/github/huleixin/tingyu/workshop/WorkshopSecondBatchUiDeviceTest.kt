@@ -26,7 +26,7 @@ class WorkshopSecondBatchUiDeviceTest {
         val ctx=inst.targetContext
         val args=InstrumentationRegistry.getArguments()
         check(BuildConfig.DEBUG&&ctx.packageName=="io.github.huleixin.tingyu.motiontest")
-        check(args.getString("workshopFixtureScope")=="second-batch-v1")
+        check(args.getString("workshopFixtureScope") in setOf("second-batch-v1","second-batch-v2"))
         val run=checkNotNull(args.getString("workshopFixtureRun"))
         check(run.matches(Regex("[A-Za-z0-9_-]{1,32}")))
         val root=File(ctx.filesDir,"qa-second-batch-ui-$run")

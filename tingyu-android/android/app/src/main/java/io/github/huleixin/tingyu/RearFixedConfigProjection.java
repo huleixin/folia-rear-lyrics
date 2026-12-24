@@ -32,7 +32,7 @@ final class RearFixedConfigProjection {
     static JSONObject deliver(JSONObject normal,String approvedMode)throws Exception{
         JSONObject sanitized=sanitize(normal,"classic");
         if(sanitized==null)return null;JSONObject out=new JSONObject(sanitized.toString());
-        if(mainTrackActive(normal)&&("workshop-scene-shift-fixed".equals(approvedMode)||"workshop-pixel-journey-fixed".equals(approvedMode)||"workshop-moonfall-fixed".equals(approvedMode)||"workshop-sweet-lyrics-fixed".equals(approvedMode)||"workshop-hz52-fixed".equals(approvedMode)||"workshop-iron-time-fixed".equals(approvedMode)||"workshop-word-tide-fixed".equals(approvedMode)||"workshop-vinyl-fixed".equals(approvedMode))){
+        if(mainTrackActive(normal)&&("workshop-scene-shift-fixed".equals(approvedMode)||"workshop-pixel-journey-fixed".equals(approvedMode)||"workshop-moonfall-fixed".equals(approvedMode)||"workshop-sweet-lyrics-fixed".equals(approvedMode)||"workshop-hz52-fixed".equals(approvedMode)||"workshop-iron-time-fixed".equals(approvedMode)||"workshop-word-tide-fixed".equals(approvedMode)||"workshop-vinyl-fixed".equals(approvedMode)||"workshop-hz52-v2-fixed".equals(approvedMode)||"workshop-iron-time-v2-fixed".equals(approvedMode)||"workshop-word-tide-v2-fixed".equals(approvedMode)||"workshop-vinyl-v2-fixed".equals(approvedMode))){
             out.put("visualizerMode",approvedMode);
             // Do not modify saved config. The existing ordinary override is already selected natively.
             out.remove("randomVisualizer");out.remove("randomVisualizerSelectedMode");out.remove("randomVisualizerSongKey");

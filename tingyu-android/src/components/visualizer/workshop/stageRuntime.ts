@@ -6,6 +6,8 @@ export interface StageRuntimeDriver {
     sample():{time:number;paused:boolean;audio:AudioFrame};
     enabled():boolean;
     continuous():boolean;
+    /** Optional finite host-owned transition (e.g. vinyl tonearm lift), never a package callback. */
+    needsPausedFrame?():boolean;
     schedule(cb:(time:number)=>void):number;
     cancel(handle:number):void;
     onFrame(context:StageContext,frame:StageFrame,size:StageSize):void;
@@ -56,7 +58,7 @@ export class StageRuntime {
             const frame=sampleStageFrame(this.context,time,paused,audio,this.previous);
             this.previous=frame;
             this.driver.onFrame(this.context,frame,this.size);
-            if(!paused&&!this.context.appearance.staticMode&&this.driver.continuous())this.invalidate();
+            if(!this.context.appearance.staticMode&&(!paused&&this.driver.continuous()||this.driver.needsPausedFrame?.()===true))this.invalidate();
         }catch(error){
             this.failed=true;
             this.driver.onFailure?.(error);

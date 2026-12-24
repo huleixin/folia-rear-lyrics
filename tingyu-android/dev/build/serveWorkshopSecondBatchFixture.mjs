@@ -18,7 +18,7 @@ for(const r of receipt.receipts){
     if(validated.sha256!==r.sha256||validated.size!==r.size||validated.manifest.sourceCommit!==receipt.sourceCommit)throw Error('artifact_integrity');
     const thumb=readFileSync(resolve(root,r.preview));validateStaticWebp(thumb);
     const hash=createHash('sha256').update(thumb).digest('hex');if(hash!==r.previewSha256)throw Error('preview_integrity');
-    const path=prefix+'packages/'+encodeURIComponent(r.id)+'/1';
+    const path=prefix+'packages/'+encodeURIComponent(r.id)+'/'+validated.manifest.versionCode;
     packages.set(path,bytes);
     entries.push({manifest:validated.manifest,downloadUrl:'http://10.0.2.2:48769'+path,size:bytes.length,sha256:r.sha256,preview:{mime:'image/webp',width:320,height:200,sha256:hash,base64:thumb.toString('base64')}});
 }

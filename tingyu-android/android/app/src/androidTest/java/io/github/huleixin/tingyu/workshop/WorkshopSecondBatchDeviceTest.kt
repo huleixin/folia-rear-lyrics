@@ -22,7 +22,8 @@ class WorkshopSecondBatchDeviceTest {
         val inst=InstrumentationRegistry.getInstrumentation()
         val context=inst.targetContext
         check(BuildConfig.DEBUG&&context.packageName=="io.github.huleixin.tingyu.motiontest")
-        check(InstrumentationRegistry.getArguments().getString("workshopFixtureScope")=="second-batch-v1")
+        val fidelity=InstrumentationRegistry.getArguments().getString("workshopFixtureScope")=="second-batch-v2"
+        check(fidelity||InstrumentationRegistry.getArguments().getString("workshopFixtureScope")=="second-batch-v1")
         val ids=listOf("ext:tingyu.hz52","ext:tingyu.iron-time","ext:tingyu.word-tide","ext:tingyu.vinyl")
         val prefs=context.getSharedPreferences("rear_lyrics",0)
         val previous=prefs.getString("backend",null)
@@ -65,14 +66,24 @@ class WorkshopSecondBatchDeviceTest {
                     await("Exact signed install failed: $id"){included(store.state.value,id)}
                     assertTrue(store.select("front",id))
                     assertTrue(store.select("rear",id))
-                    assertTrue(store.parameter("front",id,"lyricScale",125))
-                    assertTrue(store.parameter("rear",id,"lyricScale",80))
+                    if(fidelity){
+                        assertTrue(store.parameter("front",id,"transparentBackground",true))
+                        assertTrue(store.parameter("rear",id,"transparentBackground",false))
+                    }else{
+                        assertTrue(store.parameter("front",id,"lyricScale",125))
+                        assertTrue(store.parameter("rear",id,"lyricScale",80))
+                    }
                     assertEquals(id,store.activeStage("front")!!.getJSONObject("manifest").getString("id"))
-                    assertEquals(125.0,store.activeStage("front")!!.getJSONObject("parameters").getDouble("lyricScale"),1e-9)
-                    assertEquals(80.0,store.activeStage("rear")!!.getJSONObject("parameters").getDouble("lyricScale"),1e-9)
+                    if(fidelity){
+                        assertTrue(store.activeStage("front")!!.getJSONObject("parameters").getBoolean("transparentBackground"))
+                        assertFalse(store.activeStage("rear")!!.getJSONObject("parameters").getBoolean("transparentBackground"))
+                    }else{
+                        assertEquals(125.0,store.activeStage("front")!!.getJSONObject("parameters").getDouble("lyricScale"),1e-9)
+                        assertEquals(80.0,store.activeStage("rear")!!.getJSONObject("parameters").getDouble("lyricScale"),1e-9)
+                    }
                     RearWorkshopVerification.verify(context,id) // actual rear WebClient signed descriptor; no rendering claim
                 }
-                val pins=FixedBuiltinReviewed.pins.filterKeys{it in ids}
+                val pins=(if(fidelity)FixedBuiltinReviewed.fidelityPins else FixedBuiltinReviewed.pins).filterKeys{it in ids}
                 assertEquals(ids.toSet(),pins.keys)
                 val verified=store.fixedCandidates().rows.associateBy{it.id}
                 for((id,pin) in pins){
@@ -91,8 +102,13 @@ class WorkshopSecondBatchDeviceTest {
                 assertNull(store.activeStage("front"));assertNull(store.activeStage("rear"))
                 store.install(id);await("Reinstall failed"){included(store.state.value,id)}
                 assertTrue(store.select("front",id));assertTrue(store.select("rear",id))
-                assertEquals(125.0,store.activeStage("front")!!.getJSONObject("parameters").getDouble("lyricScale"),1e-9)
-                assertEquals(80.0,store.activeStage("rear")!!.getJSONObject("parameters").getDouble("lyricScale"),1e-9)
+                if(fidelity){
+                    assertTrue(store.activeStage("front")!!.getJSONObject("parameters").getBoolean("transparentBackground"))
+                    assertFalse(store.activeStage("rear")!!.getJSONObject("parameters").getBoolean("transparentBackground"))
+                }else{
+                    assertEquals(125.0,store.activeStage("front")!!.getJSONObject("parameters").getDouble("lyricScale"),1e-9)
+                    assertEquals(80.0,store.activeStage("rear")!!.getJSONObject("parameters").getDouble("lyricScale"),1e-9)
+                }
                 RearWorkshopVerification.verify(context,id)
                 // Emulator has no legitimate physical Xiaomi LSP host; absence must fail closed.
                 check(prefs.edit().putString("backend","lsp").commit());repo.capabilityChanged()
