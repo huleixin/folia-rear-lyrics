@@ -1,6 +1,7 @@
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { currentSongQuality, useAudioToolsStore, QUALITY_LABELS } from '../stores/useAudioToolsStore';
+import { decodeSharedRecipe, encodeSharedRecipe, isPersonalSoundRecipe } from '../audio/soundRecipeShare';
 import { OFFICIAL_SOUNDSCAPE_METAS } from '../audio/officialSoundscapes';
 import {
     AI_TUNER_SIMPLE_PRESETS,
@@ -127,7 +128,7 @@ export type NativeToolsSnapshot = {
         headroomDb: number;
         bypass: boolean;
         officialSoundscapes: { id: string; name: string; englishName: string; accentHint: string; tagline: string }[];
-        userRecipes: { id: string; name: string }[];
+        userRecipes: { id: string; name: string; sharePayload?: string }[];
         aiTuner: {
             mode: 'simple' | 'free';
             busy: boolean;
@@ -365,8 +366,8 @@ function buildEffectsSnapshot() {
             tagline: m.tagline,
         })),
         userRecipes: collection.recipes
-            .filter(r => r.source === 'user' || r.source === 'ai')
-            .map(r => ({ id: r.id, name: r.name })),
+            .filter(isPersonalSoundRecipe)
+            .map(r => ({ id: r.id, name: r.name, sharePayload: encodeSharedRecipe(r) })),
         aiTuner: (() => {
             const ai = state.aiTunerSession;
             const currentEntry = getCurrentAiHistoryEntry(ai);
@@ -783,9 +784,18 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
             syncNativeTools();
             return res.ok;
         }
+        case 'effectsImportSharedRecipe': {
+            const store = useAudioSettingsStore.getState();
+            const candidate = decodeSharedRecipe(text, store.soundRecipeCollection.recipes);
+            if (!candidate) return false;
+            const res = store.handleSaveSoundRecipe(candidate, { trust: 'untrusted', setActive: false });
+            lastSent = '';
+            syncNativeTools();
+            return res.ok;
+        }
         case 'effectsSelectUserRecipe': {
             const store = useAudioSettingsStore.getState();
-            const userRecipes = store.soundRecipeCollection.recipes.filter(r => r.source === 'user' || r.source === 'ai');
+            const userRecipes = store.soundRecipeCollection.recipes.filter(isPersonalSoundRecipe);
             const target = userRecipes[value];
             if (!target) return false;
             const res = store.handleApplySoundRecipe(target.id, { intensity: 1 });
@@ -795,7 +805,7 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
         }
         case 'effectsDeleteUserRecipe': {
             const store = useAudioSettingsStore.getState();
-            const userRecipes = store.soundRecipeCollection.recipes.filter(r => r.source === 'user' || r.source === 'ai');
+            const userRecipes = store.soundRecipeCollection.recipes.filter(isPersonalSoundRecipe);
             const target = userRecipes[value];
             if (!target) return false;
             const res = store.handleDeleteSoundRecipe(target.id);
@@ -810,7 +820,7 @@ export function runNativeToolsAction(action: string, value: number, text = ''): 
             const nextName = text.slice(sep + 1).trim();
             if (!Number.isInteger(idx) || idx < 0 || !nextName) return false;
             const store = useAudioSettingsStore.getState();
-            const userRecipes = store.soundRecipeCollection.recipes.filter(r => r.source === 'user' || r.source === 'ai');
+            const userRecipes = store.soundRecipeCollection.recipes.filter(isPersonalSoundRecipe);
             const target = userRecipes[idx];
             if (!target) return false;
             const res = store.handleRenameSoundRecipe(target.id, nextName);

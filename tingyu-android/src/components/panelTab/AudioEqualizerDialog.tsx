@@ -199,7 +199,7 @@ const AudioEqualizerDialog: React.FC<AudioEqualizerDialogProps> = ({ isDaylight,
     const styles = buildEqualizerStyles(isDaylight, theme);
     const commitDraft = () => commitSettings(draftRef.current);
     const canResetCustomSlot = isAudioEqualizerCustomSlotId(draft.preset);
-    const userSavedRecipes = soundRecipeCollection.recipes.filter(r => r.source === 'user' || r.source === 'ai');
+    const userSavedRecipes = soundRecipeCollection.recipes.filter(r => r.source === 'user' || r.source === 'ai' || r.source === 'imported');
     const isOfficialActive = isOfficialSoundscapeId(soundRecipeCollection.activeRecipeId);
 
     if (typeof document === 'undefined') {

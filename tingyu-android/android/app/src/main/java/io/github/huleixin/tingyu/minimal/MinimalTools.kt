@@ -92,6 +92,7 @@ data class MinimalSoundscapeCard(
 data class MinimalUserRecipeItem(
     val id: String,
     val name: String,
+    val sharePayload: String = "",
 )
 
 data class MinimalAiSimplePreset(
@@ -380,6 +381,7 @@ data class MinimalTools(
                     userRecipeList += MinimalUserRecipeItem(
                         id = row.optString("id", ""),
                         name = row.optString("name", ""),
+                        sharePayload = row.optString("sharePayload", ""),
                     )
                 }
             }

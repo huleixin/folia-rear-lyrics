@@ -53,6 +53,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -885,6 +893,43 @@ fun MinimalEffectsSheet(
     var showAiTuner by remember { mutableStateOf(initialShowAiTuner) }
     var showOfficialDetail by remember { mutableStateOf(false) }
     var showUserRecipes by remember { mutableStateOf(false) }
+    val recipeContext = LocalContext.current
+    val recipeScope = rememberCoroutineScope()
+    var recipePreview by remember { mutableStateOf<SoundRecipeFile.Preview?>(null) }
+    var recipeStatus by remember { mutableStateOf("") }
+    var recipeBusy by remember { mutableStateOf(false) }
+    var pendingRecipeExport by remember { mutableStateOf<String?>(null) }
+    var importBeforeCount by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(effects.userRecipes.size) {
+        if (importBeforeCount >= 0 && effects.userRecipes.size > importBeforeCount) {
+            recipeStatus = "配方已导入，点击新配方即可使用。"
+            importBeforeCount = -1
+            recipeBusy = false
+        }
+    }
+    val recipePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !recipeBusy) recipeScope.launch {
+            recipeBusy = true
+            recipeStatus = ""
+            try { recipePreview = SoundRecipeFile.read(recipeContext, uri) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { recipeStatus = "无法读取音效配方：文件格式、版本或内容无效。" }
+            finally { recipeBusy = false }
+        }
+    }
+    val recipeExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(SoundRecipeFile.MIME)) { uri ->
+        val payload = pendingRecipeExport
+        pendingRecipeExport = null
+        if (uri != null && payload != null) recipeScope.launch {
+            recipeBusy = true
+            try {
+                SoundRecipeFile.write(recipeContext, uri, payload)
+                recipeStatus = "配方已导出到文件。"
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { recipeStatus = "无法保存配方文件，请重试。" }
+            finally { recipeBusy = false }
+        }
+    }
     var showPromoDialog by remember { mutableStateOf(initialShowPromoDialog) }
     var showProGuide by remember { mutableStateOf(false) }
     val vividAvailable = effects.pro.isPro || effects.pro.isInternalTester
@@ -1308,6 +1353,16 @@ fun MinimalEffectsSheet(
                     exit = shrinkVertically(tween(TingYuMotion.SizeShortMs)) + fadeOut(tween(TingYuMotion.PageFadeMs)),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            enabled = !recipeBusy && actions.available,
+                            onClick = {
+                                recipeStatus = ""
+                                try { recipePicker.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }
+                                catch (_: Exception) { recipeStatus = "无法打开系统文件选择器。" }
+                            },
+                            modifier = Modifier.align(Alignment.End),
+                        ) { Text("导入配方", color = theme.accent) }
+                        if (recipeStatus.isNotEmpty()) Text(recipeStatus, color = theme.muted, fontSize = 11.5.sp)
                         if (effects.userRecipes.isEmpty()) {
                             Text("暂无已保存配方，可在 AI 调音师或声境微调中保存。", color = theme.muted, fontSize = 11.5.sp)
                         } else {
@@ -1343,35 +1398,54 @@ fun MinimalEffectsSheet(
                                         if (selected) {
                                             Text("使用中", color = theme.accent, fontSize = 10.5.sp, modifier = Modifier.padding(end = 8.dp))
                                         }
-                                        Text(
-                                            "重命名",
-                                            color = theme.muted,
-                                            fontSize = 11.sp,
-                                            modifier = Modifier
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
-                                                ) {
+                                        var menuOpen by remember(recipe.id) { mutableStateOf(false) }
+                                        Box {
+                                            TextButton(
+                                                onClick = { menuOpen = true },
+                                                modifier = Modifier.semantics { contentDescription = "配方更多操作" },
+                                            ) { Text("⋯", fontSize = 21.sp, color = theme.text) }
+                                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                                DropdownMenuItem(
+                                                    text = { Text("分享配方") },
+                                                    enabled = recipe.sharePayload.isNotEmpty() && !recipeBusy,
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        recipeScope.launch {
+                                                            recipeBusy = true
+                                                            recipeStatus = ""
+                                                            try { SoundRecipeFile.share(recipeContext, recipe.sharePayload) }
+                                                            catch (cancel: CancellationException) { throw cancel }
+                                                            catch (_: Exception) { recipeStatus = "无法分享此配方，请重试。" }
+                                                            finally { recipeBusy = false }
+                                                        }
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("导出到文件") },
+                                                    enabled = recipe.sharePayload.isNotEmpty() && !recipeBusy,
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        pendingRecipeExport = recipe.sharePayload
+                                                        try { recipeExport.launch("听屿音效配方.json") }
+                                                        catch (_: Exception) {
+                                                            pendingRecipeExport = null
+                                                            recipeStatus = "无法打开系统文件保存器。"
+                                                        }
+                                                    },
+                                                )
+                                                DropdownMenuItem(text = { Text("重命名") }, onClick = {
+                                                    menuOpen = false
                                                     deletingIdx = -1
                                                     renamingIdx = userIdx
                                                     renameDraft = recipe.name
-                                                }
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        )
-                                        Text(
-                                            "删除",
-                                            color = Color(0xFFE5534B),
-                                            fontSize = 11.sp,
-                                            modifier = Modifier
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
-                                                ) {
+                                                })
+                                                DropdownMenuItem(text = { Text("删除", color = theme.danger) }, onClick = {
+                                                    menuOpen = false
                                                     renamingIdx = -1
                                                     deletingIdx = userIdx
-                                                }
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        )
+                                                })
+                                            }
+                                        }
                                     }
                                     if (renamingIdx == userIdx) {
                                         OutlinedTextField(
@@ -1603,6 +1677,34 @@ fun MinimalEffectsSheet(
                 }
             }
             Spacer(Modifier.height(16.dp))
+        }
+        recipePreview?.let { preview ->
+            Dialog(onDismissRequest = { recipePreview = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                SettingsDialog(
+                    settingsFlowTheme(),
+                    title = "导入音效配方",
+                    message = "${preview.name}\n十段均衡器 · ${preview.effects} 项效果已配置\n为保护听感，超出导入安全范围的参数会自动调整。保存后不会立即应用。",
+                    confirmLabel = "保存配方",
+                    danger = false,
+                    onConfirm = {
+                        recipePreview = null
+                        if (actions.sendText("effectsImportSharedRecipe", preview.payload)) {
+                            importBeforeCount = effects.userRecipes.size
+                            recipeBusy = true
+                            recipeStatus = "正在保存配方…"
+                            recipeScope.launch {
+                                kotlinx.coroutines.delay(5000)
+                                if (importBeforeCount >= 0) {
+                                    importBeforeCount = -1
+                                    recipeBusy = false
+                                    recipeStatus = "未确认配方已保存，请检查列表后重试。"
+                                }
+                            }
+                        } else recipeStatus = "无法导入配方，请重试。"
+                    },
+                    onDismiss = { recipePreview = null },
+                )
+            }
         }
         if (showProGuide && !vividAvailable) {
             Dialog(onDismissRequest = { showProGuide = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
