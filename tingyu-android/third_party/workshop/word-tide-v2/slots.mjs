@@ -231,7 +231,7 @@ export const drawSlot = (options) => {
             ctx.fillText(chars[gi], 0, 0);
             slotDebug.glyphs += 1;
             callCount[`${index}:${gi}`] = (callCount[`${index}:${gi}`] || 0) + 1;
-            
+
             slotDebug.painted += 1;
             if (smear > 0.5) {
                 ctx.globalAlpha = glyphAlpha * 0.25;

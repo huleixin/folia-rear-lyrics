@@ -220,7 +220,7 @@ export const drawSlot = (options) => {
                 ctx.fillStyle = color;
             }
             ctx.fillText(chars[gi], 0, 0);
-            
+
             if (smear > 0.5) {
                 ctx.globalAlpha = glyphAlpha * 0.25;
                 for (let s = 1; s <= 4; s += 1) ctx.fillText(chars[gi], -smear * (s / 4), 0);
