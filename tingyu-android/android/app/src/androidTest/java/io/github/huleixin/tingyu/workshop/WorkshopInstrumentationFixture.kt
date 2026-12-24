@@ -72,10 +72,17 @@ internal object WorkshopInstrumentationFixture {
         val port=when(fixtureScope){"second-batch-v1"->SECOND_BATCH_PORT;"four-exact-release-bytes"->EXACT_RELEASE_BYTES_PORT;"four-preview-v2"->PREVIEW_PORT;"four-v2"->FOUR_PORT;else->PORT}
         check(allowed(url,port)&&url== "http://$HOST:$port${PREFIX}catalog")
         val policy=WorkshopPolicy(if(second)601 else BuildConfig.VERSION_CODE / 100,"test",key,AndroidWorkshopBase64,{allowed(it,port)},if(fixtureScope!="geometry-v1")setOf("front","rear")else setOf("front"))
+        val offline=args.getString("workshopOfflineFixture")=="1"
+        check(!offline||second) // This test-only path supplies already signed exact bytes; it never grants rights.
+        val offlineRoot=File(instrumentation.targetContext.filesDir,"qa-workshop-offline-v1")
         val transport=object:WorkshopTransport{
-            override fun getCatalog(canceled:()->Boolean)=get(url,WORKSHOP_CATALOG_LIMIT,null,canceled,{},port)
-            override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit)=
-                get(entry.url,entry.size,if(entry.manifest.access=="pro")bearer else null,canceled,progress,port)
+            override fun getCatalog(canceled:()->Boolean)=if(offline){
+                check(!canceled());File(offlineRoot,"catalog.json").inputStream().use{it.bounded(WORKSHOP_CATALOG_LIMIT)}
+            } else get(url,WORKSHOP_CATALOG_LIMIT,null,canceled,{},port)
+            override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit)=if(offline){
+                check(!canceled()&&entry.id in setOf("ext:tingyu.hz52","ext:tingyu.iron-time","ext:tingyu.word-tide","ext:tingyu.vinyl")&&entry.version==1)
+                File(offlineRoot,entry.id.substringAfterLast('.')+".zip").inputStream().use{it.bounded(entry.size)}.also{progress(it.size)}
+            } else get(entry.url,entry.size,if(entry.manifest.access=="pro")bearer else null,canceled,progress,port)
         }
         val run=if(second)(args.getString("workshopFixtureRun")?:error("Provide unique second batch QA run")).also{check(it.matches(Regex("[A-Za-z0-9_-]{1,32}")))}else ""
         val root=File(instrumentation.targetContext.noBackupFilesDir,when(fixtureScope){"second-batch-v1"->"isolated-workshop-second-batch-v1-ledger-$run";"four-exact-release-bytes"->"isolated-workshop-four-exact-release-bytes-ledger";"four-preview-v2"->"isolated-workshop-four-preview-v2-ledger";"four-v2"->"isolated-workshop-four-v2-ledger";"sweet-v2"->"isolated-workshop-sweet-v2-ledger";else->"isolated-workshop-instrumentation-ledger"})

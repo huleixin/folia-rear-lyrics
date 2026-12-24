@@ -60,7 +60,7 @@ class WorkshopRearColdBootDeviceTest {
             prefs.edit().putString("backend","shizuku").putBoolean("auto_enabled",true).commit()
             WorkshopInstrumentationFixture.install(inst,entitled={grant.get()}).use{s->
                 s.store.refresh()
-                await("fixture catalog"){s.store.state.value.optBoolean("catalogFresh")}
+                await("fixture catalog (signed transport must succeed)"){s.store.state.value.optBoolean("catalogFresh")}
                 s.store.install(id)
                 await("signed pack unavailable"){s.store.state.value.optJSONArray("installed")?.let{a->(0 until a.length()).any{a.optJSONObject(it)?.optJSONObject("manifest")?.optString("id")==id}}==true}
                 assertTrue(s.store.select("rear",id))
