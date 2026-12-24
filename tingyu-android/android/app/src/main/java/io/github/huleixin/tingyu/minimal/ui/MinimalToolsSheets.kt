@@ -1352,7 +1352,7 @@ fun MinimalEffectsSheet(
                     enter = expandVertically(tween(TingYuMotion.SizeMediumMs)) + fadeIn(tween(TingYuMotion.ControlFadeMs)),
                     exit = shrinkVertically(tween(TingYuMotion.SizeShortMs)) + fadeOut(tween(TingYuMotion.PageFadeMs)),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(
                             enabled = !recipeBusy && actions.available,
                             onClick = {
@@ -1404,9 +1404,16 @@ fun MinimalEffectsSheet(
                                                 onClick = { menuOpen = true },
                                                 modifier = Modifier.semantics { contentDescription = "配方更多操作" },
                                             ) { Text("⋯", fontSize = 21.sp, color = theme.text) }
-                                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                            DropdownMenu(
+                                                expanded = menuOpen,
+                                                onDismissRequest = { menuOpen = false },
+                                                containerColor = theme.card,
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = androidx.compose.foundation.BorderStroke(1.dp, theme.line),
+                                                tonalElevation = 0.dp,
+                                            ) {
                                                 DropdownMenuItem(
-                                                    text = { Text("分享配方") },
+                                                    text = { Text("分享配方", color = if (recipe.sharePayload.isNotEmpty() && !recipeBusy) theme.text else theme.muted, fontSize = 13.sp) },
                                                     enabled = recipe.sharePayload.isNotEmpty() && !recipeBusy,
                                                     onClick = {
                                                         menuOpen = false
@@ -1421,7 +1428,7 @@ fun MinimalEffectsSheet(
                                                     },
                                                 )
                                                 DropdownMenuItem(
-                                                    text = { Text("导出到文件") },
+                                                    text = { Text("导出到文件", color = if (recipe.sharePayload.isNotEmpty() && !recipeBusy) theme.text else theme.muted, fontSize = 13.sp) },
                                                     enabled = recipe.sharePayload.isNotEmpty() && !recipeBusy,
                                                     onClick = {
                                                         menuOpen = false
@@ -1433,13 +1440,13 @@ fun MinimalEffectsSheet(
                                                         }
                                                     },
                                                 )
-                                                DropdownMenuItem(text = { Text("重命名") }, onClick = {
+                                                DropdownMenuItem(text = { Text("重命名", color = theme.text, fontSize = 13.sp) }, onClick = {
                                                     menuOpen = false
                                                     deletingIdx = -1
                                                     renamingIdx = userIdx
                                                     renameDraft = recipe.name
                                                 })
-                                                DropdownMenuItem(text = { Text("删除", color = theme.danger) }, onClick = {
+                                                DropdownMenuItem(text = { Text("删除", color = theme.danger, fontSize = 13.sp) }, onClick = {
                                                     menuOpen = false
                                                     renamingIdx = -1
                                                     deletingIdx = userIdx
