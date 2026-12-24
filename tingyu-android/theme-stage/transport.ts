@@ -22,6 +22,35 @@ function expectStage(song='', transaction='') {
 function forgetFrame() {
  visibleSong=visibleTransaction='';setStageFrame('');
 }
+
+// The native provider has not yet committed the restored workshop/owner.
+// Do not publish the previous configuration with workshop=null: that mounts
+// its built-in fallback, and may present it as the ready frame of the same song.
+// Immutable lyric/config caches can stay resident; nothing may consume them
+// until an authoritative snapshot is committed again.
+function suspendPendingStage() {
+ themeWorkshop=null;
+ expectStage();
+ forgetFrame();
+ snapshot=null;
+ aodAnchor=null;
+ status.dataReady=false;
+ status.stageMounted=false;
+ status.layoutStable=false;
+ status.firstFrame='pending';
+ status.renderedStageId=null;
+ status.renderedTransactionId=null;
+ status.transactionId=null;
+ status.requestedStage=null;
+ status.receivedStage=null;
+ status.committedTransaction=null;
+ if(!status.restorationPending){
+  status.restorationPending=true;
+  updatePowerData(null);
+  listeners.forEach(fn=>fn(null));
+ }
+}
+
 function claimVisibleFrame() {
  if(active && visibleSong && visibleSong===requestedSong && visibleTransaction===requestedTransaction && snapshot?.transactionId===visibleTransaction) setStageFrame(visibleSong);
 }
@@ -126,10 +155,10 @@ async function refresh(){
     const s=await request('/snapshot');if(guard!==epoch||!active)return;
     // Reject stale/retired snapshots before mutating the visible selection or resource transaction.
     const previous=clock.sample;if(clock.retired.has(s.session)||(previous&&previous.session===s.session&&(s.generation<previous.generation||s.revision<previous.revision||(s.revision===previous.revision&&s.serverElapsedMs<previous.serverElapsedMs))))return;
-    if(s.enabled===false){themeWorkshop=null;expectStage();forgetFrame();applyThemePower(status.life==='enterAod'?'AOD':'NORMAL');selectWallpaper(canShowWallpaper()?defaultWallpaper:null);snapshot=null;doc=null;config=null;lyricKey=configKey=coverKey='';if(coverUrl)URL.revokeObjectURL(coverUrl);coverUrl=null;resolveResources.clear();missingPhotoEpoch=-1;if(ownedFont)document.fonts.delete(ownedFont);ownedFont=null;loadedFontId="";updatePowerData(null);listeners.forEach(fn=>fn(null));status.enabled=false;return;}
+    if(s.enabled===false){status.restorationPending=false;themeWorkshop=null;expectStage();forgetFrame();applyThemePower(status.life==='enterAod'?'AOD':'NORMAL');selectWallpaper(canShowWallpaper()?defaultWallpaper:null);snapshot=null;doc=null;config=null;lyricKey=configKey=coverKey='';if(coverUrl)URL.revokeObjectURL(coverUrl);coverUrl=null;resolveResources.clear();missingPhotoEpoch=-1;if(ownedFont)document.fonts.delete(ownedFont);ownedFont=null;loadedFontId="";updatePowerData(null);listeners.forEach(fn=>fn(null));status.enabled=false;return;}
     status.enabled=true;
     if(s.idle===true){
-      themeWorkshop=null;
+      status.restorationPending=false;themeWorkshop=null;
       // A decoder replacement can briefly clear both ownership records.
       if(snapshot && !s.explicitStop && !idleSince){idleSince=performance.now();setTimeout(()=>{if(guard===epoch && idleSince)refresh();},350);}
       if(snapshot && !s.explicitStop && performance.now()-idleSince<320)return;
@@ -148,14 +177,16 @@ async function refresh(){
       return;
     }
     idleSince=0;selectWallpaper(null);
-    if(s.pending && s.songId===requestedSong){if(themeWorkshop){themeWorkshop=null;publish();}return;} // A same-song handoff can keep its committed frame.
+    if(s.pending){suspendPendingStage();return;}
     expectStage(s.songId,s.transactionId);
-    if(s.pending){if(themeWorkshop){themeWorkshop=null;publish();}return;} // No extension across an unverified handoff.
 
     if(status.transactionId!==s.transactionId){status.transactionId=s.transactionId;status.receivedStage=s.stage;status.requestedStage=s.stage;record('snapshot-received',{transactionId:s.transactionId,stage:s.stage,providerProtocol:s.protocolVersion,apkBuildId:s.apkBuildId});}
     const owner=s.session+':'+s.generation;
     const nextWorkshop=projectThemeWorkshop(s);
-    if(themeWorkshop&&(!nextWorkshop||themeWorkshop.key!==nextWorkshop.key)){themeWorkshop=null;publish();}
+    if(themeWorkshop&&(!nextWorkshop||themeWorkshop.key!==nextWorkshop.key)){
+      suspendPendingStage();
+      expectStage(s.songId,s.transactionId);
+    }
     // Keep the last committed stage while immutable resources are validated.
         let transferred=false,nextDoc=doc,nextConfig=config;
     let images:Awaited<ReturnType<typeof resolveResources>>|undefined;
@@ -182,14 +213,21 @@ async function refresh(){
     }
     }catch(e){status.cover='failed; built-in fallback: '+String(e);coverKey=s.coverKey;}
     const latest=transferred?await request('/snapshot'):s;
-    if(guard!==epoch||latest.idle||latest.session!==s.session||latest.generation!==s.generation||latest.lyricKey!==s.lyricKey||latest.coverKey!==s.coverKey||latest.configKey!==s.configKey){status.error='old-song transfer discarded';return;}
+    if(guard!==epoch||!active)return;
+    if(latest.pending){
+      // Ignore a stale/retired completion just as in the primary snapshot path.
+      const prior=clock.sample;
+      if(!clock.retired.has(latest.session)&&!(prior&&prior.session===latest.session&&(latest.generation<prior.generation||latest.revision<prior.revision||(latest.revision===prior.revision&&latest.serverElapsedMs<prior.serverElapsedMs))))suspendPendingStage();
+      return;
+    }
+    if(latest.idle||latest.session!==s.session||latest.generation!==s.generation||latest.lyricKey!==s.lyricKey||latest.coverKey!==s.coverKey||latest.configKey!==s.configKey){status.error='old-song transfer discarded';return;}
     if(!clock.accept(latest))return;
     if(images){
       missingPhotoEpoch=images.missing?guard:-1;
       status.resource=images.missing?'custom image unavailable; built-in fallback':
         images.dimensions || (nextConfig.background?.customImage?.url ? 'custom image reused' : 'default');
     }
-    if(!latest.coverKey&&coverUrl){URL.revokeObjectURL(coverUrl);coverUrl=null;coverKey='';}snapshot=latest;doc=nextDoc;config=nextConfig;configKey=s.configKey;lyricKey=s.lyricKey;renewWorkshop(latest);publish();status.error=null;if(status.committedTransaction!==latest.transactionId){status.committedTransaction=latest.transactionId;record('bridge-commit',{transactionId:latest.transactionId,stage:latest.stage});}
+    if(!latest.coverKey&&coverUrl){URL.revokeObjectURL(coverUrl);coverUrl=null;coverKey='';}status.restorationPending=false;status.transactionId=latest.transactionId;status.receivedStage=latest.stage;status.requestedStage=latest.stage;snapshot=latest;doc=nextDoc;config=nextConfig;configKey=s.configKey;lyricKey=s.lyricKey;renewWorkshop(latest);publish();status.error=null;if(status.committedTransaction!==latest.transactionId){status.committedTransaction=latest.transactionId;record('bridge-commit',{transactionId:latest.transactionId,stage:latest.stage});}
     if(status.needsFresh){status.needsFresh=false;status.lastRestore=Date.now();status.restores++;record('restored',{song:snapshot.songId,lyricKey,coverKey,position:clock.at()});}
   }catch(e){if(guard===epoch)fail('transport',e);}finally{if(guard===epoch)busy=false;show();}
 }
