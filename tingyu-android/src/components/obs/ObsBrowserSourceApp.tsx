@@ -340,11 +340,16 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
     liveWorkshopPaintKey.current=workshopPending?'':workshopPaintKey;
     const workshopConfiguredKey=useRef('');
 
+    // Only the exact native-card receipt can reserve this renderer, even while visibility catches up.
+    const intendedFixed=transport && config?.hasTrack && config.activePlaybackContext==='main' ? fixedRearReceipt(config) : null;
+    const activeFixed=stageActive&&connected&&!rearPreparing&&fixedRear===intendedFixed ? intendedFixed : null;
+    const fixedPreparing=!!intendedFixed&&!activeFixed;
+
     useEffect(() => {
-        if (!config || !onConfigured || !surfaceActive || workshopPending || (selectedWorkshopActive && !rearPreparing)) return;
+        if (!config || !onConfigured || !surfaceActive || workshopPending || (selectedWorkshopActive && !rearPreparing) || (intendedFixed && !rearPreparing)) return;
         const confirm = () => {
             // A lazy mode must have mounted its shell/canvas before the native display can report success.
-            if (surfaceRef.current?.querySelector('.font-sans, .font-serif, .font-mono, canvas')) {
+            if (surfaceRef.current?.querySelector(intendedFixed?'[data-fixed-rear-preparing]':'.font-sans, .font-serif, .font-mono, canvas')) {
                 observer.disconnect(); onConfigured();
             }
         };
@@ -354,7 +359,7 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
         if (surfaceRef.current) observer.observe(surfaceRef.current, {childList:true,subtree:true});
         confirm();
         return () => observer.disconnect();
-    }, [config, onConfigured, surfaceActive, workshopPending, selectedWorkshopActive, rearPreparing]);
+    }, [config, onConfigured, surfaceActive, workshopPending, selectedWorkshopActive, rearPreparing, intendedFixed]);
 
     if (!config) {
         return (
@@ -365,7 +370,6 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
     }
 
     const displayMode = isFixedRearMode(config.visualizerMode)?(transport?lastTrustedBuiltin.current:'classic'):config.visualizerMode;
-    const activeFixed=transport&&stageActive&&connected&&!rearPreparing&&config.hasTrack&&config.activePlaybackContext==='main'&&fixedRear===fixedRearReceipt(config)?fixedRear:null;
     const workshop=selectedWorkshop,workshopKey=selectedWorkshopKey;
     const workshopProps:WorkshopStageProps|null=workshop?{
         descriptor:workshop,enabled:surfaceActive && connected && !rearPreparing,
@@ -394,6 +398,7 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
     }:null;
     const renderMode = (mode: VisualizerMode, preparing = false, fixed:FixedRearReceipt|null=null) => <VisualizerRenderer sceneOwner="external"
                 fixedRear={fixed??undefined}
+                onSurfaceReady={fixed?onConfigured:undefined}
                 mode={mode}
                 machiInteractive={rearMachiInteractionAllowed({
                     rearTransport: !!transport, connected, stageActive, preparing: preparing || rearPreparing,
@@ -445,7 +450,7 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
     return (
         <div
             ref={surfaceRef}
-            data-visualizer-mode={workshopPending?'pending':selectedWorkshopActive?workshop?.id:displayMode}
+            data-visualizer-mode={workshopPending?'pending':intendedFixed?intendedFixed.mode:selectedWorkshopActive?workshop?.id:displayMode}
             data-workshop-rear-pending={workshopPending?'true':undefined}
             data-rear-spectrum={pro?.rhythm
                 ? pro.musicSupported === false ? 'unavailable' : stageMusicBinding ? 'enabled' : 'inactive'
@@ -464,7 +469,7 @@ const ObsBrowserSourceApp: React.FC<{ transport?: LyricsSurfaceTransport; onConf
             }}
         >
             <MotionConfig reducedMotion={aod&&!transport?"always":"user"}>
-                {surfaceActive && !workshopPending && (activeFixed ? renderMode(displayMode,false,activeFixed) : workshopProps && failedWorkshop!==workshopKey && (!directorKey||failedDirector!==directorKey) ?
+                {surfaceActive && !workshopPending && (fixedPreparing ? <div data-fixed-rear-preparing aria-hidden="true" style={{position:'absolute',inset:0,pointerEvents:'none'}}/> : activeFixed ? renderMode(displayMode,false,activeFixed) : workshopProps && failedWorkshop!==workshopKey && (!directorKey||failedDirector!==directorKey) ?
                     <WorkshopRearErrorBoundary key={workshopKey} fallback={renderMode(displayMode)} onError={workshopProps.onSurfaceError}>
                         <React.Suspense fallback={null}>
                             <WorkshopStageRenderer {...workshopProps}/>
