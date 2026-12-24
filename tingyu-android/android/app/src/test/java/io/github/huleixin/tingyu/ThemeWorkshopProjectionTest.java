@@ -81,5 +81,40 @@ public class ThemeWorkshopProjectionTest {
   assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_129,h,j,2,1));
   assertEquals(m,ThemeWorkshopProjection.nativeProfile(m,2));
  }
+ @Test public void exactStartupOnlyHoldsSameUidAndDoesNotAuthorizeOrExtendWithReads(){
+  ThemeWorkshopLease l=new ThemeWorkshopLease(30_000);
+  String p=ThemeWorkshopProjection.MAML_130;
+  assertFalse(l.awaitingReceipt(10,1));
+  l.nativeEvent(10,ThemeWorkshopProjection.nativeProfile(p,2),true,false,100);
+  assertTrue(l.awaitingReceipt(10,101));assertFalse(l.awaitingReceipt(11,101));
+  assertFalse(l.authorized(10,101,false));
+  l.nativeEvent(10,p,true,false,200); // repeated request does not extend first hold
+  assertTrue(l.awaitingReceipt(10,6099));assertFalse(l.awaitingReceipt(10,6100));
+  assertTrue(l.receipt(10,p,6200));assertTrue(l.authorized(10,6201,true));
+  assertFalse(l.startupPending(10,6201)); // ordinary lease may outlive hold, never renews it
+ }
+ @Test public void oldExactProfileStartupMayWaitButMismatchPauseAndTerminalFinishCloseIt(){
+  ThemeWorkshopLease l=new ThemeWorkshopLease(30_000);
+  String old=ThemeWorkshopProjection.MAML_128,newer=ThemeWorkshopProjection.MAML_130;
+  l.nativeEvent(10,ThemeWorkshopProjection.nativeProfile("unknown-maml",2),true,false,1);assertFalse(l.awaitingReceipt(10,2));
+  l.nativeEvent(10,old,true,false,3);assertTrue(l.awaitingReceipt(10,4));
+  assertFalse(l.receipt(10,newer,5));assertFalse(l.startupPending(10,5));assertFalse(l.authorized(10,6,false));
+  l.nativeEvent(10,old,true,false,7);assertTrue(l.receipt(10,old,8));assertTrue(l.startupPending(10,9));assertFalse(l.awaitingReceipt(10,9));
+  l.finishStartup(11);assertTrue(l.startupPending(10,10));l.finishStartup(10);assertFalse(l.startupPending(10,10));assertTrue(l.authorized(10,10,false));
+  l.nativeEvent(10,old,false,true,11);assertFalse(l.startupPending(10,12));assertFalse(l.authorized(10,12,false));
+  l.nativeEvent(10,newer,false,false,13);assertFalse(l.startupPending(10,14)); // wrong-profile resume
+  l.nativeEvent(10,old,false,false,15);assertTrue(l.awaitingReceipt(10,16));
+  l.receipt(10,old,17);l.expire(30_017);assertFalse(l.awaitingReceipt(10,30_017));assertFalse(l.startupPending(10,30_017));
+ }
+ @Test public void pendingPacketHasNoOldSongStageLyricsConfigOrNonceAndIsNeverAuthorizedShape() throws Exception {
+  JSONObject ordinary=new JSONObject().put("enabled",true).put("songId","old").put("generation",42).put("stageId","classic").put("stage",1).put("title","old song").put("configKey","config").put("lyricKey","lyrics").put("nonce","nonce").put("session","session").put("workshopRearStage",new JSONObject());
+  JSONObject track=new JSONObject().put("engine","media3").put("songKey","new").put("epoch","e").put("outputSessionId","o").put("generation",43);
+  assertTrue(ThemeWorkshopProjection.pendingShapeAllowed(ordinary,track));JSONObject held=ThemeWorkshopProjection.pendingSnapshot(ordinary,track);
+  assertEquals(4,held.length());assertTrue(held.optBoolean("enabled"));assertTrue(held.optBoolean("pending"));assertEquals("new",held.optString("songId"));assertEquals(43,held.optLong("generation"));
+  assertFalse(ThemeWorkshopProjection.identityShapeMatches(held,track));assertFalse(held.has("workshopRearStage"));assertFalse(held.has("nonce"));assertFalse(held.has("configKey"));assertFalse(held.has("lyricKey"));assertFalse(held.has("stage"));
+  JSONObject unavailable=ThemeWorkshopProjection.pendingSnapshot(ordinary,new JSONObject());assertEquals(2,unavailable.length());assertTrue(unavailable.optBoolean("pending"));
+  JSONObject idle=new JSONObject().put("enabled",true).put("idle",true);assertFalse(ThemeWorkshopProjection.pendingShapeAllowed(idle,track));assertSame(idle,ThemeWorkshopProjection.pendingSnapshot(idle,track));
+  JSONObject disabled=new JSONObject().put("enabled",false);assertSame(disabled,ThemeWorkshopProjection.pendingSnapshot(disabled,track));
+ }
 }
 

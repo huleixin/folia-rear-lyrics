@@ -55,7 +55,13 @@ public final class ThemeWorkshopProjection {
    app=c.getApplicationContext();long now=SystemClock.elapsedRealtime();
    String profile=ThemeRearRuntime.enabled(c)&&status!=null?exactProfile(status.optString("themeBuildId"),status.optString("htmlBuildId"),status.optString("rendererBuildId"),status.optInt("protocolVersion"),status.optInt("workshopThemeAbi")):null;
    notify=lease.receipt(uid,profile,now);
-   if(lease.authorized(uid,now,false))scheduleLocked();else if(!lease.live(now)){binding=null;handler().removeCallbacks(expiry);}
+   if(lease.authorized(uid,now,false)){
+    // Receiving a descriptor is not the first visible frame: theme still fetches immutable
+    // resources and rechecks the snapshot. Finish the suppression only on the same committed
+    // stage/transaction receipt (or its bounded expiry). No auth is granted by telemetry.
+    if(binding!=null&&status!=null&&status.optBoolean("stageMounted")&&binding.optString("workshopId").equals(status.optString("renderedStageId"))&&binding.optString("transactionId").equals(status.optString("renderedTransactionId")))lease.finishStartup(uid);
+    scheduleLocked();
+   }else if(!lease.live(now)){binding=null;handler().removeCallbacks(expiry);}
   }if(notify)publish(c);
  }
  private static void scheduleLocked(){handler().removeCallbacks(expiry);handler().postDelayed(expiry,LEASE_MS);}
@@ -65,6 +71,31 @@ public final class ThemeWorkshopProjection {
  private static synchronized boolean authorizedLease(Context c,int uid,boolean renew){
   if(!ThemeRearRuntime.enabled(c)||!lease.authorized(uid,SystemClock.elapsedRealtime(),renew))return false;
   if(renew)scheduleLocked();return true;
+ }
+ /** The existing ContentProvider has already checked the system caller. This is only a short
+  * first-frame suppression check against the exact native profile + same UID, never auth. */
+ private static synchronized boolean startupWindow(Context c,int uid,boolean beforeReceipt){
+  if(!ThemeRearRuntime.enabled(c))return false;
+  long now=SystemClock.elapsedRealtime();
+  return beforeReceipt?lease.awaitingReceipt(uid,now):lease.authorized(uid,now,false)&&lease.startupPending(uid,now);
+ }
+ private static synchronized void finishStartup(int uid){lease.finishStartup(uid);}
+ private static synchronized void clearBinding(){binding=null;}
+ static boolean pendingShapeAllowed(JSONObject snapshot,JSONObject track){
+  return snapshot!=null&&snapshot.optBoolean("enabled")&&!snapshot.optBoolean("idle")&&!snapshot.optBoolean("pending")
+   &&track!=null&&"media3".equals(track.optString("engine"))&&!track.optString("songKey").isEmpty()
+   &&!track.optString("epoch").isEmpty()&&!track.optString("outputSessionId").isEmpty();
+ }
+ /** Existing theme transport understands pending and never commits a built-in stage from it.
+  * No old snapshot title, stage, config/lyrics keys or nonce/capability accompanies the hold. */
+ static JSONObject pendingSnapshot(JSONObject snapshot,JSONObject track)throws Exception{
+  if(snapshot==null||!snapshot.optBoolean("enabled")||snapshot.optBoolean("idle")||snapshot.optBoolean("pending"))return snapshot;
+  JSONObject held=new JSONObject().put("enabled",true).put("pending",true);
+  // Track can switch after the gate decision. Do not fall through to the stale ordinary
+  // snapshot even if native ownership is momentarily unavailable; a minimal pending packet is safe.
+  if(pendingShapeAllowed(snapshot,track))held.put("songId",track.optString("songKey"))
+   .put("generation",snapshot.optString("songId").equals(track.optString("songKey"))?snapshot.optLong("generation",0):track.optLong("generation",0));
+  return held;
  }
  private static boolean secondId(String id){return "ext:tingyu.hz52".equals(id)||"ext:tingyu.iron-time".equals(id)||"ext:tingyu.word-tide".equals(id)||"ext:tingyu.vinyl".equals(id);}
  public static synchronized boolean supportedId(Context c,String id){return supported(c)&&allowedId(id)&&(!secondId(id)||(lease.matchesProfile(MAML_129,SystemClock.elapsedRealtime())||lease.matchesProfile(MAML_130,SystemClock.elapsedRealtime())));}
@@ -82,21 +113,45 @@ public final class ThemeWorkshopProjection {
  static boolean identityMatches(JSONObject snapshot,JSONObject track){return identityShapeMatches(snapshot,track)&&ThemeRearData.workshopOwnerMatches(snapshot,track);
  }
  static JSONObject project(Context c,int uid,JSONObject snapshot)throws Exception{
-  if(!authorizedLease(c,uid,true))return snapshot;
-  snapshot.put("workshopThemeAbi",ABI);
   JSONObject track=RearNativeTrack.snapshot();
-  if(!identityMatches(snapshot,track)){synchronized(ThemeWorkshopProjection.class){binding=null;}return snapshot;}
-  JSONObject d=WorkshopRearAutomation.resolveTheme(c,RearLyricsState.appOwnedRandomInput()).getDescriptor();
-  if(d==null||d.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>24*1024||d.optJSONObject("manifest")==null||!supportedId(c,d.optJSONObject("manifest").optString("id"))){synchronized(ThemeWorkshopProjection.class){binding=null;}return snapshot;}
-  if("song".equals(d.optString("scope"))&&(!track.optString("songKey").equals(d.optString("songKey"))||!track.optString("epoch").equals(d.optString("epoch"))||!track.optString("outputSessionId").equals(d.optString("sessionId"))))return snapshot;
-  if(!identityMatches(snapshot,RearNativeTrack.snapshot()))return snapshot;
+  if(!authorizedLease(c,uid,true)){
+   // Exact native startup precedes the JS receipt. If a local saved selection is still unknown
+   // or actually exists, do not send the ordinary stage before that profile is authenticated.
+   if(startupWindow(c,uid,true)&&pendingShapeAllowed(snapshot,track)){
+    boolean saved=WorkshopStore.rearStoredIntentOrUnknown(c);
+    if(saved&&(startupWindow(c,uid,true)||startupWindow(c,uid,false)))return pendingSnapshot(snapshot,RearNativeTrack.snapshot());
+    if(!saved)finishStartup(uid);
+   }
+   return snapshot;
+  }
+  snapshot.put("workshopThemeAbi",ABI);
+  if(!identityMatches(snapshot,track)){
+   clearBinding();
+   if(startupWindow(c,uid,false)&&pendingShapeAllowed(snapshot,track)&&(WorkshopStore.rearRestorePending(c)||WorkshopStore.rearStoredIntentOrUnknown(c))&&startupWindow(c,uid,false))return pendingSnapshot(snapshot,RearNativeTrack.snapshot());
+   return snapshot;
+  }
+  WorkshopRearAutomation.Receipt result=WorkshopRearAutomation.resolveTheme(c,RearLyricsState.appOwnedRandomInput());
+  JSONObject d=result.getDescriptor();
+  if(d==null&&result.getPending()&&startupWindow(c,uid,false)){
+   clearBinding();return pendingSnapshot(snapshot,RearNativeTrack.snapshot());
+  }
+  // Known unavailable/denied/unreviewed resources are terminal, never a reason to hold.
+  if(d==null||d.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>24*1024||d.optJSONObject("manifest")==null||!supportedVersion(c,d.optJSONObject("manifest").optString("id"),d.optJSONObject("manifest").optInt("versionCode"))){clearBinding();finishStartup(uid);return snapshot;}
+  if("song".equals(d.optString("scope"))&&(!track.optString("songKey").equals(d.optString("songKey"))||!track.optString("epoch").equals(d.optString("epoch"))||!track.optString("outputSessionId").equals(d.optString("sessionId"))))return startupWindow(c,uid,false)?pendingSnapshot(snapshot,RearNativeTrack.snapshot()):snapshot;
+  if(!identityMatches(snapshot,RearNativeTrack.snapshot()))return startupWindow(c,uid,false)?pendingSnapshot(snapshot,RearNativeTrack.snapshot()):snapshot;
   d.put("themeBinding",new JSONObject().put("session",snapshot.getString("session")).put("generation",snapshot.getLong("generation")).put("transactionId",snapshot.getString("transactionId")).put("songId",snapshot.getString("songId")).put("leaseMs",LEASE_MS));
   JSONObject currentBinding=new JSONObject().put("enabled",true).put("session",snapshot.getString("session")).put("generation",snapshot.getLong("generation")).put("transactionId",snapshot.getString("transactionId")).put("songId",snapshot.getString("songId")).put("nonce",snapshot.getString("nonce")).put("workshopId",d.getJSONObject("manifest").getString("id")).put("workshopVersion",d.getJSONObject("manifest").getInt("versionCode")).put("selectionGeneration",d.getLong("generation"));
-  if(!sameSelection(c,currentBinding)||!identityMatches(snapshot,RearNativeTrack.snapshot()))return snapshot;
+  WorkshopRearAutomation.Receipt latest=WorkshopRearAutomation.resolveTheme(c,RearLyricsState.appOwnedRandomInput());
+  JSONObject latestTrack=RearNativeTrack.snapshot();
+  if(!selectionMatches(latest.getDescriptor(),currentBinding)||!identityMatches(snapshot,latestTrack)){
+   if(startupWindow(c,uid,false)&&(latest.getPending()||!identityMatches(snapshot,latestTrack)))return pendingSnapshot(snapshot,latestTrack);
+   return snapshot;
+  }
   synchronized(ThemeWorkshopProjection.class){if(authorizedLease(c,uid,false)&&supportedVersion(c,currentBinding.optString("workshopId"),currentBinding.optInt("workshopVersion"))){binding=currentBinding;snapshot.put("workshopRearStage",d);}}
   return snapshot;
  }
- private static boolean sameSelection(Context c,JSONObject binding){JSONObject d=WorkshopRearAutomation.resolveTheme(c,RearLyricsState.appOwnedRandomInput()).getDescriptor();JSONObject manifest=d==null?null:d.optJSONObject("manifest");return manifest!=null&&binding.optLong("selectionGeneration",-1)==d.optLong("generation",-2)&&binding.optString("workshopId").equals(manifest.optString("id"))&&binding.optInt("workshopVersion")==manifest.optInt("versionCode");}
+ private static boolean sameSelection(Context c,JSONObject binding){return selectionMatches(WorkshopRearAutomation.resolveTheme(c,RearLyricsState.appOwnedRandomInput()).getDescriptor(),binding);}
+ private static boolean selectionMatches(JSONObject d,JSONObject binding){JSONObject manifest=d==null?null:d.optJSONObject("manifest");return manifest!=null&&binding.optLong("selectionGeneration",-1)==d.optLong("generation",-2)&&binding.optString("workshopId").equals(manifest.optString("id"))&&binding.optInt("workshopVersion")==manifest.optInt("versionCode");}
  static JSONObject font(Context c,int uid,Uri u)throws Exception{
   if(!authorizedLease(c,uid,false))throw new SecurityException("Theme workshop lease");
   java.util.Set<String> fields=new java.util.HashSet<>(java.util.Arrays.asList("id","version","sha256","session","generation","transaction","nonce","chunk","rid"));
