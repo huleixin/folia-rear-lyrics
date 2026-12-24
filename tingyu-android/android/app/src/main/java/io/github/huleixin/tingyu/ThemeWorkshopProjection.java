@@ -26,10 +26,12 @@ public final class ThemeWorkshopProjection {
   if(MAML_128.equals(build)&&HTML_128.equals(html)&&JS_128.equals(renderer))return MAML_128;
   if(MAML_129.equals(build)&&HTML_129.equals(html)&&JS_129.equals(renderer))return MAML_129;
   if(MAML_130.equals(build)&&HTML_130.equals(html)&&JS_130.equals(renderer))return MAML_130;
+  if(MAML_131.equals(build)&&HTML_131.equals(html)&&JS_131.equals(renderer))return MAML_131;
   return null;
  }
  static final String MAML_130="tingyu-theme-1.2.30-9dc57dfc6881-maml", HTML_130="tingyu-theme-1.2.30-9dc57dfc6881-html", JS_130="tingyu-theme-1.2.30-9716582c254b-js";
- static String nativeProfile(String build,int protocol){return protocol==ThemeRearBuild.PROTOCOL&&(MAML.equals(build)||MAML_127.equals(build)||MAML_128.equals(build)||MAML_129.equals(build)||MAML_130.equals(build))?build:null;}
+ static final String MAML_131="tingyu-theme-1.2.31-f696ae8cb83f-maml", HTML_131="tingyu-theme-1.2.31-f696ae8cb83f-html", JS_131="tingyu-theme-1.2.31-ed3b10e822b9-js";
+ static String nativeProfile(String build,int protocol){return protocol==ThemeRearBuild.PROTOCOL&&(MAML.equals(build)||MAML_127.equals(build)||MAML_128.equals(build)||MAML_129.equals(build)||MAML_130.equals(build)||MAML_131.equals(build))?build:null;}
  private static final ThemeWorkshopLease lease=new ThemeWorkshopLease(LEASE_MS);
  private static JSONObject binding;
  private static long fontWindowAt; private static int fontRequests;
@@ -79,6 +81,14 @@ public final class ThemeWorkshopProjection {
   long now=SystemClock.elapsedRealtime();
   return beforeReceipt?lease.awaitingReceipt(uid,now):lease.authorized(uid,now,false)&&lease.startupPending(uid,now);
  }
+ /** 1.2.31 understands revoked prior frames and repeated pending during a live lease. The
+  * finite native/JS handshake remains bounded for legacy themes; after exact .31 receipt,
+  * real verification readiness, not the initial handshake clock, governs the neutral frame. */
+ private static synchronized boolean livePendingProfile(Context c,int uid){
+  long now=SystemClock.elapsedRealtime();
+  return ThemeRearRuntime.enabled(c)&&lease.authorized(uid,now,false)&&lease.matchesProfile(MAML_131,now);
+ }
+ private static boolean mayHold(Context c,int uid){return livePendingProfile(c,uid)||startupWindow(c,uid,false);}
  private static synchronized void finishStartup(int uid){lease.finishStartup(uid);}
  private static synchronized void clearBinding(){binding=null;}
  static boolean pendingShapeAllowed(JSONObject snapshot,JSONObject track){
@@ -98,8 +108,8 @@ public final class ThemeWorkshopProjection {
   return held;
  }
  private static boolean secondId(String id){return "ext:tingyu.hz52".equals(id)||"ext:tingyu.iron-time".equals(id)||"ext:tingyu.word-tide".equals(id)||"ext:tingyu.vinyl".equals(id);}
- public static synchronized boolean supportedId(Context c,String id){return supported(c)&&allowedId(id)&&(!secondId(id)||(lease.matchesProfile(MAML_129,SystemClock.elapsedRealtime())||lease.matchesProfile(MAML_130,SystemClock.elapsedRealtime())));}
- public static synchronized boolean supportedVersion(Context c,String id,int version){return supportedId(c,id)&&(!secondId(id)||version==1||(version==2&&lease.matchesProfile(MAML_130,SystemClock.elapsedRealtime())));}
+ public static synchronized boolean supportedId(Context c,String id){return supported(c)&&allowedId(id)&&(!secondId(id)||(lease.matchesProfile(MAML_129,SystemClock.elapsedRealtime())||lease.matchesProfile(MAML_130,SystemClock.elapsedRealtime())||lease.matchesProfile(MAML_131,SystemClock.elapsedRealtime())));}
+ public static synchronized boolean supportedVersion(Context c,String id,int version){return supportedId(c,id)&&(!secondId(id)||version==1||(version==2&&(lease.matchesProfile(MAML_130,SystemClock.elapsedRealtime())||lease.matchesProfile(MAML_131,SystemClock.elapsedRealtime()))));}
  static boolean allowedId(String id){
   return "ext:cloudy.huanjing".equals(id)||"ext:zilux.pixel-journey".equals(id)||"ext:folium.moonfall".equals(id)||"ext:wjk.sweet-lyrics".equals(id)||secondId(id);
  }
@@ -127,24 +137,25 @@ public final class ThemeWorkshopProjection {
   snapshot.put("workshopThemeAbi",ABI);
   if(!identityMatches(snapshot,track)){
    clearBinding();
-   if(startupWindow(c,uid,false)&&pendingShapeAllowed(snapshot,track)&&(WorkshopStore.rearRestorePending(c)||WorkshopStore.rearStoredIntentOrUnknown(c))&&startupWindow(c,uid,false))return pendingSnapshot(snapshot,RearNativeTrack.snapshot());
+   if(mayHold(c,uid)&&pendingShapeAllowed(snapshot,track)&&(WorkshopStore.rearRestorePending(c)||WorkshopStore.rearStoredIntentOrUnknown(c))&&mayHold(c,uid))return pendingSnapshot(snapshot,RearNativeTrack.snapshot());
    return snapshot;
   }
   WorkshopRearAutomation.Receipt result=WorkshopRearAutomation.resolveTheme(c,RearLyricsState.appOwnedRandomInput());
   JSONObject d=result.getDescriptor();
-  if(d==null&&result.getPending()&&startupWindow(c,uid,false)){
+  if(d==null&&result.getPending()&&mayHold(c,uid)){
    clearBinding();return pendingSnapshot(snapshot,RearNativeTrack.snapshot());
   }
   // Known unavailable/denied/unreviewed resources are terminal, never a reason to hold.
   if(d==null||d.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>24*1024||d.optJSONObject("manifest")==null||!supportedVersion(c,d.optJSONObject("manifest").optString("id"),d.optJSONObject("manifest").optInt("versionCode"))){clearBinding();finishStartup(uid);return snapshot;}
-  if("song".equals(d.optString("scope"))&&(!track.optString("songKey").equals(d.optString("songKey"))||!track.optString("epoch").equals(d.optString("epoch"))||!track.optString("outputSessionId").equals(d.optString("sessionId"))))return startupWindow(c,uid,false)?pendingSnapshot(snapshot,RearNativeTrack.snapshot()):snapshot;
-  if(!identityMatches(snapshot,RearNativeTrack.snapshot()))return startupWindow(c,uid,false)?pendingSnapshot(snapshot,RearNativeTrack.snapshot()):snapshot;
+  if("song".equals(d.optString("scope"))&&(!track.optString("songKey").equals(d.optString("songKey"))||!track.optString("epoch").equals(d.optString("epoch"))||!track.optString("outputSessionId").equals(d.optString("sessionId"))))return mayHold(c,uid)?pendingSnapshot(snapshot,RearNativeTrack.snapshot()):snapshot;
+  if(!identityMatches(snapshot,RearNativeTrack.snapshot()))return mayHold(c,uid)?pendingSnapshot(snapshot,RearNativeTrack.snapshot()):snapshot;
   d.put("themeBinding",new JSONObject().put("session",snapshot.getString("session")).put("generation",snapshot.getLong("generation")).put("transactionId",snapshot.getString("transactionId")).put("songId",snapshot.getString("songId")).put("leaseMs",LEASE_MS));
   JSONObject currentBinding=new JSONObject().put("enabled",true).put("session",snapshot.getString("session")).put("generation",snapshot.getLong("generation")).put("transactionId",snapshot.getString("transactionId")).put("songId",snapshot.getString("songId")).put("nonce",snapshot.getString("nonce")).put("workshopId",d.getJSONObject("manifest").getString("id")).put("workshopVersion",d.getJSONObject("manifest").getInt("versionCode")).put("selectionGeneration",d.getLong("generation"));
   WorkshopRearAutomation.Receipt latest=WorkshopRearAutomation.resolveTheme(c,RearLyricsState.appOwnedRandomInput());
   JSONObject latestTrack=RearNativeTrack.snapshot();
   if(!selectionMatches(latest.getDescriptor(),currentBinding)||!identityMatches(snapshot,latestTrack)){
-   if(startupWindow(c,uid,false)&&(latest.getPending()||!identityMatches(snapshot,latestTrack)))return pendingSnapshot(snapshot,latestTrack);
+   clearBinding();
+   if(mayHold(c,uid)&&(latest.getPending()||latest.getDescriptor()!=null||!identityMatches(snapshot,latestTrack)))return pendingSnapshot(snapshot,latestTrack);
    return snapshot;
   }
   synchronized(ThemeWorkshopProjection.class){if(authorizedLease(c,uid,false)&&supportedVersion(c,currentBinding.optString("workshopId"),currentBinding.optInt("workshopVersion"))){binding=currentBinding;snapshot.put("workshopRearStage",d);}}

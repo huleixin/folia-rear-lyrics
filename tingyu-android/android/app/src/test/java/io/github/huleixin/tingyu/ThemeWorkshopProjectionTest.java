@@ -116,5 +116,12 @@ public class ThemeWorkshopProjectionTest {
   JSONObject idle=new JSONObject().put("enabled",true).put("idle",true);assertFalse(ThemeWorkshopProjection.pendingShapeAllowed(idle,track));assertSame(idle,ThemeWorkshopProjection.pendingSnapshot(idle,track));
   JSONObject disabled=new JSONObject().put("enabled",false);assertSame(disabled,ThemeWorkshopProjection.pendingSnapshot(disabled,track));
  }
+ @Test public void corrected131ThemeRequiresExactTriplet(){
+  String m=ThemeWorkshopProjection.MAML_131,h=ThemeWorkshopProjection.HTML_131,j=ThemeWorkshopProjection.JS_131;
+  assertTrue(ThemeWorkshopProjection.exactReceipt(m,h,j,2,1));
+  assertFalse(ThemeWorkshopProjection.exactReceipt(m,h,ThemeWorkshopProjection.JS_130,2,1));
+  assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_130,h,j,2,1));
+  assertEquals(m,ThemeWorkshopProjection.nativeProfile(m,2));
+ }
 }
 

@@ -31,6 +31,9 @@ class ProtectedThemeVersionPolicyTest {
         assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.30","tingyu-theme-1.2.30-9dc57dfc6881-maml",602,602))
         assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.30","tingyu-theme-1.2.30-9dc57dfc6881-maml",602,601))
         assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.30","tingyu-theme-1.2.30-c0ef0117234e-maml",602,602))
+        assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.31","tingyu-theme-1.2.31-f696ae8cb83f-maml",603,603))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.31","tingyu-theme-1.2.31-f696ae8cb83f-maml",603,602))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.31","tingyu-theme-1.2.31-9dc57dfc6881-maml",603,603))
     }
     @Test fun actualSignedOldAndNewCatalogRoutesAndWrongBindingRejected(){
         val pair=KeyPairGenerator.getInstance("EC").apply{initialize(ECGenParameterSpec("secp256r1"))}.generateKeyPair();val pin=codec.encode(pair.public.encoded)
