@@ -28,7 +28,7 @@ public final class ThemeWorkshopProjection {
   if(MAML_130.equals(build)&&HTML_130.equals(html)&&JS_130.equals(renderer))return MAML_130;
   return null;
  }
- static final String MAML_130="tingyu-theme-1.2.30-c0ef0117234e-maml", HTML_130="tingyu-theme-1.2.30-c0ef0117234e-html", JS_130="tingyu-theme-1.2.30-bc45533e1e3f-js";
+ static final String MAML_130="tingyu-theme-1.2.30-9dc57dfc6881-maml", HTML_130="tingyu-theme-1.2.30-9dc57dfc6881-html", JS_130="tingyu-theme-1.2.30-9716582c254b-js";
  static String nativeProfile(String build,int protocol){return protocol==ThemeRearBuild.PROTOCOL&&(MAML.equals(build)||MAML_127.equals(build)||MAML_128.equals(build)||MAML_129.equals(build)||MAML_130.equals(build))?build:null;}
  private static final ThemeWorkshopLease lease=new ThemeWorkshopLease(LEASE_MS);
  private static JSONObject binding;

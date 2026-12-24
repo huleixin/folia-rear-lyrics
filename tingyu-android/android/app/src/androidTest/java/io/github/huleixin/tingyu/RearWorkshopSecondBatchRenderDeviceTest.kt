@@ -237,6 +237,20 @@ class RearWorkshopSecondBatchRenderDeviceTest {
                         val screenshotA=File(output,id.substringAfter(':')+"-line1.png").readBytes()
                         val screenshotB=File(output,id.substringAfter(':')+"-line2.png").readBytes()
                         assertFalse("Actual combined rear frame unchanged: $id",screenshotA.contentEquals(screenshotB))
+                        if(id=="ext:tingyu.iron-time"){
+                            // Dark source backdrop can be opaque yet show no metallic lyric. Verify the
+                            // *composited DOM+Canvas* contains the CJK active word after cold paused resize.
+                            fun brightText(bytes:ByteArray):Int {
+                                val bm=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size)!!
+                                return try {
+                                    val pixels=IntArray(bm.width*bm.height)
+                                    bm.getPixels(pixels,0,bm.width,0,0,bm.width,bm.height)
+                                    pixels.count{c->android.graphics.Color.red(c)>90&&android.graphics.Color.green(c)>90&&android.graphics.Color.blue(c)>90}
+                                } finally {bm.recycle()}
+                            }
+                            assertTrue("Cold paused CJK word is visibly rendered",brightText(screenshotA)>150)
+                            assertTrue("Retimed paused English word is visibly rendered",brightText(screenshotB)>10)
+                        }
                     }else assertNotEquals("Actual canvas pixels did not change: $id",first.getString("pixelHash"),second.getString("pixelHash"))
                     File(output,"latest-render-${id.substringAfter(':')}.json").writeText(JSONArray().put(first).put(second).toString(2))
                     for(receipt in listOf(first,second)){

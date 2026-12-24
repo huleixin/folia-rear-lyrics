@@ -27,6 +27,7 @@ class WorkshopSecondBatchUiDeviceTest {
         val args=InstrumentationRegistry.getArguments()
         check(BuildConfig.DEBUG&&ctx.packageName=="io.github.huleixin.tingyu.motiontest")
         check(args.getString("workshopFixtureScope") in setOf("second-batch-v1","second-batch-v2"))
+        val version=if(args.getString("workshopFixtureScope")=="second-batch-v2")2 else 1
         val run=checkNotNull(args.getString("workshopFixtureRun"))
         check(run.matches(Regex("[A-Za-z0-9_-]{1,32}")))
         val root=File(ctx.filesDir,"qa-second-batch-ui-$run")
@@ -74,7 +75,7 @@ class WorkshopSecondBatchUiDeviceTest {
                 while(!store.state.value.optBoolean("catalogFresh")&&SystemClock.elapsedRealtime()<deadline)SystemClock.sleep(100)
                 check(store.state.value.optBoolean("catalogFresh")){"Local signed catalog not ready"}
                 val rows=manifestRows(store.state.value.optJSONArray("catalogEntries"))
-                check(rows.map{it.optString("id")}.containsAll(ids)&&rows.filter{it.optString("id") in ids}.all{it.optInt("versionCode")==1&&it.optString("access")=="pro"})
+                check(rows.map{it.optString("id")}.containsAll(ids)&&rows.filter{it.optString("id") in ids}.all{it.optInt("versionCode")==version&&it.optString("access")=="pro"})
                 check(manifestRows(store.state.value.optJSONArray("installed")).isEmpty())
                 ctx.startActivity(Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 val launch=SystemClock.elapsedRealtime()+30_000

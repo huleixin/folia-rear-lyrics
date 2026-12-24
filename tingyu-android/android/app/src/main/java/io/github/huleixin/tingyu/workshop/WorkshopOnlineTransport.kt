@@ -18,7 +18,7 @@ internal class WorkshopSourceReceipt(val releaseId:String,val apkSha256:String,v
 /** Finite protected theme ABI; immutable manifest and route must agree exactly. */
 internal object ProtectedThemeVersionPolicy {
     fun minimum(version:String):Long?=when(version){"1.2.26"->588L;"1.2.27"->590L;"1.2.28"->595L;"1.2.29"->601L;"1.2.30"->602L;else->null}
-    fun accepts(version:String,buildId:String,min:Long,proofVersion:Long):Boolean = minimum(version)==min&&proofVersion>=min&&buildId.matches(Regex("tingyu-theme-"+Regex.escape(version)+"-[0-9a-f]{12}-maml"))&&(version!="1.2.29"||buildId=="tingyu-theme-1.2.29-8ca66410523f-maml")&&(version!="1.2.30"||buildId=="tingyu-theme-1.2.30-c0ef0117234e-maml")
+    fun accepts(version:String,buildId:String,min:Long,proofVersion:Long):Boolean = minimum(version)==min&&proofVersion>=min&&buildId.matches(Regex("tingyu-theme-"+Regex.escape(version)+"-[0-9a-f]{12}-maml"))&&(version!="1.2.29"||buildId=="tingyu-theme-1.2.29-8ca66410523f-maml")&&(version!="1.2.30"||buildId=="tingyu-theme-1.2.30-9dc57dfc6881-maml")
 }
 internal class WorkshopGrantToken(val value:String,val expiresAtMs:Long)
 internal class WorkshopGrantSession(

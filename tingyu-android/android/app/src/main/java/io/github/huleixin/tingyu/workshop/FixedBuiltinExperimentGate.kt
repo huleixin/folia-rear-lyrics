@@ -9,10 +9,10 @@ internal object FixedBuiltinReviewed {
     }
     internal fun pinFor(id:String,version:Int):Pin? = pins[id]?.takeIf{it.version==version} ?: fidelityPins[id]?.takeIf{it.version==version}
     internal val fidelityPins:Map<String,Pin> = mapOf(
-        "ext:tingyu.hz52" to Pin("workshop-hz52-v2-fixed",2,"7d521685459f2034a5c834d94854dba68b02f9fde96d913afc7df288f8a43de3"),
-        "ext:tingyu.iron-time" to Pin("workshop-iron-time-v2-fixed",2,"899c68c566e4de11ca7041035b50382ccc86e3050a43c41f2f73a83e71299d19"),
-        "ext:tingyu.word-tide" to Pin("workshop-word-tide-v2-fixed",2,"7d50c220402cbfa53ff48589c3a8ea65dc08c16165397a26aa3f7b09e5b8966f"),
-        "ext:tingyu.vinyl" to Pin("workshop-vinyl-v2-fixed",2,"a24a142db83f135065fc5761e0bfed6bf79499d9b7d85c3f717283e600831ca9"))
+        "ext:tingyu.hz52" to Pin("workshop-hz52-v2-fixed",2,"30b4bf1f0fad79940d7aa7fbbc1745f9199c91387261723acffb6c9f47fd8643"),
+        "ext:tingyu.iron-time" to Pin("workshop-iron-time-v2-fixed",2,"950090f5017d2fd0e3b5bf28a47b709d03be328a6035a1e52f007b22d21fc45d"),
+        "ext:tingyu.word-tide" to Pin("workshop-word-tide-v2-fixed",2,"70dcc3f9e8024b62be6b41fdb05a23e0f845bd36aef237d235255da73e9a8eee"),
+        "ext:tingyu.vinyl" to Pin("workshop-vinyl-v2-fixed",2,"8117d52ec59e84b83e8c034447f6863da1734f401825734ec4f53c233d91af4e"))
     val pins=mapOf(
         WORKSHOP_SCENE_ID to Pin("workshop-scene-shift-fixed",3,"acae0057a4cd868e45d5370ea66c9f54f2709a790b72e522d30bcea1af61ef02"),
         WORKSHOP_PIXEL_ID to Pin("workshop-pixel-journey-fixed",3,"62853c46d1a3685f70867eb56c7c8781173992acb6934bfa097c2f5068fc465a"),
