@@ -33,7 +33,7 @@ public final class ThemeWorkshopProjection {
  static final String MAML_130="tingyu-theme-1.2.30-9dc57dfc6881-maml", HTML_130="tingyu-theme-1.2.30-9dc57dfc6881-html", JS_130="tingyu-theme-1.2.30-9716582c254b-js";
  static final String MAML_131="tingyu-theme-1.2.31-f696ae8cb83f-maml", HTML_131="tingyu-theme-1.2.31-f696ae8cb83f-html", JS_131="tingyu-theme-1.2.31-ed3b10e822b9-js";
  // Fill only from the real 1.2.32 build receipt. Empty values cannot authorize a profile.
- static final String MAML_132="", HTML_132="", JS_132="";
+ static final String MAML_132="tingyu-theme-1.2.32-bd3394e8211d-maml", HTML_132="tingyu-theme-1.2.32-bd3394e8211d-html", JS_132="tingyu-theme-1.2.32-f7845c9f80e7-js";
  public static boolean exactTheme132Build(String build){return !MAML_132.isEmpty()&&!HTML_132.isEmpty()&&!JS_132.isEmpty()&&MAML_132.equals(build);}
  static String nativeProfile(String build,int protocol){return protocol==ThemeRearBuild.PROTOCOL&&(MAML.equals(build)||MAML_127.equals(build)||MAML_128.equals(build)||MAML_129.equals(build)||MAML_130.equals(build)||MAML_131.equals(build)||exactTheme132Build(build))?build:null;}
  private static final ThemeWorkshopLease lease=new ThemeWorkshopLease(LEASE_MS);
