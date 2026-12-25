@@ -139,10 +139,13 @@ public class NativeArtworkResolutionTest {
         String grid=ResourceCachePolicy.sizedArtworkUrl(source,448);
         byte[] bytes=png(500,500);
         // Seed the exact immutable encoded file that a previous grid load verified.
-        File cacheDir=new File(c.getCacheDir(),"native-artwork");
+        // Robolectric may reuse this process singleton across methods while assigning a
+        // different Context cacheDir to each test. Seed the repository's actual directory.
+        File cacheDir=repository.legacyFile(grid).getParentFile();
         cacheDir.mkdirs();
         File gridFile=new File(cacheDir,NativeLyricsRepository.sha1(ResourceCachePolicy.artworkIdentity(grid))+".img");
         Files.write(gridFile.toPath(),bytes);
+        assertEquals("fixture must be visible in the repository's exact cache",gridFile,repository.cachedFile(grid));
         // Safety: synthetic public CDN URL must never be fetched. Even an accidental
         // primary network path will fail immediately at the per-origin gate.
         java.lang.reflect.Field field=NativeArtworkRepository.class.getDeclaredField("cooldowns");
