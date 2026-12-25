@@ -417,7 +417,7 @@ export interface OnlinePlaybackProvider {
     audioQualityLevels?: AudioQualityPreference[];
     getSongDetail(id: MediaId): Promise<UnifiedSong | null>;
     getQualityCatalog?(song: SongResult): Promise<TrackQualityCatalog | null>;
-    getAudioSource(song: SongResult, quality: AudioQualityPreference, exactQuality?: boolean): Promise<ProviderAudioSource | null>;
+    getAudioSource(song: SongResult, quality: AudioQualityPreference, exactQuality?: boolean, isCurrent?: () => boolean): Promise<ProviderAudioSource | null>;
     getAvailability?(song: SongResult): ProviderSongAvailability;
     getReplacement?(song: SongResult): Promise<ProviderSongReplacement | null>;
 }
