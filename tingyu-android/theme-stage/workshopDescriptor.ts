@@ -5,6 +5,13 @@ export const THEME_WORKSHOP_IDS=['ext:cloudy.huanjing','ext:zilux.pixel-journey'
 export interface ThemeWorkshopSelection {descriptor:RuntimeDescriptor; binding:Readonly<{session:string;generation:number;transactionId:string;songId:string;leaseMs:30000}>; key:string;expiresAt:number;}
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown,max:number):v is string=>typeof v==='string'&&v.length>0&&v.length<=max;
+// Canonical structural equality is used only after the shared strict scene validator.
+// It rejects extra/missing/nonnumeric/incorrectly nested fields instead of projecting them away.
+const exactTree=(a:unknown,b:unknown):boolean=>{
+    if(Array.isArray(a)||Array.isArray(b))return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>exactTree(x,b[i]));
+    if(obj(a)||obj(b))return obj(a)&&obj(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(b).every(k=>Object.prototype.hasOwnProperty.call(a,k)&&exactTree(a[k],b[k]));
+    return a===b;
+};
 const exactScalars=(a:unknown,b:unknown)=>obj(a)&&obj(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(b).every(k=>a[k]===b[k]);
 /** Native supplied verified descriptor only; no mode inference, URLs, renderer names from remote imports or font paths. */
 export function projectThemeWorkshop(s:unknown,now=performance.now()):ThemeWorkshopSelection|null {
@@ -14,8 +21,12 @@ export function projectThemeWorkshop(s:unknown,now=performance.now()):ThemeWorks
         b.session!==s.session||b.generation!==s.generation||b.transactionId!==s.transactionId||b.songId!==s.songId||b.leaseMs!==30000)return null;
     const common=new Set(['id','versionCode','generation','target','scope','songIdentity','stage','settings','fontAsset']);
     if(Object.keys(raw).some(k=>!common.has(k))||raw.target!=='rear'||(raw.scope!=='song'&&raw.scope!=='manual'))return null;
-    const projected=projectWorkshopPreview(raw,'rear');if(!projected||(!isSceneShiftDescriptor(projected)&&!isPixelDescriptor(projected)&&!isMoonfallDescriptor(projected)&&!isSweetDescriptor(projected)&&!isSecondBatchDescriptor(projected)))return null;
-    if(!exactScalars(raw.stage,projected.stage)||!exactScalars(raw.settings,projected.settings))return null;
+    const projected=projectWorkshopPreview(raw,'rear');if(!projected)return null;
+    const generic=projected.stage.renderer==='lyrics-scene-v1';
+    if(!generic&&!isSceneShiftDescriptor(projected)&&!isPixelDescriptor(projected)&&!isMoonfallDescriptor(projected)&&!isSweetDescriptor(projected)&&!isSecondBatchDescriptor(projected))return null;
+    // Generic stage is accepted only after the shared projectWorkshopPreview validator;
+    // ordinary legacy geometry is not a theme renderer, and metadata cannot widen it.
+    if(!(generic?exactTree(raw.stage,projected.stage):exactScalars(raw.stage,projected.stage))||!exactScalars(raw.settings,projected.settings))return null;
     if(isSweetDescriptor(projected)){if(!exactScalars(raw.fontAsset,projected.fontAsset))return null;}
     else if(Object.prototype.hasOwnProperty.call(raw,'fontAsset'))return null;
     const songIdentity=raw.scope==='song'?projectSongIdentity(raw.songIdentity):null;

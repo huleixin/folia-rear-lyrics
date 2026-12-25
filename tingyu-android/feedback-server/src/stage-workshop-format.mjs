@@ -1,4 +1,5 @@
 // Worker-compatible isolated validator; no Node-only APIs.
+import { parseDeclarativeScene } from '../../shared/workshopDeclarativeScene.mjs';
 import { SECOND_BATCH_SCHEMAS, secondBatchSchema } from '../../shared/workshopSecondBatch.mjs';
 
 const bad=(code)=>{throw Object.assign(new Error(code),{code})};
@@ -90,6 +91,8 @@ export async function validateStage(raw){
    // The fixed known font still requires upstream provenance and human review before publication.
  } else if(fixed){
    fields(s,['renderer']);if(s.renderer!==fixed.renderer)bad('stage_renderer');
+ } else if(s.renderer==='lyrics-scene-v1'){
+   if(m.access!=='pro'||m.minAppVersionCode<608||m.targets.length!==2||!parseDeclarativeScene(s))bad('scene_contract');
  } else {
    fields(s,['renderer','color','accentColor','backgroundColor','shape']);if(s.renderer!=='lyrics-geometry-v1'||![s.color,s.accentColor,s.backgroundColor].every(x=>typeof x==='string'&&/^#[0-9a-fA-F]{6}$/.test(x)))bad('stage_renderer');one(s.shape,['circle','square','diamond']);
  }

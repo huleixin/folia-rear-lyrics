@@ -19,7 +19,7 @@ const require=createRequire(path.join(prod,'package.json'));
 const postcss=require('@tailwindcss/postcss'),autoprefixer=require('autoprefixer');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const norm=p=>p.replaceAll('\\','/');
-const {themeSourceFingerprint}=await import('./themeSourceFingerprint.mjs');
+const {themeSourceFingerprint,themeSharedSourceInputs}=await import('./themeSourceFingerprint.mjs');
 const sourceFingerprint=await themeSourceFingerprint();
 const themeVersion=process.env.TINGYU_THEME_VERSION||'1.2.10';
 const standalone=process.env.TINGYU_THEME_STANDALONE==='1';
@@ -99,7 +99,7 @@ const extraction={name:'tingyu-read-only-extraction',enforce:'pre',
  },
  async load(id){
   const p=id.split('?')[0],absolute=norm(p);
-  const own=[src,path.join(root,'assets'),path.join(root,'public'),theme].some(base=>absolute.startsWith(norm(base)+'/'));
+  const own=[src,path.join(root,'assets'),path.join(root,'public'),theme].some(base=>absolute.startsWith(norm(base)+'/'))||themeSharedSourceInputs.some(relative=>absolute===norm(path.join(root,relative)));
   if(!own||absolute.includes('/theme-stage/generated/')||absolute.includes('/theme-stage/dist/'))return;
   let bytes;try{bytes=await fs.readFile(p);}catch{return;}
   const rel=norm(path.relative(prod,p));captured.set(rel,{path:rel,sha256:hash(bytes),bytes:bytes.length});
@@ -112,7 +112,9 @@ const extraction={name:'tingyu-read-only-extraction',enforce:'pre',
   const forbidden=modules.filter(x=>/\/src\/(App\.tsx|services\/(onlineMusic\/|stageWorkshopBridge\.|nativeChrome\.|diagnostics\/diagnosticLog\.|proAuth|account|payment)|stores\/usePlaybackStore\.|library\/)/.test(x.id));
   if(forbidden.length)throw Error('Application graph leaked into standalone stage: '+JSON.stringify(forbidden));
   moduleCount=modules.length;
-  this.emitFile({type:'asset',fileName:'module-audit.json',source:JSON.stringify({modules,forbidden,modes:stageIds},null,2)});
+  // Advertise the declarative ABI only when the actual shared validator and draw path are bundled.
+  if(!widget){for(const expected of ['shared/workshopDeclarativeScene.mjs','src/components/visualizer/workshop/drawDeclarativeScene.ts']){if(!modules.some(m=>m.id.split('?')[0]===norm(path.join(root,expected))))throw Error('Declarative scene renderer source absent: '+expected);}}
+  this.emitFile({type:'asset',fileName:'module-audit.json',source:JSON.stringify({modules,forbidden,modes:stageIds,...(!widget?{workshopDeclarativeSceneAbi:1}:{})},null,2)});
   if(stageIds.includes('tune')){
    const files=Object.keys(bundle);
    const font=files.find(name=>name.endsWith('/fusion-pixel-10px.fpx'));
@@ -131,7 +133,7 @@ const extraction={name:'tingyu-read-only-extraction',enforce:'pre',
    this.emitFile({type:'asset',fileName:'stage-capabilities.json',source:JSON.stringify({
     protocolVersion:2,rendererBuildId:buildId+'-js',supportedStages:stageIds,
     tune:{stage,font,licenses:licenses.map(name=>'licenses/tune/'+name)},
-    ...(!widget?{workshopThemeAbi:1,workshopStages:workshopIds,workshop:{modules:workshopModules,licenses:workshopLicenses.map(name=>'licenses/workshop/'+name)}}:{})
+    ...(!widget?{workshopThemeAbi:1,workshopDeclarativeSceneAbi:1,workshopStages:workshopIds,workshop:{modules:workshopModules,licenses:workshopLicenses.map(name=>'licenses/workshop/'+name)}}:{})
    },null,2)});
   }
  }
@@ -150,12 +152,14 @@ const dst=path.join(upstream,'src/components/visualizer/backgrounds/common/entry
 // PostCSS reads imported CSS itself, outside Rollup's load hook. Preserve its provenance too.
 for(const relative of ['src/styles/tingyuTokens.css']){const raw=await fs.readFile(path.join(prod,relative));captured.set(relative,{path:relative,sha256:hash(raw),bytes:raw.length});const copy=path.join(upstream,relative);await fs.mkdir(path.dirname(copy),{recursive:true});await fs.writeFile(copy,raw);}
 if(!widget){
+ // Record both executable scene contracts and type declarations, including files Vite does not load.
+ for(const relative of themeSharedSourceInputs){const raw=await fs.readFile(path.join(prod,relative));const sha256=hash(raw),previous=captured.get(relative);if(previous&&previous.sha256!==sha256)throw Error('Shared source changed during extraction: '+relative);captured.set(relative,{path:relative,sha256,bytes:raw.length});}
  const captureTree=async relative=>{const base=path.join(prod,relative);for(const item of await fs.readdir(base,{withFileTypes:true})){const name=norm(path.join(relative,item.name));if(item.isDirectory())await captureTree(name);else if(item.isFile()){const raw=await fs.readFile(path.join(prod,name));captured.set(name,{path:name,sha256:hash(raw),bytes:raw.length});}}};
  for(const relative of ['third_party/workshop/scene-shift','third_party/workshop/pixel-journey','third_party/workshop/moonfall'])await captureTree(relative);
  for(const name of await fs.readdir(path.join(src,'components/visualizer/workshop'))){if(name.endsWith('.d.mts')){const relative='src/components/visualizer/workshop/'+name,raw=await fs.readFile(path.join(prod,relative));captured.set(relative,{path:relative,sha256:hash(raw),bytes:raw.length});}}
 }
 const pkg=JSON.parse(await fs.readFile(path.join(prod,'package.json'),'utf8'));
-const manifest={productionRoot:prod,version:pkg.version,androidVersionCode:pkg.androidVersionCode,stageIds,allStages,sourceFiles:[...captured.values()].sort((a,b)=>a.path.localeCompare(b.path)),sourceFileCount:captured.size,moduleCount,visualRewrites:[],adapters:[...new Map(substitutions.map(x=>[x.from,x])).values()],commonRenderSha256:hash(Buffer.from(render)),cssBuildAdaptation:'original index.css; restrict Tailwind utility discovery to selected stages, without changing visual rules',backgroundMode:'common',fontProfile:'original DEFAULT_THEME sans; unmodified fontStacks.ts; system fallback same as original',hardwareVerified:false};
+const manifest={productionRoot:prod,version:pkg.version,androidVersionCode:pkg.androidVersionCode,stageIds,allStages,...(!widget?{workshopDeclarativeSceneAbi:1}:{}),sourceFiles:[...captured.values()].sort((a,b)=>a.path.localeCompare(b.path)),sourceFileCount:captured.size,moduleCount,visualRewrites:[],adapters:[...new Map(substitutions.map(x=>[x.from,x])).values()],commonRenderSha256:hash(Buffer.from(render)),cssBuildAdaptation:'original index.css; restrict Tailwind utility discovery to selected stages, without changing visual rules',backgroundMode:'common',fontProfile:'original DEFAULT_THEME sans; unmodified fontStacks.ts; system fallback same as original',hardwareVerified:false};
 for(const item of manifest.sourceFiles){const original=await fs.readFile(path.join(prod,item.path));if(hash(original)!==item.sha256)throw Error('Upstream file changed during extraction: '+item.path);}
 await fs.writeFile(path.join(reportDir,'source-manifest.json'),JSON.stringify(manifest,null,2));
 

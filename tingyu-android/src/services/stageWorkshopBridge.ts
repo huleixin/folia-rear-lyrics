@@ -23,7 +23,7 @@ const bridge=registerPlugin<WorkshopApi>('TingyuStageWorkshop');
 const native=()=>Capacitor.getPlatform()==='android';
 const empty:WorkshopSnapshot=Object.freeze({configured:false,catalogFresh:false,catalogExpiresAt:0,supportedTargets:['front'] as const,installed:[],catalogEntries:[],selections:{front:null,rear:null},songSelections:{},manualOverrides:{},generation:0});
 const dict=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
-const validId=(v:unknown):v is string=>typeof v==='string'&&v.length<=96&&/^ext:[a-z0-9]+(?:[._-][a-z0-9]+)+$/.test(v);
+const validId=(v:unknown):v is string=>typeof v==='string'&&v.length<=96&&/^ext:[a-z][a-z0-9]*(?:[.][a-z][a-z0-9-]*){1,5}$/.test(v);
 function projectEntry(v:unknown):WorkshopEntry|null {
     if(!dict(v)||!dict(v.manifest))return null;
     const m=v.manifest;

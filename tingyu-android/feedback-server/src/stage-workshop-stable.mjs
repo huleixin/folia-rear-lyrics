@@ -135,6 +135,7 @@ export async function routeStageWorkshopStable(req, env) {
                 const m = parsed.manifest;
                 // Reserved second-batch IDs must never enter the legacy shared catalog.
                 if (Object.hasOwn(SECOND_BATCH_SCHEMAS,m.id)) return fail('preview_only');
+                if (parsed.stage.renderer === 'lyrics-scene-v1' || await env.DB.prepare('SELECT id FROM workshop_stable_v2_scenes WHERE id=? LIMIT 1').bind(m.id).first()) return fail('new_host_only');
                 if (![1, 2].includes(m.schemaVersion) || m.hostApi < 1 || m.hostApi > 2) return fail('not_approved_stage');
                 if (m.access !== 'pro') return fail('pro_access_required');
                 const mirror = String(req.headers.get('X-Mirror-Url') || '').trim();

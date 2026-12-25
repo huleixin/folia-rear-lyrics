@@ -4,6 +4,11 @@ import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
 export const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
+// Runtime contracts live outside src and must participate in identical renderer identities.
+export const themeSharedSourceInputs=Object.freeze([
+ 'shared/workshopSecondBatch.mjs','shared/workshopSecondBatch.d.mts',
+ 'shared/workshopDeclarativeScene.mjs','shared/workshopDeclarativeScene.d.mts',
+]);
 export async function themeSourceFingerprint(){
  const hash=crypto.createHash('sha256');
  async function visit(relative){
@@ -15,6 +20,6 @@ export async function themeSourceFingerprint(){
    }
   }else if(!/\.(test|spec)\./.test(relative))hash.update(relative+'\0').update(await fs.readFile(absolute));
  }
- for(const relative of ['src','theme-stage','shared/workshopSecondBatch.mjs','public/licenses/workshop','android/app/src/main/assets/standby','package-lock.json','dev/build/buildThemeStage.mjs','dev/build/buildThemePackage.mjs','dev/build/packageThemeStage.py','dev/build/themeSourceFingerprint.mjs'])await visit(relative);
+ for(const relative of ['src','theme-stage',...themeSharedSourceInputs,'public/licenses/workshop','android/app/src/main/assets/standby','package-lock.json','dev/build/buildThemeStage.mjs','dev/build/buildThemePackage.mjs','dev/build/packageThemeStage.py','dev/build/themeSourceFingerprint.mjs'])await visit(relative);
  return hash.digest('hex');
 }

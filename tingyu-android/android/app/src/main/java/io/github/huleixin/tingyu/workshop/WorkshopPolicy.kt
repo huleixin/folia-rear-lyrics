@@ -243,7 +243,7 @@ internal class WorkshopPolicy(
         val size=root.integer("size");demand(size in 1..workshopZipLimit(m.abi,m.id),"zip_size")
         val hash=root.text("sha256");demand(WORKSHOP_HASH.matches(hash))
         val preview=if(root.has("preview")){
-            demand(m.abi==2&&(m.id==WORKSHOP_SWEET_ID||m.id in WORKSHOP_DATA_RENDERERS),"preview_target")
+            demand((m.abi==2&&(m.id==WORKSHOP_SWEET_ID||m.id in WORKSHOP_DATA_RENDERERS))||(m.abi==1&&m.access=="pro"&&m.json.integer("minAppVersionCode")>=608),"preview_target")
             val p=root.getJSONObject("preview");p.exact(setOf("mime","width","height","sha256","base64"))
             val mime=p.text("mime",16);val width=p.integer("width");val height=p.integer("height");val digest=p.text("sha256",64)
             demand(mime=="image/webp"&&width==WORKSHOP_PREVIEW_WIDTH&&height==WORKSHOP_PREVIEW_HEIGHT&&WORKSHOP_HASH.matches(digest),"preview_format")
@@ -292,6 +292,11 @@ internal class WorkshopPolicy(
         }
         val stage=StrictWorkshopJson.objectOf(files.getValue("stage.json"),WORKSHOP_STAGE_LIMIT)
         if(manifest.abi==1){
+            if(stage.opt("renderer")=="lyrics-scene-v1"){
+                demand(manifest.access=="pro"&&manifest.json.integer("minAppVersionCode")>=608&&manifest.targets==setOf("front","rear"),"scene_contract")
+                validateDeclarativeWorkshopScene(stage)
+                return WorkshopPack(manifest,stage)
+            }
             stage.exact(setOf("renderer","color","accentColor","backgroundColor","shape"))
             demand(stage.text("renderer")=="lyrics-geometry-v1")
             for(k in listOf("color","accentColor","backgroundColor"))demand(Regex("#[a-fA-F0-9]{6}").matches(stage.text(k)))

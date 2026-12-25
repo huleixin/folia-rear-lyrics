@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, verify, createHash, randomUUID, webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { SECOND_BATCH_SCHEMAS, secondBatchSchema } from '../../shared/workshopSecondBatch.mjs';
 import worker from '../src/index.mjs';
 import { hash } from '../src/security.mjs';
@@ -87,8 +88,8 @@ function makeZip(entries) {
     return Buffer.concat([...chunks, ...centrals, eocd]);
 }
 
-function makeStagePackage({ id = 'ext:test.prostage', versionCode = 1, access = 'pro' } = {}) {
-    const stageJson = Buffer.from('{"renderer":"lyrics-geometry-v1","color":"#FFFFFF","accentColor":"#3366FF","backgroundColor":"#000000","shape":"circle"}');
+function makeStagePackage({ id = 'ext:test.prostage', versionCode = 1, access = 'pro', scene = null, manifestPatch = {} } = {}) {
+    const stageJson = scene ? Buffer.from(JSON.stringify(scene)) : Buffer.from('{"renderer":"lyrics-geometry-v1","color":"#FFFFFF","accentColor":"#3366FF","backgroundColor":"#000000","shape":"circle"}');
     const stageHash = createHash('sha256').update(stageJson).digest('hex');
     const manifest = {
         schemaVersion: 1,
@@ -114,6 +115,7 @@ function makeStagePackage({ id = 'ext:test.prostage', versionCode = 1, access = 
         visual: { styles: ['minimal'], audioReactive: true },
         quality: ['normal'],
         changelog: 'Option B Pro release',
+        ...manifestPatch,
     };
     const zipBytes = makeZip([['manifest.json', Buffer.from(JSON.stringify(manifest))], ['stage.json', stageJson]]);
     return { manifest, zipBytes, sha256: createHash('sha256').update(zipBytes).digest('hex') };
@@ -832,4 +834,116 @@ test('Fidelity v2 catalogue coexists with immutable published 601 resources', as
     assert.deepEqual(newRollback.entries,old.entries);assert.equal(newRollback.revoked.length,4);
     assert.deepEqual(await read(S),oldStable);
     f.sql.close();
+});
+
+
+test('Stable-v2 promotes exact reviewed four, keeps preview/legacy unchanged and rechecks paid Pro on downloads', {skip:!process.env.WORKSHOP_FIDELITY_PACK_DIR}, async()=>{
+ const f=fixture(),pub=setupWorkshopEnv(f),A='/api/admin/stage-workshop/stable-v2',P='/api/stage-workshop/stable-v2',L='/api/stage-workshop/stable',M='/api/stage-workshop/mobile-preview-v1';
+ const headers={...admin,'X-Tingyu-Product':'android'};
+ const post=(p,b,override={})=>f.call(p,{method:'POST',headers:{...headers,'Content-Type':'application/json',...override},body:JSON.stringify(b)});
+ const cat=async prefix=>{const r=await f.call(prefix+'/catalog'),b=await r.json();assert.equal(r.status,200,JSON.stringify(b));const raw=Buffer.from(b.payload,'base64');assert.equal(verify('sha256',raw,pub,Buffer.from(b.signature,'base64')),true);return JSON.parse(raw.toString());};
+ const legacy=makeStagePackage();
+ assert.equal((await f.call('/api/admin/stage-workshop/stable/package',{method:'PUT',headers,body:legacy.zipBytes})).status,201);
+ assert.equal((await post('/api/admin/stage-workshop/stable/activate',{confirm:true})).status,200);
+ const directory=process.env.WORKSHOP_FIDELITY_PACK_DIR;
+ const receipt=JSON.parse(readFileSync(join(directory,'receipt.json'),'utf8')).receipts;
+ for(const r of receipt){
+  const raw=readFileSync(join(directory,r.file)),preview=readFileSync(join(directory,r.preview));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),r.sha256);
+  const up=await f.call('/api/admin/stage-workshop/mobile-preview-v1/package',{method:'PUT',headers,body:raw});
+  assert.equal(up.status,201,await up.text());
+  const pre=await f.call('/api/admin/stage-workshop/mobile-preview-v1/preview',{method:'PUT',headers:{...headers,'X-Stage-ID':r.id,'X-Stage-Version':'2','Content-Type':'image/webp'},body:preview});
+  assert.equal(pre.status,200,await pre.text());
+ }
+ assert.equal((await post('/api/admin/stage-workshop/mobile-preview-v1/activate',{confirm:true,entries:receipt.map(r=>({id:r.id,versionCode:2,sha256:r.sha256}))})).status,200);
+ const old=await cat(L),oldPreview=await cat('/api/stage-workshop/mobile-preview-v2'),pre=await cat(P);
+ assert.deepEqual(pre.entries,old.entries);
+ const before=f.sql.prepare('SELECT * FROM workshop_mobile_preview_packages ORDER BY id').all();
+ assert.equal((await post(A+'/activate',{confirm:false,versionCode:2})).status,400);
+ assert.equal((await post(A+'/activate',{confirm:true,versionCode:2},{'X-Tingyu-Product':'drive'})).status,403);
+ const first=receipt[0],key='stage-workshop/mobile-preview-v1/'+first.id+'/2/'+first.sha256+'.zip';
+ await f.bucket.put(key,Buffer.from('corrupt'));
+ assert.equal((await post(A+'/activate',{confirm:true,versionCode:2})).status,409);
+ assert.deepEqual((await cat(P)).entries,old.entries);
+ await f.bucket.put(key,readFileSync(join(directory,first.file)));
+ const live=await post(A+'/activate',{confirm:true,versionCode:2});assert.equal(live.status,200,await live.text());
+ const result=await cat(P);assert.equal(result.entries.length,5);assert.ok(result.sequence>oldPreview.sequence);
+ assert.deepEqual(await cat(L),old);assert.deepEqual(await cat('/api/stage-workshop/mobile-preview-v2'),oldPreview);
+ assert.deepEqual(f.sql.prepare('SELECT * FROM workshop_mobile_preview_packages ORDER BY id').all(),before);
+ async function redeem(cardType){
+  const r=await createAdminProCardsBatch(new Request('https://test.invalid/api/admin/pro/cards/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cardType,count:1})}),f.env,'admin');
+  assert.equal(r.status,201,await r.clone().text());const {codes}=await r.json(),dev=await createSignedDevice(randomUUID()),auth=await (await redeemProCard(await dev.redemption(codes[0]),f.env)).json();
+  assert.ok(auth.deviceToken);return {dev,auth};
+ }
+ const request=async(owner,entry=first,prefix=P)=>{const req=await owner.dev.signReq(prefix+'/pro-ticket',{id:entry.id,versionCode:2},owner.auth.deviceToken);return f.call(prefix+'/pro-ticket',{method:'POST',headers:req.headers,body:await req.text()});};
+ const download=(r,token,prefix=P,base='https://test.invalid')=>worker.fetch(new Request(base+prefix+'/packages/'+encodeURIComponent(r.id)+'/2',{headers:token?{Authorization:'Bearer '+token}:{}}),f.env);
+ const paid=await redeem('full_lifetime'),partial=await redeem('hifi_lifetime'),term=await redeem('full_yearly'),internal=await redeem('internal_test');
+ assert.equal((await request(partial)).status,403);
+ assert.equal((await request(internal)).status,403);
+ f.sql.prepare('UPDATE pro_accounts SET pro_expires_at=?,hifi_expires_at=? WHERE id=?').run(Date.now()-1,Date.now()-1,term.auth.entitlement.accountId);
+ assert.equal((await request(term)).status,403);
+ assert.equal((await f.call(P+'/pro-ticket',{method:'POST',body:JSON.stringify({id:first.id,versionCode:2})})).status,401);
+ let token;
+ for(const r of receipt){
+  const e=result.entries.find(x=>x.manifest.id===r.id);
+  assert.equal(e.sha256,r.sha256);assert.equal(e.preview.sha256,r.previewSha256);assert.equal(e.downloadUrl,'https://test.invalid'+P+'/packages/'+encodeURIComponent(r.id)+'/2');
+  assert.equal((await download(r)).status,403);
+  const t=await request(paid,r);assert.equal(t.status,200,await t.clone().text());const auth=(await t.json()).token;
+  const d=await download(r,auth);assert.equal(d.status,200);assert.deepEqual(Buffer.from(await d.arrayBuffer()),readFileSync(join(directory,r.file)));
+  assert.equal((await download(r,auth,M)).status,403);
+  assert.equal((await download(r,auth,P,'https://tingyu-feedback-api.2473297053.workers.dev')).status,200);
+  if(r.id===first.id)token=auth;
+ }
+ assert.equal((await download(receipt[1],token)).status,403);
+ f.sql.prepare("UPDATE pro_cards SET status='revoked' WHERE redeemed_account_id=?").run(paid.auth.entitlement.accountId);
+ assert.equal((await download(first,token)).status,403);assert.equal((await request(paid)).status,403);
+ const rollback=await post(A+'/deactivate',{confirm:true});assert.equal(rollback.status,200,await rollback.text());
+ const rolled=await cat(P);assert.deepEqual(rolled.entries,old.entries);assert.equal(rolled.revoked.length,4);assert.ok(rolled.sequence>result.sequence);
+ assert.equal((await post(A+'/activate',{confirm:true,versionCode:2})).status,409);
+ assert.deepEqual(await cat(L),old);assert.deepEqual(await cat('/api/stage-workshop/mobile-preview-v2'),oldPreview);
+ f.sql.close();
+});
+
+
+test('608+ reviewed declarative scenes publish independent signed packages without legacy exposure or executable payloads',async()=>{
+ const f=fixture(),pub=setupWorkshopEnv(f),A='/api/admin/stage-workshop/stable-v2',P='/api/stage-workshop/stable-v2',L='/api/stage-workshop/stable';
+ const headers={...admin,'X-Tingyu-Product':'android'};
+ const post=(p,b)=>f.call(p,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(b)});
+ const cat=async prefix=>{const r=await f.call(prefix+'/catalog'),b=await r.json();assert.equal(r.status,200,JSON.stringify(b));const raw=Buffer.from(b.payload,'base64');assert.equal(verify('sha256',raw,pub,Buffer.from(b.signature,'base64')),true);return JSON.parse(raw.toString());};
+ const oldPackage=makeStagePackage({id:'ext:test.old-legacy'});
+ assert.equal((await f.call('/api/admin/stage-workshop/stable/package',{method:'PUT',headers,body:oldPackage.zipBytes})).status,201);
+ assert.equal((await post('/api/admin/stage-workshop/stable/activate',{confirm:true})).status,200);
+ const before=await cat(L),initial=await cat(P);
+ const scene={renderer:'lyrics-scene-v1',color:'#F5F5FF',accentColor:'#006699',backgroundColor:'#000011',shape:'circle',gradient:{color:'#112244',direction:'radial'},layers:[{kind:'rings',color:'#ffffff',opacity:0.6,count:8,x:0.5,y:0.5,size:0.4,spread:0.25,motion:'pulse',speed:0.5,reactivity:0.2}]};
+ const make=(id,v=1,patch={},stage=scene)=>makeStagePackage({id,versionCode:v,scene:stage,manifestPatch:{minAppVersionCode:608,targets:['front','rear'],...patch}});
+ const a=make('ext:test.scene-a'),b=make('ext:test.scene-b',1,{}, {...scene,layers:[{...scene.layers[0],kind:'particles',count:24,motion:'rise'}]});
+ const upload=p=>f.call(A+'/scene/package',{method:'PUT',headers,body:p.zipBytes});
+ const preview=p=>f.call(A+'/scene/preview',{method:'PUT',headers:{...headers,'X-Stage-ID':p.manifest.id,'X-Stage-Version':String(p.manifest.versionCode),'Content-Type':'image/webp'},body:PREVIEW_WEBP});
+ const action=(verb,p,review=true)=>post(A+'/scene/'+verb,{confirm:true,id:p.manifest.id,versionCode:p.manifest.versionCode,sha256:p.sha256,licenseReviewed:review,compatibilityReviewed:review,securityReviewed:review});
+ for(const invalid of [make(a.manifest.id,1,{minAppVersionCode:607}),make(a.manifest.id,1,{access:'free'}),make('ext:tingyu.hz52'),make('ext:test.old-legacy'),make(a.manifest.id,1,{}, {...scene,script:'alert(1)'}),make(a.manifest.id,1,{}, {...scene,layers:[{...scene.layers[0],count:500}]})])assert.equal((await upload(invalid)).status,400);
+ const legacyDenied=await f.call('/api/admin/stage-workshop/stable/package',{method:'PUT',headers,body:a.zipBytes});assert.equal(legacyDenied.status,400);
+ for(const p of [a,b]){
+  const up=await upload(p);assert.equal(up.status,201,await up.text());
+  assert.equal((await action('activate',p)).status,409);
+  const pre=await preview(p);assert.equal(pre.status,200,await pre.text());
+  assert.equal((await action('activate',p,false)).status,409);
+ }
+ assert.deepEqual((await cat(P)).entries,initial.entries);
+ for(const p of [a,b]){
+  const result=await action('activate',p);assert.equal(result.status,200,await result.text());
+ }
+ const newCat=await cat(P);assert.equal(newCat.entries.length,3);assert.ok(newCat.sequence>initial.sequence);
+ assert.deepEqual(await cat(L),before);assert.deepEqual((await cat('/api/stage-workshop/mobile-preview-v2')).entries,before.entries);
+ for(const p of [a,b]){
+  const e=newCat.entries.find(x=>x.manifest.id===p.manifest.id);assert.equal(e.sha256,p.sha256);assert.equal(e.manifest.minAppVersionCode,608);
+  const path=P+'/packages/'+encodeURIComponent(p.manifest.id)+'/1';assert.equal((await f.call(path)).status,403);
+ }
+ const upgrade=make(a.manifest.id,2),up=await upload(upgrade);assert.equal(up.status,201,await up.text());
+ assert.equal((await preview(upgrade)).status,200);
+ const activate=await action('activate',upgrade);assert.equal(activate.status,200,await activate.text());
+ const next=await cat(P);assert.equal(next.entries.find(e=>e.manifest.id===a.manifest.id).manifest.versionCode,2);
+ assert.equal((await action('retire',upgrade)).status,200);
+ const ended=await cat(P);assert.ok(ended.sequence>next.sequence);assert.ok(!ended.entries.some(e=>e.manifest.id===a.manifest.id));assert.ok(ended.revoked.some(e=>e.id===a.manifest.id&&e.versionCode===2));
+ assert.equal((await action('activate',upgrade)).status,409);
+ assert.equal((await cat(L)).entries.length,1);f.sql.close();
 });

@@ -71,7 +71,10 @@ internal class WorkshopStore internal constructor(
     persistence:WorkshopPersistence=WorkshopDisk(context),entitled:()->Boolean={workshopProEntitled(ProAuthManager.entitlementState.value)},
     private val subscribeEntitlement:Boolean=true,
     legacyParameters:((String)->Map<String,JSONObject>)?=null,
-    private val testEntitlementReadPending:(()->Boolean)?=null
+    private val testEntitlementReadPending:(()->Boolean)?=null,
+    legacyCatalogueLedger:WorkshopPersistence?=null,
+    legacyCataloguePolicy:WorkshopPolicy?=null,
+    minimumCatalogueSequence:Long=1L
 ) {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO.limitedParallelism(3))
     private val startupAccessCheck=java.util.concurrent.atomic.AtomicBoolean(subscribeEntitlement&&policy!=null&&transport!=null)
@@ -83,7 +86,7 @@ internal class WorkshopStore internal constructor(
     private fun themeRear()=rearMode()=="theme"&&ThemeWorkshopProjection.supported(app)
     private fun lspRear()=rearMode()=="lsp"&&RearFixedBuiltinMode.eligible(app)
     private fun rearAllowed()=appOwnedRear()||themeRear()||lspRear()
-    private fun entryAllowed(target:String,id:String)=target!="rear"||appOwnedRear()||(themeRear()&&ThemeWorkshopProjection.supportedId(app,id)||lspRear())&&id in FixedBuiltinReviewed.pins
+    private fun entryAllowed(target:String,id:String)=target!="rear"||appOwnedRear()||(themeRear()&&ThemeWorkshopProjection.supportedId(app,id))||(lspRear()&&id in FixedBuiltinReviewed.pins)
     private fun entryVersionAllowed(target:String,id:String,version:Int,hash:String):Boolean{
         if(target=="rear"&&rearMode()=="theme")return ThemeWorkshopProjection.supportedVersion(app,id,version)
         if(target!="rear"||rearMode()!="lsp")return true
@@ -101,7 +104,7 @@ internal class WorkshopStore internal constructor(
         .put("songSelections",JSONObject()).put("selections",JSONObject().put("front",JSONObject.NULL).put("rear",JSONObject.NULL)).put("jobs",org.json.JSONArray())
         .put("generation",0).put("localBytes",0).put("errorCode",JSONObject.NULL)))
     val state:StateFlow<JSONObject> = mutable.asStateFlow()
-    private val repository=WorkshopRepository(policy,transport,persistence,AndroidWorkshopBase64,entitled,supportedTargets=supported,currentIdentity={RearNativeTrack.snapshot().let { t -> if(t.optString("engine")=="media3"&&t.optString("songKey").isNotBlank()&&t.optString("epoch").isNotBlank()) WorkshopTrackIdentity(t.getString("songKey"),t.optString("outputSessionId"),t.getString("epoch")) else null }},notify={val previous=mutable.value.optLong("generation",-1);mutable.value=withRearCapability(it);if(previous!=it.optLong("generation",-1)){if(themeRear())ThemeWorkshopProjection.registryChanged(app);RearFixedBuiltinMode.registryChanged(app)}},targetAllowed={it!="rear"||rearAllowed()},entryTargetAllowed=::entryAllowed,entryVersionAllowed=::entryVersionAllowed,parameterAllowed={it!="rear"||rearMode()!="lsp"},entitlementPending={testEntitlementReadPending?.invoke() ?: (subscribeEntitlement&&ProAuthManager.entitlementState.value.unifiedProPending())},legacyParameters=legacyParameters)
+    private val repository=WorkshopRepository(policy,transport,persistence,AndroidWorkshopBase64,entitled,supportedTargets=supported,currentIdentity={RearNativeTrack.snapshot().let { t -> if(t.optString("engine")=="media3"&&t.optString("songKey").isNotBlank()&&t.optString("epoch").isNotBlank()) WorkshopTrackIdentity(t.getString("songKey"),t.optString("outputSessionId"),t.getString("epoch")) else null }},notify={val previous=mutable.value.optLong("generation",-1);mutable.value=withRearCapability(it);if(previous!=it.optLong("generation",-1)){if(themeRear())ThemeWorkshopProjection.registryChanged(app);RearFixedBuiltinMode.registryChanged(app)}},targetAllowed={it!="rear"||rearAllowed()},entryTargetAllowed=::entryAllowed,entryVersionAllowed=::entryVersionAllowed,parameterAllowed={it!="rear"||rearMode()!="lsp"},entitlementPending={testEntitlementReadPending?.invoke() ?: (subscribeEntitlement&&ProAuthManager.entitlementState.value.unifiedProPending())},legacyParameters=legacyParameters,legacyCatalogueLedger=legacyCatalogueLedger,legacyCataloguePolicy=legacyCataloguePolicy,minimumCatalogueSequence=minimumCatalogueSequence,entryManifestAllowed={target,manifest,stage->target!="rear"||rearMode()!="theme"||ThemeWorkshopProjection.acceptsThemePackage(manifest,stage)})
     private val rearCapabilityListener=SharedPreferences.OnSharedPreferenceChangeListener{_,key->
         if(key=="backend"||key=="auto_enabled"){ThemeWorkshopProjection.modeChanged(app);RearFixedBuiltinMode.modeChanged(app);requestCapabilityRefresh()}
     }

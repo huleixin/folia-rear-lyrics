@@ -33,6 +33,7 @@ export function fixture({ includeStagePro = true } = {}){
     ...(includeStagePro ? ['../migrations/0020_stage_pro.sql'] : []),
     '../migrations/0021_stage_workshop_stable.sql',
     '../migrations/0022_stage_workshop_mobile_preview.sql',
+    '../migrations/0023_stage_workshop_stable_v2.sql',
   ];
   sql.exec('PRAGMA foreign_keys=ON;'+migrations.map(m=>readFileSync(new URL(m,import.meta.url),'utf8')).join('\n'));
   sql.exec("UPDATE settings SET value='true' WHERE key='uploads_enabled'");

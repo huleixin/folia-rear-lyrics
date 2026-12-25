@@ -5,6 +5,7 @@ import {getDevicePerformanceTier,getStageRenderScale,subscribeStageQuality} from
 import {requestVisualizerAnimationFrame,cancelVisualizerAnimationFrame} from '../../../utils/visualizerFrameChannel';
 import {afterStageDomCommit} from '../../../utils/stageSurfaceFrame';
 import {makeStageContext,projectLyrics,projectAudio,NO_AUDIO,type GeometryRuntimeDescriptor,type StageContext,type StageFrame,type ProjectedLine} from './stageContext';
+import {drawDeclarativeScene} from './drawDeclarativeScene';
 import {StageRuntime,type StageSize} from './stageRuntime';
 
 import type {WorkshopFrameDriver} from './stageRuntime';
@@ -64,9 +65,11 @@ function drawStage(canvas:HTMLCanvasElement,ctx:CanvasRenderingContext2D,context
     if(w<=0||h<=0)return;
     const {stage,settings}=descriptor;
     ctx.clearRect(0,0,size.width,size.height);
-    if(!context.appearance.transparent){ctx.fillStyle=stage.backgroundColor;ctx.fillRect(0,0,size.width,size.height);}
+    if(stage.renderer==='lyrics-scene-v1')drawDeclarativeScene(ctx,context,frame,size,stage,settings);
+    else if(!context.appearance.transparent){ctx.fillStyle=stage.backgroundColor;ctx.fillRect(0,0,size.width,size.height);}
     ctx.save();ctx.beginPath();ctx.rect(area.left,area.top,w,h);ctx.clip();
     ctx.translate(area.left,area.top);
+    if(stage.renderer==='lyrics-geometry-v1'){
     const pulse=settings.audioReactive&&frame.audio.available&&!frame.paused&&!context.appearance.staticMode?(frame.audio.bands?.bass??0):0;
     const radius=Math.min(w,h)*(.12+.04*pulse)*settings.scale;
     ctx.save();ctx.translate(w*.5,h*.32);ctx.fillStyle=stage.accentColor;ctx.globalAlpha=.35+.30*pulse;
@@ -75,6 +78,7 @@ function drawStage(canvas:HTMLCanvasElement,ctx:CanvasRenderingContext2D,context
     else if(settings.shape==='square')ctx.rect(-radius,-radius,radius*2,radius*2);
     else {ctx.moveTo(0,-radius);ctx.lineTo(radius,0);ctx.lineTo(0,radius);ctx.lineTo(-radius,0);ctx.closePath();}
     ctx.fill();ctx.restore();
+    }
     if(context.appearance.showText&&settings.showLyrics){
         const line=context.lyrics[frame.lineIndex];const appearance=context.appearance;
         const text=line?.text||context.track.title||'',fontSize=Math.min(82,Math.max(12,Math.min(w*.065,h*.12)*appearance.lyricsScale));

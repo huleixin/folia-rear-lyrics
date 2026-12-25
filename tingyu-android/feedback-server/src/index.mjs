@@ -136,6 +136,7 @@ import { pwaManifest, pwaIconSvg, pwaServiceWorker } from './pwa.mjs';
 import { tracedEnvironment } from './trace.mjs';
 import { routeStageWorkshopQa, stageWorkshopQaConfigured } from './stage-workshop-route.mjs';
 import { routeStageWorkshopStable } from './stage-workshop-stable.mjs';
+import { routeStageWorkshopStableV2 } from './stage-workshop-stable-v2.mjs';
 import { routeStageWorkshopPreview } from './stage-workshop-preview.mjs';
 import { verified as workshopVerified } from './security.mjs';
 import { authenticateProDevice, formatProEntitlementSnapshot } from './proCards.mjs';
@@ -157,6 +158,7 @@ async function route(req, env, trace, ctx) {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204 });
   if (p.startsWith('/api/stage-workshop/test/')) return routeStageWorkshopQa(req,env,workshopQaDeps);
   if (p.startsWith('/api/stage-workshop/stable/')) return routeStageWorkshopStable(req, env);
+  if (p.startsWith('/api/stage-workshop/stable-v2/')) return routeStageWorkshopStableV2(req, env);
   if (p.startsWith('/api/stage-workshop/mobile-preview-v1/') || p === '/api/stage-workshop/mobile-preview-v2/catalog') return routeStageWorkshopPreview(req,env);
 
   // Public user feedback & signed update policy endpoints (zero impact from admin auth)
@@ -304,6 +306,7 @@ async function route(req, env, trace, ctx) {
     }
 
     if (p.startsWith('/api/admin/stage-workshop/stable/')) return routeStageWorkshopStable(req, env);
+    if (p.startsWith('/api/admin/stage-workshop/stable-v2/')) return routeStageWorkshopStableV2(req, env);
     if (p.startsWith('/api/admin/stage-workshop/mobile-preview-v1/')) return routeStageWorkshopPreview(req,env);
     if (p.startsWith('/api/admin/stage-workshop/test/')) {
       if (role !== 'admin') return json({error:'admin_required'},403);

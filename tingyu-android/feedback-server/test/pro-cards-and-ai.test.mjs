@@ -37,7 +37,7 @@ async function createSignedDevice(installId) {
         async signReq(path, bodyObj, deviceToken, overrides = {}) {
             const raw = JSON.stringify({ ...bodyObj, installId });
             const ts = overrides.ts ?? Date.now();
-            const nonce = overrides.nonce ?? `n_${Math.random().toString(36).slice(2, 14)}`;
+            const nonce = overrides.nonce ?? randomUUID().replace(/-/g, "");
             const bodySha = await hash(raw);
             const canonical = `POST|${path}|${installId}|${ts}|${nonce}|${bodySha}`;
             const origin = overrides.origin ?? 'https://feedback.20262000.xyz';

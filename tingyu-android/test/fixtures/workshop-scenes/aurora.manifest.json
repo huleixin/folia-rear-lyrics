@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "id": "ext:qa.aurora",
+  "versionCode": 1,
+  "versionName": "1.0.0",
+  "hostApi": 1,
+  "minAppVersionCode": 608,
+  "entryType": "declarative-v1",
+  "entryPath": "stage.json",
+  "targets": [
+    "front",
+    "rear"
+  ],
+  "backends": [
+    "web"
+  ],
+  "access": "pro",
+  "name": "Fixture Aurora",
+  "description": "Synthetic offline test fixture (do not publish)",
+  "author": "QA",
+  "sourceUrl": "https://fixture.invalid/source",
+  "license": "CC0-1.0",
+  "sourceCommit": "0000000000000000000000000000000000000000",
+  "reviewed": true,
+  "settings": [
+    {
+      "id": "audioReactive",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "id": "scale",
+      "type": "number",
+      "default": 1,
+      "min": 0.5,
+      "max": 2,
+      "step": 0.1
+    },
+    {
+      "id": "showLyrics",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "id": "shape",
+      "type": "enum",
+      "default": "circle",
+      "values": [
+        "circle",
+        "square",
+        "diamond"
+      ]
+    }
+  ],
+  "visual": {
+    "styles": [
+      "minimal"
+    ],
+    "audioReactive": true
+  },
+  "quality": [
+    "normal",
+    "low"
+  ],
+  "changelog": "Offline fixture only"
+}

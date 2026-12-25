@@ -14,7 +14,9 @@ final class ThemeRearPackages {
  static boolean packageExportPermitted(String packageChannel,boolean betaAllowed){return "stable".equals(packageChannel)||("private_beta".equals(packageChannel)&&betaAllowed);}
  private static boolean accessible(Context c,JSONObject meta){return meta!=null&&packageExportPermitted(meta.optString("channel"),"private_beta".equals(meta.optString("channel"))&&beta(c));}
  private static void requireAccessible(Context c,JSONObject meta)throws IOException{if(!accessible(c,meta))throw new IOException("内测主题仅限当前有效的私有内测资格保存，已安装主题及源码领取凭证不受影响");}
- static String manifestUrl(Context c){return beta(c)?"https://workshop-beta.20262000.xyz/api/stage-workshop/private_beta/theme/catalog":ThemeRearBuild.MANIFEST.replace("/private_beta.json","/stable.json");}
+ private static String stableManifestUrl(){return ThemeRearBuild.MANIFEST.replace("/private_beta.json","/stable.json");}
+ private static String stableHistoryUrl(String version){return stableManifestUrl().replace("/stable.json","/history/stable/"+version+".json");}
+ static String manifestUrl(Context c){return beta(c)?"https://workshop-beta.20262000.xyz/api/stage-workshop/private_beta/theme/catalog":stableManifestUrl();}
  static boolean compatible(JSONObject m){return m.optInt("protocolVersion")==ThemeRearBuild.PROTOCOL&&m.optInt("minVersionCode",Integer.MAX_VALUE)<=BuildConfig.VERSION_CODE;}
  private static void validate(JSONObject m)throws Exception{String url=m.getString("downloadUrl"),v=m.getString("themeVersion"),build=m.getString("themeBuildId");URI u=new URI(url);if(!"https".equals(u.getScheme())||!"cnb.cool".equals(u.getHost())||u.getUserInfo()!=null||!u.getPath().startsWith("/tingyu-2026/releases/-/releases/download/")||!u.getPath().endsWith(".zip")||u.getQuery()!=null||!m.getString("sha256").matches("[0-9a-f]{64}")||m.getLong("fileSize")<1024||m.getLong("fileSize")>40*1024*1024||!v.matches("[0-9]+\\.[0-9]+\\.[0-9]+")||!build.matches("tingyu-theme-[A-Za-z0-9.-]+-maml"))throw new IOException("主题清单内容无效");}
  private static HttpURLConnection open(String address)throws Exception{URL url=new URL(address);for(int i=0;i<6;i++){String host=url.getHost().toLowerCase(Locale.ROOT);if(!url.getProtocol().equals("https")||!(host.equals("cnb.cool")||host.endsWith(".cnb.cool")||host.endsWith(".myqcloud.com")||host.endsWith(".tencentcos.cn")))throw new IOException("主题下载跳转地址不受支持");HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setUseCaches(false);c.setRequestProperty("Cache-Control","no-cache");c.setConnectTimeout(15000);c.setReadTimeout(30000);c.setInstanceFollowRedirects(false);c.setRequestProperty("Accept","application/octet-stream, application/json");int code=c.getResponseCode();if(code>=300&&code<400){String location=c.getHeaderField("Location");c.disconnect();if(location==null)throw new IOException("下载跳转缺少地址");url=new URL(url,location);continue;}if(code!=200){c.disconnect();throw new IOException("主题请求失败 HTTP "+code);}return c;}throw new IOException("主题下载跳转次数过多");}
@@ -22,7 +24,7 @@ final class ThemeRearPackages {
      init(c);
      boolean useBeta=beta(c);
      try{
-         JSONObject manifest=useBeta?io.github.huleixin.tingyu.workshop.WorkshopOnlineBootstrap.protectedThemeCatalog(c):readStableManifest(c);
+         JSONObject manifest=useBeta?(BuildConfig.VERSION_CODE>=608?readBestManifest(c):io.github.huleixin.tingyu.workshop.WorkshopOnlineBootstrap.protectedThemeCatalog(c)):readStableManifest(c);
          synchronized(ThemeRearPackages.class){
              if(useBeta!=beta(c))throw new IOException("主题更新渠道已切换，请重新检查");
              save(new File(dir(c),"latest.json"),manifest);
@@ -43,8 +45,72 @@ final class ThemeRearPackages {
          throw new IOException(checkError,e);
      }
  }
+private static boolean compatibleFor(JSONObject m,int hostVersion){return m!=null&&m.optInt("protocolVersion")==ThemeRearBuild.PROTOCOL&&m.optInt("minVersionCode",Integer.MAX_VALUE)<=hostVersion;}
+ private static int compareThemeVersions(JSONObject a,JSONObject b){
+  String[] av=a.optString("themeVersion").split("\\."),bv=b.optString("themeVersion").split("\\.");
+  if(av.length!=3||bv.length!=3)return 0;
+  try{for(int i=0;i<3;i++){int d=Integer.compare(Integer.parseInt(av[i]),Integer.parseInt(bv[i]));if(d!=0)return d;}}catch(NumberFormatException ignored){}
+  return 0;
+ }
+ /** Inputs must already have passed their respective public/protected transport checks. */
+ static JSONObject selectThemeForHost(JSONObject publicManifest,JSONObject betaManifest,int hostVersion){
+  JSONObject pub=compatibleFor(publicManifest,hostVersion)&&"stable".equals(publicManifest.optString("channel"))?publicManifest:null;
+  JSONObject bet=compatibleFor(betaManifest,hostVersion)&&"private_beta".equals(betaManifest.optString("channel"))?betaManifest:null;
+  if(bet==null)return pub;
+  if(pub==null||compareThemeVersions(bet,pub)>0)return bet;
+  return pub;
+ }
+ private static JSONObject readBestManifest(Context c)throws Exception{
+  JSONObject pub=null,bet=null;Exception failure=null;
+  try{bet=io.github.huleixin.tingyu.workshop.WorkshopOnlineBootstrap.protectedThemeCatalog(c);}catch(Exception e){failure=e;}
+  try{pub=readStableManifest(c);}catch(Exception e){if(failure==null)failure=e;}
+  JSONObject best=selectThemeForHost(pub,bet,BuildConfig.VERSION_CODE);
+  if(best!=null)return best;
+  if(failure!=null)throw failure;
+  // Neither authorized channel returned a compatible theme. Preserve the prior check/UI behavior.
+  if(bet!=null)return bet;if(pub!=null)return pub;
+  throw new IOException("theme_manifest_unavailable");
+ }
+ static boolean preferPublishedTheme(JSONObject m,int hostVersion){
+     if(m==null||!"stable".equals(m.optString("channel"))||m.optInt("protocolVersion")!=ThemeRearBuild.PROTOCOL||m.optInt("minVersionCode",Integer.MAX_VALUE)>hostVersion)return false;
+     if(hostVersion<608)return true;
+     String[] pieces=m.optString("themeVersion").split("\\.");
+     if(pieces.length!=3)return false;
+     try{int major=Integer.parseInt(pieces[0]),minor=Integer.parseInt(pieces[1]),patch=Integer.parseInt(pieces[2]);return major>1||major==1&&(minor>2||minor==2&&patch>=31);}catch(NumberFormatException e){return false;}
+ }
  private static JSONObject readStableManifest(Context c)throws Exception{
-     HttpURLConnection con=open(ThemeRearBuild.MANIFEST.replace("/private_beta.json","/stable.json"));
+     JSONObject manifest=null;Exception failure=null;
+     try{manifest=readStableManifestAt(stableManifestUrl());}catch(Exception e){failure=e;}
+     if(BuildConfig.VERSION_CODE<608||(preferPublishedTheme(manifest,BuildConfig.VERSION_CODE)&&!"1.2.31".equals(manifest.optString("themeVersion")))){
+         if(manifest==null)throw failure;
+         return manifest;
+     }
+     // The old stable pointer is intentionally retained for hosts <608. A compatible newer
+     // pointer always wins; otherwise reuse the exact public, versioned 1.2.31 package.
+     if(ThemeWorkshopProjection.exactTheme132Build(ThemeWorkshopProjection.MAML_132))try{
+         JSONObject history=readStableManifestAt(stableHistoryUrl("1.2.32"));
+         if(!"1.2.32".equals(history.optString("themeVersion"))||!ThemeWorkshopProjection.exactTheme132Build(history.optString("themeBuildId"))||!compatible(history))throw new IOException("theme_history_mismatch");
+         return history;
+     }catch(Exception e){
+         // Do not temporarily downgrade a known newer public version after failed check.
+         synchronized(ThemeRearPackages.class){if(preferPublishedTheme(latest,BuildConfig.VERSION_CODE)&&!"1.2.31".equals(latest.optString("themeVersion")))throw e;}
+     }
+     if(preferPublishedTheme(manifest,BuildConfig.VERSION_CODE))return manifest;
+     try{
+         JSONObject history=readStableManifestAt(stableHistoryUrl("1.2.31"));
+         if(!"1.2.31".equals(history.optString("themeVersion"))||!ThemeWorkshopProjection.MAML_131.equals(history.optString("themeBuildId"))||!compatible(history))throw new IOException("theme_history_mismatch");
+         return history;
+     }catch(Exception e){
+         // A temporary history failure must not replace a known compatible newer stable manifest.
+         JSONObject previousStable;
+         synchronized(ThemeRearPackages.class){previousStable=latest;}
+         if(preferPublishedTheme(previousStable,BuildConfig.VERSION_CODE))throw e;
+         if(manifest!=null&&compatible(manifest))return manifest;
+         throw e;
+     }
+ }
+ private static JSONObject readStableManifestAt(String address)throws Exception{
+     HttpURLConnection con=open(address);
      try(InputStream in=con.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
          byte[] b=new byte[4096];int n;
          while((n=in.read(b))>=0){out.write(b,0,n);if(out.size()>65536)throw new IOException("主题清单过大");}

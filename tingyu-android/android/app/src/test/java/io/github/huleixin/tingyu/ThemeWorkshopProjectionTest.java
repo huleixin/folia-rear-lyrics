@@ -51,6 +51,23 @@ public class ThemeWorkshopProjectionTest {
   l.nativeEvent(10,n,true,false,4);assertFalse(l.matchesProfile(n,5));
   l.receipt(10,n,6);assertTrue(l.matchesProfile(n,7));assertFalse(l.matchesProfile(n,30_006));
  }
+ @Test public void genericSceneRequiresExact132ReceiptAndStrictProManifest() throws Exception{
+  String m=ThemeWorkshopProjection.MAML_132,h=ThemeWorkshopProjection.HTML_132,j=ThemeWorkshopProjection.JS_132;
+  if(m.isEmpty())assertFalse(ThemeWorkshopProjection.exactReceipt(m,h,j,2,1));
+  else{assertTrue(ThemeWorkshopProjection.exactReceipt(m,h,j,2,1));assertFalse(ThemeWorkshopProjection.exactReceipt(m,h,ThemeWorkshopProjection.JS_131,2,1));assertEquals(m,ThemeWorkshopProjection.nativeProfile(m,2));}
+  assertFalse(ThemeWorkshopProjection.exactTheme132Build(ThemeWorkshopProjection.MAML_131));assertFalse(ThemeWorkshopProjection.exactTheme132Build("tingyu-theme-1.2.32-000000000000-maml"));
+  JSONObject mf=new JSONObject().put("id","ext:qa.future-stage").put("schemaVersion",1).put("hostApi",1).put("entryType","declarative-v1").put("minAppVersionCode",608).put("access","pro");
+  JSONObject stage=new JSONObject("{\"renderer\":\"lyrics-scene-v1\",\"color\":\"#FFFFFF\",\"accentColor\":\"#89AAFF\",\"backgroundColor\":\"#101820\",\"shape\":\"circle\",\"gradient\":{\"color\":\"#345678\",\"direction\":\"diagonal\"},\"layers\":[{\"kind\":\"rings\",\"color\":\"#ABCDEF\",\"opacity\":0.9,\"count\":12,\"x\":0.5,\"y\":0.5,\"size\":0.3,\"spread\":0.3,\"motion\":\"pulse\",\"speed\":0.8,\"reactivity\":0.5}]}");
+  assertTrue(ThemeWorkshopProjection.acceptsThemePackage(mf,null));assertTrue(ThemeWorkshopProjection.acceptsThemePackage(mf,stage));
+  assertFalse(ThemeWorkshopProjection.acceptsThemePackage(new JSONObject(mf.toString()).put("access","free"),stage));assertFalse(ThemeWorkshopProjection.acceptsThemePackage(new JSONObject(mf.toString()).put("minAppVersionCode",607),stage));
+  assertFalse(ThemeWorkshopProjection.acceptsThemePackage(mf,new JSONObject(stage.toString()).put("renderer","lyrics-geometry-v1")));
+  JSONObject bad=new JSONObject(stage.toString());bad.getJSONArray("layers").getJSONObject(0).put("url","https://fixture.invalid/x");assertFalse(ThemeWorkshopProjection.acceptsThemePackage(mf,bad));
+  JSONObject nativeDescriptor=new JSONObject().put("manifest",mf.put("versionCode",7)).put("stage",stage).put("parameters",new JSONObject().put("audioReactive",true)).put("generation",3).put("scope","manual").put("songIdentity",JSONObject.NULL).put("epoch",JSONObject.NULL).put("directorSceneId",999);
+  JSONObject wire=ThemeWorkshopProjection.wireDescriptor(nativeDescriptor);assertEquals("ext:qa.future-stage",wire.getString("id"));assertEquals(7,wire.getInt("versionCode"));assertEquals("rear",wire.getString("target"));assertEquals(3,wire.getInt("generation"));assertFalse(wire.has("manifest"));assertFalse(wire.has("parameters"));assertFalse(wire.has("themeBinding"));assertFalse(wire.has("directorSceneId"));assertEquals(4,wire.getJSONObject("settings").length());assertEquals("circle",wire.getJSONObject("settings").getString("shape"));assertTrue(wire.isNull("songIdentity"));
+  JSONObject binding=ThemeWorkshopProjection.wireBinding(new JSONObject().put("session","qa").put("generation",4).put("transactionId","qa-tx").put("songId","qa-song").put("nonce","private-nonce"));assertEquals(30000,binding.getLong("leaseMs"));assertFalse(binding.has("nonce"));assertEquals(5,binding.length());
+  JSONObject fixed=new JSONObject().put("manifest",new JSONObject().put("id","ext:tingyu.hz52").put("versionCode",2)).put("stage",new JSONObject().put("renderer","hz52-canvas-v1")).put("parameters",new JSONObject().put("reach",1.0)).put("generation",2).put("scope","manual").put("songIdentity",JSONObject.NULL);JSONObject fixedWire=ThemeWorkshopProjection.wireDescriptor(fixed);assertEquals(1.0,fixedWire.getJSONObject("settings").getDouble("reach"),0);assertFalse(fixedWire.getJSONObject("settings").has("audioReactive"));
+  assertFalse(ThemeWorkshopProjection.genericId("ext:tingyu.hz52"));assertFalse(ThemeWorkshopProjection.genericId("ext:invalid_underscore"));assertTrue(ThemeWorkshopProjection.genericId("ext:qa.future-stage"));
+ }
  @Test public void snapshotRequiresActualCurrentNativeSong() throws Exception{
   JSONObject s=new JSONObject().put("enabled",true).put("songId","qa");
   JSONObject track=new JSONObject().put("engine","media3").put("songKey","qa").put("epoch","e").put("outputSessionId","o");

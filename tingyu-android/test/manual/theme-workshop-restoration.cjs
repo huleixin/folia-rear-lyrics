@@ -19,12 +19,13 @@ const core=sandbox.module.exports;
 const raw = x=>Buffer.from(JSON.stringify(x),'utf8');
 const sha = b=>crypto.createHash('sha256').update(b).digest('hex');
 const packet = (b,i)=>({chunk:i,chunks:Math.ceil(b.length/8192),encoding:'identity',data:b.subarray(i*8192,(i+1)*8192).toString('base64'),rawBytes:b.length,wireBytes:b.length,wireCrc32:core.crc32(b),crc32:core.crc32(b),sha256:sha(b)});
-const descriptor = {id:'ext:tingyu.hz52',versionCode:2,generation:1,target:'rear',scope:'manual',songIdentity:null,stage:{renderer:'hz52-canvas-v1'},settings:{transparentBackground:false,reach:1,beatSensitivity:1,sensitivity:1,opacity:.8,fontScale:1}};
+const genericQA=process.env.TINGYU_THEME_QA_GENERIC==='1';
+const descriptor = genericQA?{id:'ext:qa.future-stage',versionCode:7,generation:1,target:'rear',scope:'manual',songIdentity:null,stage:{renderer:'lyrics-scene-v1',color:'#FFFFFF',accentColor:'#89AAFF',backgroundColor:'#101820',shape:'circle',gradient:{color:'#345678',direction:'diagonal'},layers:[{kind:'rings',color:'#ABCDEF',opacity:.9,count:12,x:.5,y:.5,size:.3,spread:.3,motion:'pulse',speed:.8,reactivity:.5}]},settings:{audioReactive:true,scale:1,showLyrics:true,shape:'circle'}}:{id:'ext:tingyu.hz52',versionCode:2,generation:1,target:'rear',scope:'manual',songIdentity:null,stage:{renderer:'hz52-canvas-v1'},settings:{transparentBackground:false,reach:1,beatSensitivity:1,sensitivity:1,opacity:.8,fontScale:1}};
 const config = raw({visualizerMode:'hanabi',lyricsFontScale:1,visualizerFrameRate:20,theme:{primaryColor:'#faf3df',secondaryColor:'#c7ced3',accentColor:'#d8abfc',backgroundColor:'#112233',fontStyle:'default'},background:{mode:'common',transparent:false},songTitle:'Synthetic fixture',songArtist:'QA'});
 const lyrics = token=>raw({units:'seconds',isWordByWord:true,lines:[{fullText:token,startTime:160,endTime:190,words:[{text:token,startTime:160,endTime:190}]}]});
 const cases=['initial','same-song','new-song','terminal-ordinary','handoff-recheck'];
 const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2','.json':'application/json','.fpx':'application/octet-stream'};
-const expectedWorkshop='ext:tingyu.hz52';
+const expectedWorkshop=descriptor.id;
 const report=[];
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,args:['--disable-background-networking','--enable-unsafe-swiftshader','--use-angle=swiftshader']});

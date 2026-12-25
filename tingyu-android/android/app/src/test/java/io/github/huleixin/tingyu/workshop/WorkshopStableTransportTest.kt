@@ -119,6 +119,48 @@ class WorkshopStableTransportTest {
     }
 
     @Test
+    fun stableV2UsesOrdinaryPaidProWithoutBetaAndExactPackagePaths() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val now=1_800_000_000_000L
+        val pro=ProAuthStore(context);pro.clearDeviceBinding()
+        val beta=io.github.huleixin.tingyu.update.BetaAuthStore(context);beta.clearAuthorization()
+        val host="feedback.20262000.xyz";val base="https://$host/api/stage-workshop/"
+        val bytes=byteArrayOf(7,8,9);val paths=mutableListOf<String>()
+        val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).addInterceptor{chain->
+            val req=chain.request();val path=req.url.encodedPath;paths+=path
+            assertNull(req.header("X-Beta-Token"));assertNull(req.header("X-Beta-Signature"));assertNull(req.header("X-Beta-Nonce"));assertNull(req.header("X-Beta-Timestamp"))
+            val response=Response.Builder().request(req).protocol(Protocol.HTTP_1_1).message("fixture").code(200)
+            when {
+                path.endsWith("/catalog")->response.body("catalog".toResponseBody()).build()
+                path.endsWith("/pro-ticket")-> {
+                    val raw=okio.Buffer().also{req.body!!.writeTo(it)}.readUtf8();val body=JSONObject(raw)
+                    assertFalse(body.has("betaInstallId"));assertEquals(3,body.length())
+                    val key=java.security.KeyFactory.getInstance("EC").generatePublic(java.security.spec.X509EncodedKeySpec(B64.decode(pro.getOrCreateDevicePublicKeySpki())))
+                    val input="POST|$path|${body.getString("installId")}|${req.header("X-Pro-Timestamp")}|${req.header("X-Pro-Nonce")}|${raw.toByteArray().sha256()}"
+                    assertTrue(Signature.getInstance("SHA256withECDSA").run{initVerify(key);update(input.toByteArray());verify(B64.decode(req.header("X-Pro-Signature")!!))})
+                    response.body("""{"token":"fixture-stable-ticket"}""".toResponseBody()).build()
+                }
+                else->{assertEquals("Bearer fixture-stable-ticket",req.header("Authorization"));response.body(bytes.toResponseBody()).build()}
+            }
+        }.build()
+        val transport=WorkshopStableTransport(context,listOf(host),{now},client,betaAuthStore=beta,stableCatalogueV2=true)
+        fun row(id:String,version:Int,route:String)=WorkshopEntry(WorkshopManifest(JSONObject(),id,version,"pro",setOf("front","rear"),true,2),base+"$route/packages/${id.replace(":","%3A")}/$version",bytes.size,bytes.sha256())
+        val old=row(WORKSHOP_SCENE_ID,1,"stable")
+        val second=row("ext:tingyu.hz52",2,"stable-v2")
+        val future=row("ext:other.scene",3,"stable-v2")
+        assertTrue(transport.approvedUrl(old.url));assertTrue(transport.approvedUrl(second.url));assertTrue(transport.approvedUrl(future.url))
+        assertFalse(transport.approvedUrl(row(second.id,1,"stable-v2").url))
+        assertFalse(transport.approvedUrl(row(second.id,2,"stable").url));assertFalse(transport.approvedUrl(row(second.id,2,"mobile-preview-v1").url))
+        assertFalse(transport.approvedUrl(row(old.id,1,"stable-v2").url));assertFalse(transport.approvedUrl(row(future.id,3,"stable").url))
+        assertEquals("not_entitled",transport.packageAccessBlockReason(second));assertEquals("not_entitled",runCatching{transport.getPackage(second,{false},{})}.exceptionOrNull().let{(it as WorkshopException).code});assertTrue(paths.isEmpty())
+        pro.saveEntitlement(unifiedPro(now))
+        assertEquals("catalog",transport.getCatalog{false}.decodeToString())
+        for(entry in listOf(old,second,future)){assertNull(transport.packageAccessBlockReason(entry));assertArrayEquals(bytes,transport.getPackage(entry,{false},{}))}
+        assertEquals(listOf("/api/stage-workshop/stable-v2/catalog","/api/stage-workshop/stable/pro-ticket","/api/stage-workshop/stable/packages/ext%3Acloudy.huanjing/1","/api/stage-workshop/stable-v2/pro-ticket","/api/stage-workshop/stable-v2/packages/ext%3Atingyu.hz52/2","/api/stage-workshop/stable-v2/pro-ticket","/api/stage-workshop/stable-v2/packages/ext%3Aother.scene/3"),paths)
+        pro.clearDeviceBinding()
+    }
+
+    @Test
     fun isolatedPreviewPathRequiresKnownSecondBatchAndCannotLeakToStableOrCnb() {
         val context=ApplicationProvider.getApplicationContext<Context>()
         val host="feedback.20262000.xyz"

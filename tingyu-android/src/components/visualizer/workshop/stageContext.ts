@@ -1,10 +1,11 @@
+import {parseDeclarativeScene,type DeclarativeScene} from '../../../../shared/workshopDeclarativeScene.mjs';
 import {SECOND_BATCH_SCHEMAS,secondBatchSchema} from '../../../../shared/workshopSecondBatch.mjs';
 // Host-owned finite compatibility ABI. No downloaded executable callback or external URI.
 // Source data is projected field-by-field and never exposes playback/native/DOM globals.
 export type WorkshopTarget = 'front' | 'rear';
 export type Shape = 'circle' | 'square' | 'diamond';
 export type Scalar = boolean | number | string;
-export type StageData = Readonly<{renderer:'lyrics-geometry-v1'; color:string; accentColor:string; backgroundColor:string; shape:Shape}>;
+export type StageData = DeclarativeScene | Readonly<{renderer:'lyrics-geometry-v1'; color:string; accentColor:string; backgroundColor:string; shape:Shape}>;
 export type SongIdentity=Readonly<{sessionId:string;songKey:string;epoch:string}>;
 export function projectSongIdentity(v:unknown):SongIdentity|null {
     if(!dict(v)||typeof v.sessionId!=='string'||typeof v.songKey!=='string'||typeof v.epoch!=='string'||
@@ -138,7 +139,7 @@ export type SecondBatchRuntimeDescriptor=DescriptorBase & Readonly<{id:SecondBat
 export const isSecondBatchDescriptor=(d:RuntimeDescriptor):d is SecondBatchRuntimeDescriptor=>Object.prototype.hasOwnProperty.call(SECOND_BATCH_SCHEMAS,d.id)&&d.stage.renderer===SECOND_BATCH_SCHEMAS[d.id].renderer;
 export type RuntimeDescriptor=GeometryRuntimeDescriptor|SweetRuntimeDescriptor|SceneShiftRuntimeDescriptor|PixelRuntimeDescriptor|MoonfallRuntimeDescriptor|SecondBatchRuntimeDescriptor;
 export const isSweetDescriptor=(d:RuntimeDescriptor):d is SweetRuntimeDescriptor=>d.stage.renderer==='sweet-lyrics-v1';
-export const isGeometryDescriptor=(d:RuntimeDescriptor):d is GeometryRuntimeDescriptor=>d.stage.renderer==='lyrics-geometry-v1';
+export const isGeometryDescriptor=(d:RuntimeDescriptor):d is GeometryRuntimeDescriptor=>d.stage.renderer==='lyrics-geometry-v1'||d.stage.renderer==='lyrics-scene-v1';
 export type WorkshopFontLoader=(d:SweetRuntimeDescriptor)=>Promise<ArrayBuffer|null>;
 const dict=(v:unknown):v is Record<string,unknown>=>!!v && typeof v==='object' && !Array.isArray(v);
 const safeText=(v:unknown,max=512)=>typeof v==='string'?v.slice(0,max):'';
@@ -146,6 +147,7 @@ const num=(v:unknown,fallback=0,min=0,max=86400)=>typeof v==='number'&&Number.is
 const isHex=(v:unknown):v is string=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v);
 const isShape=(v:unknown):v is Shape=>v==='circle'||v==='square'||v==='diamond';
 export const parseStageData=(v:unknown):StageData|null=>{
+    if(dict(v)&&v.renderer==='lyrics-scene-v1')return parseDeclarativeScene(v);
     if(!dict(v)||Object.keys(v).length!==5||v.renderer!=='lyrics-geometry-v1'||!isHex(v.color)||!isHex(v.accentColor)||!isHex(v.backgroundColor)||!isShape(v.shape))return null;
     return Object.freeze({renderer:'lyrics-geometry-v1', color:v.color,accentColor:v.accentColor,backgroundColor:v.backgroundColor,shape:v.shape});
 };
@@ -193,6 +195,7 @@ export function projectWorkshopActive(v:unknown,target:WorkshopTarget):RuntimeDe
     if(m.schemaVersion===1&&m.hostApi===1&&m.entryType==='declarative-v1'){
         if(Object.prototype.hasOwnProperty.call(SECOND_BATCH_SCHEMAS,base.id))return null;
         const data=parseStageData(v.stage);if(!data)return null;
+        if(data.renderer==='lyrics-scene-v1'&&(m.access!=='pro'||typeof m.minAppVersionCode!=='number'||!Number.isInteger(m.minAppVersionCode)||m.minAppVersionCode<608||m.targets.length!==2||!m.targets.includes('front')||!m.targets.includes('rear')||[SWEET_ID,'ext:cloudy.huanjing','ext:zilux.pixel-journey','ext:folium.moonfall'].includes(base.id)))return null;
         const visual=dict(m.visual)?m.visual:null;
         return Object.freeze({...base,stage:data,settings:Object.freeze({audioReactive:visual?.audioReactive===true&&p.audioReactive!==false,
             scale:num(p.scale,1,.5,2),showLyrics:p.showLyrics!==false,shape:isShape(p.shape)?p.shape:data.shape})});
@@ -272,7 +275,7 @@ export function projectWorkshopPreview(v:unknown,target:WorkshopTarget='front'):
     if(!dict(v)||!dict(v.settings)||v.target!==target||!validDescriptorBase(v.id,v.versionCode,v.generation))return null;
     const base={id:v.id as string,versionCode:v.versionCode as number,generation:v.generation as number,target,scope:'manual',songIdentity:null} as const;
     const p=v.settings,stage=parseStageData(v.stage);
-    if(stage&&!Object.prototype.hasOwnProperty.call(SECOND_BATCH_SCHEMAS,base.id))return Object.freeze({...base,stage,settings:Object.freeze({audioReactive:p.audioReactive===true,scale:num(p.scale,1,.5,2),showLyrics:p.showLyrics===true,shape:isShape(p.shape)?p.shape:stage.shape})});
+    if(stage&&!Object.prototype.hasOwnProperty.call(SECOND_BATCH_SCHEMAS,base.id)&&!(stage.renderer==='lyrics-scene-v1'&&[SWEET_ID,'ext:cloudy.huanjing','ext:zilux.pixel-journey','ext:folium.moonfall'].includes(base.id)))return Object.freeze({...base,stage,settings:Object.freeze({audioReactive:p.audioReactive===true,scale:num(p.scale,1,.5,2),showLyrics:p.showLyrics===true,shape:isShape(p.shape)?p.shape:stage.shape})});
     const sweet=v.id===SWEET_ID?sweetStage(v.stage):null,fontAsset=sweetFont(v.fontAsset);
     return sweet&&fontAsset?Object.freeze({...base,stage:sweet,fontAsset,settings:sweetSettings(p)}):parseFixedCompiled(base,v.stage,p);
 }

@@ -37,7 +37,11 @@ internal class WorkshopRepository(
     private val entryVersionAllowed:(String,String,Int,String)->Boolean={_,_,_,_->true},
     private val parameterAllowed:(String)->Boolean={true},
     private val entitlementPending:()->Boolean={false},
-    private val legacyParameters:((String)->Map<String,JSONObject>)?=null
+    private val legacyParameters:((String)->Map<String,JSONObject>)?=null,
+    private val legacyCatalogueLedger:WorkshopPersistence?=null,
+    private val legacyCataloguePolicy:WorkshopPolicy?=null,
+    private val minimumCatalogueSequence:Long=1L,
+    private val entryManifestAllowed:(String,JSONObject,JSONObject?)->Boolean={_,_,_->true}
 ) {
     companion object {private const val LIMIT=16*1024*1024}
     private val lock=Any()
@@ -67,15 +71,21 @@ internal class WorkshopRepository(
         inspecting=true
         try{
             if(policy==null||transport==null)return
-            val bytes=persistence.read()?:return;demand(bytes.size<=LIMIT,"storage_limit")
+            val primary=persistence.read()
+            val migrating=primary==null&&legacyCatalogueLedger!=null
+            val bytes=primary?:legacyCatalogueLedger?.read()?:return;demand(bytes.size<=LIMIT,"storage_limit")
             val doc=JSONObject(bytes.strictUtf8())
             demand(doc.optInt("schema")==1,"storage")
             val raw=doc.getJSONObject("catalogs")
             val proofs=raw.keys().asSequence().associateWith{h->
-                val proof=policy.catalog(b64.decode(raw.getString(h)),clock(),false)
+                val envelope=b64.decode(raw.getString(h))
+                // Historic package proofs are read-only, not valid active catalogue inputs.
+                val proof=runCatching{policy.catalog(envelope,clock(),false).also{demand(it.sequence>=minimumCatalogueSequence,"catalog_namespace")}}
+                    .getOrElse{legacyCataloguePolicy?.catalog(envelope,clock(),false)?.also{demand(it.sequence<minimumCatalogueSequence,"catalog_namespace")}?:throw it}
                 demand(proof.payloadHash==h,"storage_integrity");proof
             }
-            current=doc.optString("current").takeIf{it.isNotBlank()}?.let{proofs[it]?:throw WorkshopException("storage")}
+            val storedCurrent=doc.optString("current").takeIf{it.isNotBlank()}?.let{proofs[it]?:throw WorkshopException("storage")}
+            current=if(migrating)null else storedCurrent?.also{demand(it.sequence>=minimumCatalogueSequence,"catalog_namespace")}
             val revoked=doc.getJSONArray("revoked")
             demand(revoked.length()<=4096,"storage_limit")
             for(i in 0 until revoked.length()){
@@ -83,7 +93,7 @@ internal class WorkshopRepository(
                 demand(WORKSHOP_ID.matches(key.first)&&key.second>0,"storage")
                 revocations.add(key)
             }
-            current?.revoked?.let{revocations.addAll(it)}
+            storedCurrent?.revoked?.let{revocations.addAll(it)}
             val fl=doc.getJSONArray("floors");demand(fl.length()<=512,"storage_limit")
             for(i in 0 until fl.length()){
                 val f=fl.getJSONObject(i);val id=f.getString("id");val ver=f.getInt("versionCode");val h=f.getString("hash")
@@ -111,6 +121,10 @@ internal class WorkshopRepository(
                 val limit=schemas.maxOfOrNull{it.json.getJSONArray("settings").length()}?:when(id){WORKSHOP_MOON_ID->69;"ext:tingyu.hz52"->10;"ext:tingyu.iron-time"->24;"ext:tingyu.word-tide"->20;"ext:tingyu.vinyl"->12;WORKSHOP_PIXEL_ID->16;WORKSHOP_SCENE_ID->14;else->8}
                 if(target in supportedTargets&&WORKSHOP_ID.matches(id)&&value.length()<=limit)parameters[k]=copyJson(value)
             }
+            // New namespace starts with no current catalogue, while hash-verified installed packs,
+            // per-package rollback floors, revocations, selections and overrides survive offline.
+            // The old ledger remains intact for older hosts; no network or entitlement is granted here.
+            if(migrating)try{persist()}catch(e:Exception){error=(e as? WorkshopException)?.code?:"storage"}
         }catch(_:Exception){
             // Never replace unreadable state automatically; retain file for user recovery, refuse subsequent writes.
             current=null;packs.clear();floors.clear();revocations.clear();selections.clear();parameters.clear();error="storage_integrity"
@@ -153,8 +167,8 @@ internal class WorkshopRepository(
     private fun compatibilityReason(e:WorkshopEntry,target:String?=null):String?=when{
         !e.manifest.compatible->"host_incompatible"
         target!=null&&target !in e.manifest.targets->"target_not_declared"
-        target!=null&&(!allowed(target)||!entryTargetAllowed(target,e.id)||!entryVersionAllowed(target,e.id,e.version,e.hash))->if(target=="rear")"rear_mode_unsupported" else "host_incompatible"
-        target==null&&e.manifest.targets.none{allowed(it)&&entryTargetAllowed(it,e.id)&&entryVersionAllowed(it,e.id,e.version,e.hash)}->"incompatible"
+        target!=null&&(!allowed(target)||!entryTargetAllowed(target,e.id)||!entryVersionAllowed(target,e.id,e.version,e.hash)||!entryManifestAllowed(target,e.manifest.json,packs[e.id to e.version]?.pack?.stage))->if(target=="rear")"rear_mode_unsupported" else "host_incompatible"
+        target==null&&e.manifest.targets.none{allowed(it)&&entryTargetAllowed(it,e.id)&&entryVersionAllowed(it,e.id,e.version,e.hash)&&entryManifestAllowed(it,e.manifest.json,packs[e.id to e.version]?.pack?.stage)}->"incompatible"
         else->null
     }
     private fun availability(e:WorkshopEntry,target:String?=null,requireFresh:Boolean=false):String?=
@@ -298,6 +312,7 @@ internal class WorkshopRepository(
             synchronized(lock){
                 demand(!token.get(),"canceled")
                 val previous=current
+                demand(c.sequence>=minimumCatalogueSequence,"catalog_namespace")
                 demand(previous==null||c.sequence>=previous.sequence,"catalog_rollback")
                 demand(previous==null||c.sequence!=previous.sequence||c.payloadHash==previous.payloadHash,"catalog_conflict")
                 transaction {

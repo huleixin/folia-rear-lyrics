@@ -28,7 +28,8 @@ internal object WorkshopOnlineBootstrap {
         if(BuildConfig.DEBUG||context.packageName!=UpdateTrustAnchors.APP_ID)return WorkshopStore(context,null,null)
         val app=context.applicationContext
         return try {
-            val transport=WorkshopStableTransport(app,STABLE_HOSTS,previewCatalog=BuildConfig.VERSION_CODE>=601,previewCatalogueVersion=if(BuildConfig.VERSION_CODE>=602)2 else 1)
+            val stableV2=BuildConfig.VERSION_CODE>=608
+            val transport=WorkshopStableTransport(app,STABLE_HOSTS,previewCatalog=!stableV2&&BuildConfig.VERSION_CODE>=601,previewCatalogueVersion=if(BuildConfig.VERSION_CODE>=602)2 else 1,stableCatalogueV2=stableV2)
             val policy=WorkshopPolicy(BuildConfig.VERSION_CODE,"stable",STABLE_SIGNING_PUBLIC_KEY_SPKI,AndroidWorkshopBase64,transport::approvedUrl,setOf("front","rear"))
             // The old private ledger is only inspected after an explicit successful stable install.
             // It is never a selector, a network source, or input to the stable ledger's trust floors.
@@ -42,7 +43,12 @@ internal object WorkshopOnlineBootstrap {
                 }
                 WorkshopRepository(betaPolicy,offline,readOnly,AndroidWorkshopBase64,{false},supportedTargets=setOf("front","rear"))
             }
-            WorkshopStore(app,policy,transport,WorkshopDisk(app,"stage-workshop-stable-v1"),legacyParameters={id -> legacy.legacyParameterOverrides(id)})
+            val previousLedger=WorkshopDisk(app,"stage-workshop-stable-v1")
+            if(stableV2){
+                val historicalTransport=WorkshopStableTransport(app,STABLE_HOSTS,previewCatalog=true,previewCatalogueVersion=2)
+                val historicalPolicy=WorkshopPolicy(BuildConfig.VERSION_CODE,"stable",STABLE_SIGNING_PUBLIC_KEY_SPKI,AndroidWorkshopBase64,historicalTransport::approvedUrl,setOf("front","rear"))
+                WorkshopStore(app,policy,transport,WorkshopDisk(app,"stage-workshop-stable-v2"),legacyParameters={id -> legacy.legacyParameterOverrides(id)},legacyCatalogueLedger=previousLedger,legacyCataloguePolicy=historicalPolicy,minimumCatalogueSequence=2_000_000_000L)
+            }else WorkshopStore(app,policy,transport,previousLedger,legacyParameters={id -> legacy.legacyParameterOverrides(id)})
         }catch(_:Exception){WorkshopStore(app,null,null)}
     }
     /** Protected private theme/source keep their original independently checked update proof. */
