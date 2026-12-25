@@ -9,6 +9,16 @@ import org.junit.Test;
 
 /** QQ 解析器的纯协议部分：请求体构造、响应解析、通道可用性判定。不发真实网络请求。 */
 public class QqResolverTest {
+    @Test public void qualityCandidatesShareOneMonotonicResolutionBudget() {
+        long start = 1_000_000L;
+        long deadline = start + QqResolver.PLAYBACK_BUDGET_NANOS;
+        assertEquals(QqResolver.PLAYBACK_BUDGET_NANOS, QqResolver.playbackRemainingNanos(deadline, start));
+        assertEquals(java.util.concurrent.TimeUnit.SECONDS.toNanos(2), QqResolver.playbackRemainingNanos(deadline,
+            start + java.util.concurrent.TimeUnit.SECONDS.toNanos(10)));
+        assertEquals(0, QqResolver.playbackRemainingNanos(deadline, deadline));
+        assertEquals(0, QqResolver.playbackRemainingNanos(deadline, deadline + 1));
+    }
+
 
     @Test public void authenticatedResponseRespectsRequestedTierOrderAcrossMediaIds() {
         String body = "{\"req_0\":{\"data\":{\"sip\":[\"https://stream.example/\"],\"midurlinfo\":["

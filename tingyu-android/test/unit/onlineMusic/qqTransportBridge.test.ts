@@ -72,6 +72,12 @@ describe('QQ transport through the embedded bridge', () => {
     });
 
     // 桥回 __foliaBridgeError 时按既有约定翻成 OnlineProviderError，不把错误体当成功返回。
+    it('classifies the combined native playback deadline as timeout, not a retryable network exception', async () => {
+        bridge.request.mockRejectedValueOnce(new Error('QQ_PLAYBACK_DEADLINE'));
+        await expect(requestQq('music_play', {songmid:'fixture'})).rejects.toMatchObject({code:'timeout'});
+        expect(bridge.request).toHaveBeenCalledTimes(1);
+    });
+
     it('translates a bridge error into a provider error', async () => {
         bridge.request.mockResolvedValue({ __foliaBridgeError: 'UNSUPPORTED', message: 'no route' });
 

@@ -224,8 +224,10 @@ public final class PlaylistResourceCache extends SQLiteOpenHelper {
             boolean lyricReady = false, artworkReady = false, limited = false;
             String lyricSource="miss", artworkSource="miss";
             String outcome = "ready";
+            String artworkUrl = "";
             try {
                 SongInfo info = SongInfo.fromTag(new JSONObject(payload), 0);
+                artworkUrl=info.artworkUrl;
                 UnifiedLyricsStore store = UnifiedLyricsStore.get(context);
                 UnifiedLyricsStore.Record record = store.get(key);
                 lyricSource = record == null ? "miss" : "unified:"+record.sourceId;
@@ -262,7 +264,7 @@ public final class PlaylistResourceCache extends SQLiteOpenHelper {
                 v.put("lyricState",lyricReady?"available":limited?"rate-limited":"retry");v.put("artworkState",artworkReady?"available":"retry");
                 v.put("attempt", attempt+1);
                 v.put("due", Math.max(System.currentTimeMillis()+ResourceCachePolicy.retryDelay(attempt, limited),
-                    Math.max(NativeLyricsRepository.get(context).retryNotBefore(), NativeArtworkRepository.get(context).retryNotBefore())));
+                    Math.max(NativeLyricsRepository.get(context).retryNotBefore(), NativeArtworkRepository.get(context).retryNotBefore(artworkUrl))));
                 getWritableDatabase().update("tasks", v, "song=?", new String[]{key});
             }
             if(lyricReady&&artworkReady)preferences.edit().putLong("lastSuccess",System.currentTimeMillis()).apply();

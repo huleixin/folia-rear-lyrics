@@ -2,6 +2,10 @@ package io.github.huleixin.tingyu.playback;
 
 import java.net.URI;
 import java.util.Locale;
+import java.util.List;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.Collections;
 
 // android/app/src/main/java/io/github/huleixin/tingyu/playback/ResourceCachePolicy.java
 /** Pure policy shared by disk IO, scheduling and tests. Unknown URL queries remain significant. */
@@ -61,6 +65,19 @@ public final class ResourceCachePolicy {
             }
         } catch (RuntimeException ignored) { }
         return url;
+    }
+    /** Cache-only sibling lookup. Source must be the authoritative input which produced the request.
+     * Never strip signed/unknown params, change album identity, or search arbitrary hosts/directories. */
+    public static List<String> cachedRenditionCandidates(String requested,String source,int edge) {
+        if(requested==null||source==null||edge<=0 ||
+            !(requested.equals(source)||requested.equals(sizedArtworkUrl(source,edge))))return Collections.emptyList();
+        LinkedHashSet<String> candidates=new LinkedHashSet<>();
+        for(int size:new int[]{96,240,300,500,600,800,1024,1200,2048}) {
+            String candidate=sizedArtworkUrl(source,size);
+            if(candidate!=null&&!requested.equals(candidate))candidates.add(candidate);
+        }
+        if(!requested.equals(source))candidates.add(source);
+        return new ArrayList<>(candidates);
     }
     public static boolean sharedArtworkUrl(String url) {
         try {

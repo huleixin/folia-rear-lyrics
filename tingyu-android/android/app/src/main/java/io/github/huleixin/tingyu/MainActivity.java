@@ -175,7 +175,6 @@ public class MainActivity extends BridgeActivity {
 
     public void setBrandLaunch(io.github.huleixin.tingyu.chrome.BrandLaunchState state) { brandLaunch = state; }
     public io.github.huleixin.tingyu.chrome.BrandLaunchState getBrandLaunch() { return brandLaunch; }
-    private long lastWebViewRecoveryAt = 0L;
     /**
      * How many renderer rebuilds we run back to back before giving up.
      *
@@ -185,11 +184,10 @@ public class MainActivity extends BridgeActivity {
      * activity is the normal, recoverable path for Chromium on Android, so rebuild a few times
      * before treating the page as unloadable. The crash trail records every death either way.
      */
-    private static final int MAX_BACK_TO_BACK_RENDERER_RECOVERIES = 3;
-    private static final long RENDERER_RECOVERY_WINDOW_MS = 60_000L;
+    private static final WebViewRecoveryBudget RENDERER_RECOVERY = new WebViewRecoveryBudget();
+    private boolean rendererRecoveryStarted = false;
     private static final String WEBVIEW_UPDATE_PREFS = "folia_webview_update";
     private static final String WEBVIEW_UPDATE_KEY = "last_cleared_update_time";
-    private int rendererRecoveries = 0;
     /** DEBUG 故障注入：webview-init 需要在 super.onCreate 之后抛，先记在字段里。 */
     private String pendingStartupFault;
     private long lastUserLeaveRecordAt = 0L;
@@ -540,18 +538,23 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    static void resetWebViewRecoveryBudget() { RENDERER_RECOVERY.reset(); }
+    public boolean isMainWebRendererGone() { return rendererRecoveryStarted; }
+
     /**
      * A dead WebView renderer kills the Android process when the client returns false, so we take
-     * the callback, record why it ended, and rebuild the activity. Repeated deaths still end the
-     * app, but only after several rebuilds inside a minute: closing on the second one turned a
-     * recoverable renderer kill into the app disappearing mid-use.
+     * the callback, record why it ended, and rebuild the activity. Repeated deaths open the
+     * native recovery screen after several rebuilds instead of an unbounded recreation loop.
      */
     private void installWebViewRendererGuard() {
         getBridge().addWebViewListener(new WebViewListener() {
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                io.github.huleixin.tingyu.chrome.NavigationTiming.contextEvent("webview-renderer-gone", detail.didCrash() ? 1 : 0);
+                // One dead renderer may notify several callbacks during Activity teardown.
+                if (rendererRecoveryStarted) return true;
+                rendererRecoveryStarted = true;
                 boolean didCrash = detail != null && detail.didCrash();
+                io.github.huleixin.tingyu.chrome.NavigationTiming.contextEvent("webview-renderer-gone", didCrash ? 1 : 0);
                 int priority = detail == null ? -1 : detail.rendererPriorityAtExit();
                 // The playback trail, not only the crash trail: a renderer death is the one event
                 // that silences the WebView half of both reported bugs at the same instant.
@@ -583,14 +586,20 @@ public class MainActivity extends BridgeActivity {
 
                 long now = SystemClock.elapsedRealtime();
                 runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
+                    if (isDestroyed()) return;
+                    // Android cannot reuse a WebView after renderer death. Detach it before destroy.
+                    if (view != null) {
+                        if (view.getParent() instanceof android.view.ViewGroup) {
+                            ((android.view.ViewGroup) view.getParent()).removeView(view);
+                        }
+                        view.destroy();
+                    }
+                    if (isFinishing()) return;
                     getStageOrientation().reset("renderer-reset", true);
-                    // A quiet minute means the previous rebuild held: start counting again.
-                    if (now - lastWebViewRecoveryAt > RENDERER_RECOVERY_WINDOW_MS) rendererRecoveries = 0;
-                    lastWebViewRecoveryAt = now;
-                    rendererRecoveries += 1;
-                    if (rendererRecoveries > MAX_BACK_TO_BACK_RENDERER_RECOVERIES) {
-                        // Still dying after several rebuilds: better to stop than to loop forever.
+                    // Activity.recreate() replaces instance fields; the budget must survive it.
+                    int rendererRecoveries = RENDERER_RECOVERY.recordDeath(now);
+                    if (rendererRecoveries > WebViewRecoveryBudget.MAX_RECOVERIES) {
+                        // Still dying: stop automatic rebuilding and offer the existing native recovery screen.
                         // The crash trail above already says what the renderer reported.
                         CrashDiagnostics.recordText(
                             getApplicationContext(),
@@ -598,8 +607,8 @@ public class MainActivity extends BridgeActivity {
                             "renderer",
                             "renderer-give-up",
                             "rendererRecoveries=" + rendererRecoveries
-                                + " windowMs=" + RENDERER_RECOVERY_WINDOW_MS,
-                            "finish after repeated renderer deaths"
+                                + " windowMs=" + WebViewRecoveryBudget.WINDOW_MS,
+                            "native recovery screen after repeated renderer deaths"
                         );
                         try {
                             org.json.JSONObject giveUp = new org.json.JSONObject();
@@ -608,10 +617,12 @@ public class MainActivity extends BridgeActivity {
                                 "webview", "fatal", "renderer-give-up", giveUp);
                         } catch (Exception ignored) {
                         }
+                        // Do not persist a failed renderer as a permanent compatibility verdict.
+                        try { startActivity(new Intent(MainActivity.this, SafeModeActivity.class)); }
+                        catch (RuntimeException ignored) { /* Last resort: finish rather than loop. */ }
                         finish();
                         return;
                     }
-                    if (view != null) view.destroy();
                     CrashDiagnostics.recordText(
                         getApplicationContext(),
                         "webview-renderer-guard",
@@ -628,7 +639,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void updateStageActivity(boolean visible) {
-        if (getBridge() == null || getBridge().getWebView() == null) return;
+        if (rendererRecoveryStarted || getBridge() == null || getBridge().getWebView() == null) return;
         getBridge().getWebView().evaluateJavascript("window.__tingyuMainVisible=" + visible
             + ";window.dispatchEvent(new Event('tingyu-main-stage-activity'))", null);
     }
@@ -805,6 +816,7 @@ public class MainActivity extends BridgeActivity {
 
     // 恢复主屏系统栏与安全区；分辨率适配开关不再强制隐藏状态栏和导航栏。
     private void restoreAdaptiveLayout(WebView webView) {
+        if (rendererRecoveryStarted || isDestroyed()) return;
         // 自适应布局的 inset 操作可能重置 cutout 模式，这里统一补一次挖孔适配。
         PhoneFitCutout.apply(this);
         if (!AdaptiveLayout.isEnabled(this)) return;

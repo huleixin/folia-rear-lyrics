@@ -14,6 +14,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import okhttp3.OkHttpClient;
+import okhttp3.HttpUrl;
 import okhttp3.Request;
 import okhttp3.Response;
 
@@ -52,16 +53,30 @@ public final class NativeArtworkRepository {
         @Override protected boolean removeEldestEntry(Map.Entry<String,String> e){return size()>256;}
     });
     private volatile Set<String> protectedNames=Collections.emptySet();
-    private volatile long retryNotBefore;
+    private final ArtworkOriginThrottle cooldowns=new ArtworkOriginThrottle(128);
     private final LruCache<String,Result> memory=new LruCache<String,Result>(MEMORY_BYTES){
         @Override protected int sizeOf(String key,Result r){return r.bitmap.getAllocationByteCount();}
     };
     private NativeArtworkRepository(Context c) {
         context=c.getApplicationContext();dir=new File(context.getCacheDir(),"native-artwork");
         client=new OkHttpClient.Builder().connectTimeout(8,TimeUnit.SECONDS).readTimeout(12,TimeUnit.SECONDS)
-            .callTimeout(16,TimeUnit.SECONDS).retryOnConnectionFailure(true).build();
+            .callTimeout(16,TimeUnit.SECONDS).retryOnConnectionFailure(true)
+            .addNetworkInterceptor(chain -> {
+                // Consult the origin for each HTTP hop, including CDN redirects.
+                HttpUrl origin=chain.request().url();
+                long now=System.currentTimeMillis();
+                long deadline=cooldowns.retryNotBefore(origin,now);
+                if(now<deadline)throw new ArtError(Status.HTTP_ERROR,429,deadline);
+                Response response=chain.proceed(chain.request());
+                if(response.code()==429)cooldowns.record(origin,response.header("Retry-After"),System.currentTimeMillis());
+                return response;
+            }).build();
     }
-    public long retryNotBefore(){return retryNotBefore;}
+    public long retryNotBefore(String url){
+        if(url==null||url.isEmpty())return 0;
+        try{return cooldowns.retryNotBefore(HttpUrl.get(url),System.currentTimeMillis());}
+        catch(IllegalArgumentException invalid){return 0;}
+    }
     private static String alias(String url){return url.startsWith("data:image/")?"inline:"+NativeLyricsRepository.sha1(url):url;}
     private static String key(String url,int edge){return edge+":"+alias(url);}
     File legacyFile(String url){return new File(dir,NativeLyricsRepository.sha1(ResourceCachePolicy.legacyArtworkIdentity(url))+".img");}
@@ -203,6 +218,21 @@ public final class NativeArtworkRepository {
         if(LocalArtworkStore.isLocalArtworkUri(context,url))try{return LocalArtworkStore.resolve(context,Uri.parse(url));}catch(IOException missing){return null;}
         File f=encoded(url);return f.isFile()&&f.length()>0?f:null;
     }
+    /** Reuse an already validated larger sibling without downloading or writing an alias.
+     * Only ResourceCachePolicy's known, exact same-image resize transformations are searched. */
+    File cachedLargerRendition(String requested,String source,int edge) {
+        if(edge<=0)return null;
+        for(String candidate:ResourceCachePolicy.cachedRenditionCandidates(requested,source,edge)){
+            File file=cachedFile(candidate);
+            if(file==null)continue;
+            BitmapFactory.Options dimensions=bounds(file);
+            if(validBounds(dimensions)&&Math.max(dimensions.outWidth,dimensions.outHeight)>=edge){
+                file.setLastModified(System.currentTimeMillis());
+                return file;
+            }
+        }
+        return null;
+    }
     /** Legacy JPEG is still a usable offline list/notification preview. It is not a v2 source hit. */
     public File cachedPreviewFile(String url){
         if(url==null||url.isEmpty())return null;
@@ -223,10 +253,13 @@ public final class NativeArtworkRepository {
             try{
                 downloads.acquire();acquired=true;
                 File again=cachedFile(url);if(again!=null)return again;
-                if(System.currentTimeMillis()<retryNotBefore)throw new ArtError(Status.HTTP_ERROR,429);
                 Request req=new Request.Builder().url(url).header("Accept","image/*").header("User-Agent","Tingyu/Android").build();
+                long now=System.currentTimeMillis();
+                if(now<cooldowns.retryNotBefore(req.url(),now))throw new ArtError(Status.HTTP_ERROR,429);
                 try(Response res=client.newCall(req).execute()){
-                    if(res.code()==429)retryNotBefore=ResourceCachePolicy.retryNotBefore(res.header("Retry-After"),System.currentTimeMillis());
+                    // The network interceptor records the actual responding origin. Also
+                    // suppress the known entry origin so it cannot keep following this redirect.
+                    if(res.code()==429)cooldowns.record(req.url(),res.header("Retry-After"),System.currentTimeMillis());
                     if(!res.isSuccessful()||res.body()==null)throw new ArtError(Status.HTTP_ERROR,res.code());
                     if(res.body().contentLength()>MAX_ENCODED)throw new ArtError(Status.TOO_LARGE,res.code());
                     if(!dir.isDirectory()&&!dir.mkdirs()&&!dir.isDirectory())throw new IOException("disk");
@@ -248,6 +281,12 @@ public final class NativeArtworkRepository {
                         if(writes.incrementAndGet()%4==0)prune();
                         return target;
                     }finally{if(tmp.exists())tmp.delete();}
+                }catch(ArtError error){
+                    // An already-cooled redirect target was refused before its HTTP request.
+                    // Reuse that exact deadline for this entry origin, not for unrelated CDNs.
+                    if(error.http==429 && error.retryUntil>0)
+                        cooldowns.recordUntil(req.url(),error.retryUntil,System.currentTimeMillis());
+                    throw error;
                 }
             }finally{if(acquired)downloads.release();if(!urgent)bulk.release();}
         });
@@ -256,7 +295,9 @@ public final class NativeArtworkRepository {
         try{task.run();return task.get();}finally{flights.remove(url,task);}
     }
     static final class ArtError extends IOException {
-        final Status status;final int http;ArtError(Status s,int h){super(s.name());status=s;http=h;}
+        final Status status; final int http; final long retryUntil;
+        ArtError(Status s,int h){this(s,h,0);}
+        ArtError(Status s,int h,long retryUntil){super(s.name());status=s;http=h;this.retryUntil=retryUntil;}
     }
     private static BitmapFactory.Options bounds(File f){BitmapFactory.Options b=new BitmapFactory.Options();b.inJustDecodeBounds=true;BitmapFactory.decodeFile(f.getPath(),b);return b;}
     public static String mimeType(File f){String mime=bounds(f).outMimeType;return mime==null?"application/octet-stream":mime;}

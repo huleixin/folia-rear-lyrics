@@ -35,6 +35,36 @@ import { diagnosticEvent } from './diagnostics/diagnosticLog';
 import { isCapacitorAndroid } from '../platform/runtime';
 import { probeNativePlaybackSource } from './probeAudioSource';
 
+// QQ's bundled resolver, account recheck, source relay and loader retry all consume the
+// same foreground budget. It is deliberately not applied to a selected custom script.
+const QQ_FOREGROUND_RESOLVE_BUDGET_MS = 15_000;
+const QQ_FOREGROUND_RETRY_MIN_MS = 5_000;
+
+async function boundedQqResolution<T>(deadline: number, current: () => boolean,
+    resolve: (signal: AbortSignal, current: () => boolean) => Promise<T>): Promise<T> {
+    const controller = new AbortController();
+    const remaining = deadline - Date.now();
+    const timeoutError = () => new OnlineProviderError('timeout', 'QQ playback resolution budget exhausted', 'qq', undefined, undefined, undefined, { stage: 'resolve-budget' });
+    if (remaining <= 0) throw timeoutError();
+    if (!current()) throw new DOMException('Playback changed', 'AbortError');
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    try {
+        return await Promise.race([
+            new Promise<never>((_, reject) => {
+                timeout = setTimeout(() => { reject(timeoutError()); controller.abort(); }, remaining);
+                poll = setInterval(() => {
+                    if (!current()) { reject(new DOMException('Playback changed', 'AbortError')); controller.abort(); }
+                }, 100);
+            }),
+            resolve(controller.signal, () => !controller.signal.aborted && current() && Date.now() < deadline),
+        ]);
+    } finally {
+        clearTimeout(timeout);
+        clearInterval(poll);
+    }
+}
+
 export interface LoadOnlineAudioSourceOptions {
     stage?: 'resolve-url' | 'refresh' | 'restore';
     bypassMediaCache?: boolean;
@@ -128,8 +158,14 @@ export async function loadOnlineSongAudioSource(
     const providerId = sourceRef.kind === 'online' ? sourceRef.providerId : undefined;
     const stage = options.stage ?? 'resolve-url';
     const sleep = options.retry?.sleep ?? sleepForPlaybackRetry;
+    const requestProvider = options.sourceChoice?.kind === 'official' ? options.sourceChoice.id : providerId;
+    const qqDeadline = requestProvider === 'qq' && !lxSelected && options.sourceChoice?.kind !== 'script'
+        ? Date.now() + QQ_FOREGROUND_RESOLVE_BUDGET_MS : undefined;
+    const startedAt = Date.now();
+    const current = () => options.isCurrent?.() ?? options.retry?.isCurrent?.() ?? true;
 
     for (let attempt = 0; ; attempt += 1) {
+        if (!current()) return { kind:'failed', failure:{ reason:'unknown', stage, providerId } };
         const cooldown = providerId ? getProviderPlaybackCooldown(providerId, 'play') : null;
         if (cooldown && !lxSelected) {
             // 冷却期内**不会发起取流**，所以这条必须单独留痕：报告里否则既没有请求也没有失败。
@@ -147,16 +183,16 @@ export async function loadOnlineSongAudioSource(
         }
 
         // 必须在请求之前读：鉴权失败后 transport 可能已经清理了会话，事后读会把“已失效”误判成“未登录”。
-        const requestProvider = options.sourceChoice?.kind === 'official' ? options.sourceChoice.id : providerId;
         const account = requestProvider ? useOnlineProviderAccountStore.getState().accounts[requestProvider] : undefined;
 
         let source: OmniAudioSource | null = null;
         let failure: PlaybackFailure | null = null;
         let lxAttemptsSpent = false;
         try {
-            source = await omni.getAudioSource(song, audioQuality, {
+            const resolveSource = (signal?: AbortSignal, isCurrent = options.isCurrent ?? options.retry?.isCurrent) => omni.getAudioSource(song, audioQuality, {
                 excludedUrls: options.excludedUrls,
-                isCurrent: options.isCurrent ?? options.retry?.isCurrent,
+                isCurrent,
+                ...(signal ? { signal } : {}),
                 skipPrimary: !!cooldown && !lxSelected,
                 ...(options.sameProvider ? {sameProvider:true} : {}),
                 ...(options.exactQuality ? {exactQuality:true} : {}),
@@ -164,6 +200,7 @@ export async function loadOnlineSongAudioSource(
                 ...(options.playbackMediaId ? {playbackMediaId:options.playbackMediaId} : {}),
                 ...(options.sourceChoice ? {sourceChoice:options.sourceChoice} : {}),
             });
+            source = qqDeadline === undefined ? await resolveSource() : await boundedQqResolution(qqDeadline, current, resolveSource);
             if (!source && cooldown && !lxSelected) failure = { reason: 'rate-limited', stage: 'cooldown', providerId, retryAfterMs: cooldown.remainingMs };
         } catch (error) {
             lxAttemptsSpent = error instanceof OnlineProviderError && error.details?.stage === 'lx-resolve';
@@ -265,12 +302,13 @@ export async function loadOnlineSongAudioSource(
             kind: failure.reason,
             code: failure.upstreamCode ?? failure.httpStatus ?? failure.mediaErrorCode,
             detail: [failure.stage ? 'stage=' + failure.stage : '', failure.message ?? ''].filter(Boolean).join(' ').slice(0, 140),
-            elapsedMs: 0,
+            elapsedMs: Date.now() - startedAt,
         });
 
         const delays = options.sourceChoice || lxAttemptsSpent ? [] : resolvePlaybackFailurePolicy(failure, 'play').autoRetryDelaysMs;
         const retry = options.retry;
-        if (retry && attempt < delays.length && retry.isCurrent()) {
+        if (retry && attempt < delays.length && retry.isCurrent()
+            && (qqDeadline === undefined || qqDeadline - Date.now() >= delays[attempt] + QQ_FOREGROUND_RETRY_MIN_MS)) {
             retry.onRetrying?.(failure, attempt + 1);
             await sleep(delays[attempt]);
             if (!retry.isCurrent()) return { kind: 'failed', failure };

@@ -1,6 +1,7 @@
 package io.github.huleixin.tingyu.chrome
 
 import android.net.Uri
+import io.github.huleixin.tingyu.playback.ArtworkRenditionFallback
 import androidx.compose.ui.layout.onSizeChanged
 import android.graphics.drawable.BitmapDrawable
 import coil.memory.MemoryCache
@@ -70,9 +71,22 @@ private fun scopedImageCacheKey(url: String, maxSizePx: Int, allowRgb565: Boolea
         if (allowRgb565) append("#565")
     }
 
-@Composable internal fun pageImage(url: String, maxSizePx: Int = 0, allowRgb565: Boolean = false): Any? {
+private fun pageRemoteArtworkSource(url: String): String {
+    val uri = runCatching { Uri.parse(url) }.getOrNull()
+    return if (uri?.host in setOf("localhost", "rear.folia.local") && uri?.path == "/api/lyric-proxy")
+        uri.getQueryParameter("url") ?: url else url
+}
+
+internal fun pageArtworkMemoryKey(url: String, maxSizePx: Int, allowRgb565: Boolean, fallback: ArtworkRenditionFallback.Mode): String {
+    val primary = scopedImageCacheKey(url, maxSizePx, allowRgb565)
+    return if (fallback == ArtworkRenditionFallback.Mode.NONE) primary
+        else "source-fallback:${primary.length}:$primary"
+}
+
+@Composable internal fun pageImage(url: String, maxSizePx: Int = 0, allowRgb565: Boolean = false,
+    fallback: ArtworkRenditionFallback.Mode = ArtworkRenditionFallback.Mode.NONE): Any? {
     val context=LocalContext.current
-    return remember(url, context, maxSizePx, allowRgb565) {
+    return remember(url, context, maxSizePx, allowRgb565, fallback) {
     if (url.startsWith("data:image") && url.contains(',')) runCatching {
         val key = compactDataCacheKey(url, maxSizePx, allowRgb565)
         val payload = Uri.parse(url)
@@ -90,10 +104,12 @@ private fun scopedImageCacheKey(url: String, maxSizePx: Int, allowRgb565: Boolea
         if (uri?.host in setOf("localhost", "rear.folia.local") && uri?.path?.startsWith("/assets/") == true)
             NativeHomeArtworkAsset.localPath("file:///android_asset/public${uri.path}")
         else if(uri?.host in setOf("localhost","rear.folia.local")&&uri?.path=="/api/lyric-proxy") {
-            val remote=uri.getQueryParameter("url")?:url
+            val remote=pageRemoteArtworkSource(url)
             if(io.github.huleixin.tingyu.playback.SharedArtworkAccess.imageRequestUrl(remote))
-                ImageRequest.Builder(context).data(io.github.huleixin.tingyu.playback.SharedArtworkAccess.contentUri(context,remote,maxSizePx))
-                    .memoryCacheKey(scopedImageCacheKey(remote, maxSizePx, allowRgb565))
+                ImageRequest.Builder(context).data(if (fallback == ArtworkRenditionFallback.Mode.NONE)
+                    io.github.huleixin.tingyu.playback.SharedArtworkAccess.contentUri(context,remote,maxSizePx)
+                    else io.github.huleixin.tingyu.playback.SharedArtworkAccess.originalContentUri(context,remote,maxSizePx,fallback == ArtworkRenditionFallback.Mode.CACHE_ONLY))
+                    .memoryCacheKey(pageArtworkMemoryKey(remote, maxSizePx, allowRgb565, fallback))
                     .apply {
                         if (maxSizePx > 0) size(maxSizePx)
                         if (allowRgb565) allowRgb565(true)
@@ -102,8 +118,10 @@ private fun scopedImageCacheKey(url: String, maxSizePx: Int, allowRgb565: Boolea
             else remote
         }
         else if(io.github.huleixin.tingyu.playback.SharedArtworkAccess.imageRequestUrl(url))
-            ImageRequest.Builder(context).data(io.github.huleixin.tingyu.playback.SharedArtworkAccess.contentUri(context,url,maxSizePx))
-                .memoryCacheKey(scopedImageCacheKey(url, maxSizePx, allowRgb565))
+            ImageRequest.Builder(context).data(if (fallback == ArtworkRenditionFallback.Mode.NONE)
+                io.github.huleixin.tingyu.playback.SharedArtworkAccess.contentUri(context,url,maxSizePx)
+                else io.github.huleixin.tingyu.playback.SharedArtworkAccess.originalContentUri(context,url,maxSizePx,fallback == ArtworkRenditionFallback.Mode.CACHE_ONLY))
+                .memoryCacheKey(pageArtworkMemoryKey(url, maxSizePx, allowRgb565, fallback))
                 .apply {
                     if (maxSizePx > 0) size(maxSizePx)
                     if (allowRgb565) allowRgb565(true)
@@ -156,7 +174,15 @@ internal fun coverDecodeBucket(edge: Int): Int =
             // No second painter, network request, allocation, or full-list prefetch.
             val context = LocalContext.current
             var goodKey by remember(identity) { mutableStateOf<MemoryCache.Key?>(null) }
-            val base = pageImage(effective, target, allowRgb565) as? ImageRequest
+            val source = remember(effective) { pageRemoteArtworkSource(effective) }
+            // A missing CDN size must not blank the row if the supplied exact source exists.
+            // Keep the alternate state bound to this URL and size; old cell callbacks cannot
+            // change a recycled item's selection or store small fallback pixels under the high key.
+            var fallback by remember(identity, effective, target, allowRgb565) {
+                mutableStateOf(ArtworkRenditionFallback.Mode.NONE)
+            }
+            var unavailable by remember(identity, effective, target, allowRgb565) { mutableStateOf(false) }
+            val base = pageImage(effective, target, allowRgb565, fallback) as? ImageRequest
             val request = remember(identity, base) {
                 val preview = goodKey
                 if (base == null || preview == null) base
@@ -166,9 +192,24 @@ internal fun coverDecodeBucket(edge: Int): Int =
                     }
                 }.build()
             }
-            key(identity) {
+            // Capture the request mode in the callback. A second error ends recovery rather
+            // than resubmitting the original source; on a new mount the preferred size is tried again.
+            val requestMode = fallback
+            key(identity, effective, target, allowRgb565) {
                 AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = contentScale,
-                    onSuccess = { goodKey = it.result.memoryCacheKey })
+                    onSuccess = {
+                        goodKey = it.result.memoryCacheKey
+                        unavailable = false
+                    },
+                    onError = {
+                        if (requestMode == ArtworkRenditionFallback.Mode.NONE && fallback == requestMode) {
+                            val mode = ArtworkRenditionFallback.afterFailure(source, target, it.result.throwable)
+                            if (mode != ArtworkRenditionFallback.Mode.NONE) fallback = mode
+                            else unavailable = true
+                        } else if (fallback == requestMode) unavailable = true
+                    })
+                if (unavailable && goodKey?.let { coil.Coil.imageLoader(context).memoryCache?.get(it) } == null)
+                    PageIcon("music2", PageMuted, Modifier.size(21.dp))
             }
         }
     }

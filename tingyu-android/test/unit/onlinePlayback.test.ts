@@ -97,6 +97,45 @@ describe('online audio ReplayGain plumbing', () => {
         useOnlineProviderAccountStore.setState({ accounts: {} });
     });
 
+    it('caps all QQ resolution work plus retries and ignores a late result', async () => {
+        vi.useFakeTimers();
+        try {
+            const qqSong: SongResult = { ...song, sourceRef: {kind:'online', providerId:'qq', mediaId:'fixture'} };
+            let release: (value: unknown) => void = () => {};
+            sourceMock.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+            const retrying = vi.fn();
+            const start = Date.now();
+            const pending = loadOnlineSongAudioSource(qqSong, 'high', null, {retry:{isCurrent:()=>true,onRetrying:retrying}});
+            await vi.advanceTimersByTimeAsync(15_000);
+            expect(await pending).toMatchObject({kind:'failed',failure:{reason:'timeout'}});
+            expect(Date.now()-start).toBe(15_000);
+            expect(sourceMock).toHaveBeenCalledTimes(1);
+            expect(retrying).not.toHaveBeenCalled();
+            const request = sourceMock.mock.calls[0][2];
+            expect(request.signal.aborted).toBe(true);
+            expect(request.isCurrent()).toBe(false);
+            release({url:'https://fixture.invalid/late',quality:'high'});
+            await vi.advanceTimersByTimeAsync(1);
+            expect(updatePrefetchedAudioUrlMock).not.toHaveBeenCalled();
+        } finally { vi.useRealTimers(); }
+    });
+
+    it('cancels the queued QQ resolver promptly when the song changes', async () => {
+        vi.useFakeTimers();
+        try {
+            const qqSong: SongResult = { ...song, sourceRef:{kind:'online',providerId:'qq',mediaId:'fixture'} };
+            let current = true;
+            sourceMock.mockImplementationOnce(() => new Promise(() => {}));
+            const pending = loadOnlineSongAudioSource(qqSong,'high',null,{isCurrent:()=>current});
+            await vi.advanceTimersByTimeAsync(100);
+            current=false;
+            await vi.advanceTimersByTimeAsync(100);
+            expect(await pending).toMatchObject({kind:'failed'});
+            expect(sourceMock.mock.calls[0][2].signal.aborted).toBe(true);
+            expect(updatePrefetchedAudioUrlMock).not.toHaveBeenCalled();
+        } finally { vi.useRealTimers(); }
+    });
+
     it('replays complete private audio before asking any provider or blob cache',async()=>{
         persistentMock.mockResolvedValue({url:'http://127.0.0.1:1234/offline-audio/fixture',originalRecording:true});
         const original={...song,replayGain:{trackGain:-7}};

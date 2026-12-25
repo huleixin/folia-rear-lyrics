@@ -983,7 +983,8 @@ export const omni = {
         const mediaId = getPlaybackSourceRef(song)?.kind === 'online' ? getPlaybackSourceRef(song)?.mediaId : undefined;
         let source: OmniAudioSource | null;
         try {
-            const read = () => (exactQuality ? provider.playback?.getAudioSource(song, quality, true) : provider.playback?.getAudioSource(song, quality)) ?? null;
+            const read = () => (provider.id === 'qq' ? provider.playback?.getAudioSource(song, quality, exactQuality === true, isCurrent)
+                : exactQuality ? provider.playback?.getAudioSource(song, quality, true) : provider.playback?.getAudioSource(song, quality)) ?? null;
             try {
                 source = await read();
             } catch (error) {
@@ -992,11 +993,14 @@ export const omni = {
                 if (!isCurrent()) throw new DOMException('Playback changed', 'AbortError');
                 source = await read();
             }
+            if (!isCurrent()) throw new DOMException('Playback changed', 'AbortError');
         } catch (error) {
+            if (!isCurrent() || (error as Error)?.name === 'AbortError') throw new DOMException('Playback changed', 'AbortError');
             // The provider refused (network, auth, entitlement...). An installed audio hook may still
             // supply a URL; without one, or when it has none, rethrow the very same error instance so
             // the caller classifies the provider's evidence. Nothing is saved on this path.
             const rescued = sameProvider ? null : await applyOmniAudioHook(song, null);
+            if (!isCurrent()) throw new DOMException('Playback changed', 'AbortError');
             if (rescued?.url) {
                 noteOnlinePlaybackOutcome({
                     stage: 'resolve', outcome: 'ok', providerId: provider.id, mediaId, quality,
@@ -1017,6 +1021,7 @@ export const omni = {
         if (source?.replayGain) void saveSongReplayGain(song, source.replayGain);
         // Extension layers (Folium omni hooks) may swap the URL; the ReplayGain above stays the provider's.
         const result = sameProvider ? source : await applyOmniAudioHook(song, source);
+        if (!isCurrent()) throw new DOMException('Playback changed', 'AbortError');
         const resolved = result && result.url !== source?.url
             ? {...result, reportedQuality:undefined, qualityFallbackReason:undefined}
             : result;

@@ -6,6 +6,7 @@ import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
 import io.github.huleixin.tingyu.playback.NativePlaylist;
+import okhttp3.Call;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -61,6 +62,26 @@ public final class QqResolver implements SourceResolver {
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .build();
+
+    // One background resolution, including all normal quality candidates, has one monotonic budget.
+    // Do not alter the shared CLIENT used by lyrics or the account/authorization protocol.
+    static final long PLAYBACK_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(12);
+    static long playbackRemainingNanos(long deadlineNanos, long nowNanos) {
+        return Math.max(0, deadlineNanos - nowNanos);
+    }
+    private static boolean playbackExpired(long deadlineNanos) {
+        return playbackRemainingNanos(deadlineNanos, System.nanoTime()) == 0;
+    }
+    private static SourceResolution playbackTimeout() {
+        return SourceResolution.failure("qq playback resolution timed out");
+    }
+    private static Response executePlaybackRequest(Request request, long deadlineNanos) throws IOException {
+        long remaining = playbackRemainingNanos(deadlineNanos, System.nanoTime());
+        if (remaining == 0) throw new java.io.InterruptedIOException("qq playback resolution timed out");
+        Call call = CLIENT.newCall(request);
+        call.timeout().timeout(remaining, TimeUnit.NANOSECONDS);
+        return call.execute();
+    }
 
     private final String backendBase;
     private final String backendCookie;
@@ -298,11 +319,8 @@ public final class QqResolver implements SourceResolver {
     }
 
     /** 登录态通道：一次请求带全部 filename 候选，返回可播放地址或失败原因。 */
-    private SourceResolution viaAuthedMusicu(String songmid, String mediaMid, String quality) {
-        return viaAuthedMusicu(songmid, mediaMid, quality, false);
-    }
-
-    private SourceResolution viaAuthedMusicu(String songmid, String mediaMid, String quality, boolean exact) {
+    private SourceResolution viaAuthedMusicu(String songmid, String mediaMid, String quality, boolean exact, long deadlineNanos) {
+        if (playbackExpired(deadlineNanos)) return playbackTimeout();
         String uin = uinFromCookie(loginCookie);
         String musicKey = musicKeyFromCookie(loginCookie);
         String[] files = authedFilenameCandidates(mediaMid, songmid, quality);
@@ -319,7 +337,7 @@ public final class QqResolver implements SourceResolver {
             .addHeader("Cookie", loginCookie)
             .post(RequestBody.create(payload, MediaType.get("application/json; charset=utf-8")))
             .build();
-        try (Response response = CLIENT.newCall(request).execute()) {
+        try (Response response = executePlaybackRequest(request, deadlineNanos)) {
             int status = response.code();
             if (status == 401) return SourceResolution.authRequired("qq sign-in required (HTTP 401)");
             if (status == 403) return SourceResolution.failure("qq musicu forbidden (HTTP 403)");
@@ -332,6 +350,7 @@ public final class QqResolver implements SourceResolver {
             String prefix = parsed[1].length() >= 4 ? parsed[1].substring(0, 4) : "";
             return SourceResolution.okDirect(parsed[0], prefix.isEmpty() ? "" : qualityTokenForPrefix(prefix), System.currentTimeMillis());
         } catch (IOException error) {
+            if (playbackExpired(deadlineNanos)) return playbackTimeout();
             return SourceResolution.failure("authed musicu unreachable: " + error.getClass().getSimpleName());
         }
     }
@@ -557,28 +576,33 @@ public final class QqResolver implements SourceResolver {
             default -> quality;
         };
 
+        final long deadlineNanos = System.nanoTime() + PLAYBACK_BUDGET_NANOS;
         boolean advanced = templateStart(quality) < 6;
-        SourceResolution preferred = advanced && hasLoginContext() ? viaAuthedMusicu(songmid, mediaMid, quality, true) : null;
+        SourceResolution preferred = advanced && hasLoginContext() ? viaAuthedMusicu(songmid, mediaMid, quality, true, deadlineNanos) : null;
         if (preferred != null && preferred.ok()) return preferred;
+        if (playbackExpired(deadlineNanos)) return playbackTimeout();
         String fallback = !advanced ? "" : preferred == null || preferred.authRequired ? "session-required"
             : switch (preferred.reason) {
                 case "entitlement", "unconfirmed", "session-expired" -> preferred.reason;
                 default -> "request-failed";
             };
         if (preferred != null) {
-            SourceResolution lower = viaAuthedMusicu(songmid, mediaMid, "hires".equals(quality) ? "lossless" : "hires");
+            SourceResolution lower = viaAuthedMusicu(songmid, mediaMid, "hires".equals(quality) ? "lossless" : "hires", false, deadlineNanos);
             if (lower.ok()) return lower.withReason(fallback);
+            if (playbackExpired(deadlineNanos)) return playbackTimeout();
         }
         if (isUsableBackendBase(backendBase)) {
             for (String apiQuality : backendQualityChain(quality)) {
-                SourceResolution resolved = viaBackend(songmid, mediaMid, apiQuality);
+                if (playbackExpired(deadlineNanos)) return playbackTimeout();
+                SourceResolution resolved = viaBackend(songmid, mediaMid, apiQuality, deadlineNanos);
                 if (resolved.ok()) return resolved.withReason(fallback);
             }
         }
         // 登录态 web 形态：与前台 handleQQSongUrl 成功链路同构。有 uin + 播放票据才走；
         // 取不到会如实说"登录可能过期"，绝不回落到注定空的匿名通道假装成功。
         if (hasLoginContext()) {
-            return preferred == null ? viaAuthedMusicu(songmid, mediaMid, quality) : preferred;
+            if (playbackExpired(deadlineNanos)) return playbackTimeout();
+            return preferred == null ? viaAuthedMusicu(songmid, mediaMid, quality, false, deadlineNanos) : preferred;
         }
         // 匿名直连通道默认关闭：实测 purl 恒空 / result=104003，开了只能制造"解析过了"的假象。
         if (!allowAnonymous) {
@@ -590,8 +614,9 @@ public final class QqResolver implements SourceResolver {
         }
         String lastReason = "musicu returned no playable url";
         for (String prefix : qualityChain(quality)) {
+            if (playbackExpired(deadlineNanos)) return playbackTimeout();
             try {
-                String url = requestMusicu(songmid, prefix);
+                String url = requestMusicu(songmid, prefix, deadlineNanos);
                 if (isPlayable(url)) {
                     noteMusicuHit();
                     return SourceResolution.okDirect(url, resolvedQuality(prefix), System.currentTimeMillis()).withReason(fallback);
@@ -603,17 +628,18 @@ public final class QqResolver implements SourceResolver {
             }
         }
         // 空结果说明匿名通道对这首歌（乃至这个时段）就是给不出地址：累计几次就熔断。
+        if (playbackExpired(deadlineNanos)) return playbackTimeout();
         if ("musicu returned no playable url".equals(lastReason)) noteMusicuMiss();
         return SourceResolution.failure(lastReason);
     }
 
-    private SourceResolution viaBackend(String songmid, String mediaMid, String apiQuality) {
+    private SourceResolution viaBackend(String songmid, String mediaMid, String apiQuality, long deadlineNanos) {
         String url = buildBackendUrl(songmid, mediaMid, apiQuality, System.currentTimeMillis());
         if (url.isEmpty()) return SourceResolution.failure("no usable QQ backend");
         try {
             Request.Builder request = new Request.Builder().url(url).get();
             if (!backendCookie.isEmpty() && cookieAsHeader) request.header("X-QQ-Session", tokenFromCookie(backendCookie));
-            try (Response response = CLIENT.newCall(request.build()).execute()) {
+            try (Response response = executePlaybackRequest(request.build(), deadlineNanos)) {
                 int status = response.code();
                 if (status == 401) return SourceResolution.failure("QQ backend rejected the session (401)");
                 if (status == 404) return SourceResolution.failure("QQ backend has no getMusicPlay route (404)");
@@ -630,7 +656,7 @@ public final class QqResolver implements SourceResolver {
         }
     }
 
-    String requestMusicu(String songmid, String filePrefix) throws IOException {
+    String requestMusicu(String songmid, String filePrefix, long deadlineNanos) throws IOException {
         String guid = randomGuid();
         String payload = buildMusicuBody(songmid, filePrefix, guid);
         Request request = new Request.Builder()
@@ -640,7 +666,7 @@ public final class QqResolver implements SourceResolver {
             .addHeader("User-Agent", MUSICU_USER_AGENT)
             .post(RequestBody.create(payload, MediaType.get("application/json; charset=utf-8")))
             .build();
-        try (Response response = CLIENT.newCall(request).execute()) {
+        try (Response response = executePlaybackRequest(request, deadlineNanos)) {
             int status = response.code();
             if (status < 200 || status >= 300) throw new IOException("musicu HTTP " + status);
             String body = response.body() == null ? "" : response.body().string();

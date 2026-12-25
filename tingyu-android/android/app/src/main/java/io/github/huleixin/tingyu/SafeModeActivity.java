@@ -241,6 +241,7 @@ public final class SafeModeActivity extends Activity {
     }
 
     private void launchMain(boolean skipOptional) {
+        MainActivity.resetWebViewRecoveryBudget();
         StartupGuard.setSkipOptional(skipOptional);
         Intent intent = new Intent(this, MainActivity.class);
         intent.putExtra(EXTRA_FROM_SAFE_MODE, true);

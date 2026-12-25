@@ -849,7 +849,29 @@ export async function handleQQSearch(keywords, limit, cookieHeader, page) {
   });
 }
 
+// A playback lookup is one task, not a fresh timeout for each metadata/device/VKey step.
+// Keep the existing authorization and requested-quality ordering; only cap waiting and cancel I/O.
+const QQ_PLAYBACK_BUDGET_MS = 10_000;
+const QQ_PLAYBACK_DETAIL_BUDGET_MS = 1_200;
+const qqPlaybackDeadlineError = () => new Error('QQ_PLAYBACK_DEADLINE');
+async function qqPlaybackStep(deadline, task, capMs = Infinity) {
+  const waitMs = Math.min(capMs, deadline - Date.now());
+  if (waitMs <= 0) throw qqPlaybackDeadlineError();
+  const controller = new AbortController();
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => task(controller.signal)),
+      new Promise((_, reject) => { timer = setTimeout(() => {
+        reject(qqPlaybackDeadlineError());
+        controller.abort();
+      }, waitMs); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
 export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHeader, exactQuality = false) {
+  const deadline = Date.now() + QQ_PLAYBACK_BUDGET_MS;
   const songmid = String(mid || '').trim();
   if (!songmid) return { provider: 'qq', url: '', error: 'MISSING_MID', message: 'Missing QQ song mid' };
   const guid = String(10000000 + Math.floor(Math.random() * 90000000));
@@ -858,18 +880,12 @@ export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHe
   const playbackKey = qqCookiePlaybackKey(cookieHeader);
   let fileMediaMid = String(mediaMid || '').trim();
   let detailMeta = null;
-  if (!fileMediaMid) {
-    try {
-      const detail = await qqSongDetail(songmid, {}, cookieHeader);
-      detailMeta = detail || null;
-      fileMediaMid = String(detail && detail.mediaMid || '').trim();
-    } catch (_) {}
-  }
-  if (!detailMeta) {
-    try {
-      detailMeta = await qqSongDetail(songmid, {}, cookieHeader);
-    } catch (_) {}
-  }
+  // Detail is advisory. One bounded lookup can fill in a missing media MID or catalog hints;
+  // a slow/failed lookup must not hold VKey for another 15 seconds or trigger a second lookup.
+  try {
+    detailMeta = await qqPlaybackStep(deadline, signal => qqSongDetail(songmid, {}, cookieHeader, { signal }),
+      QQ_PLAYBACK_DETAIL_BUDGET_MS);
+  } catch (_) {}
   const requestedQuality = normalizeQualityPreference(qualityPreference);
   const mediaIds = [];
   fileMediaMid = String(detailMeta?.mediaMid || fileMediaMid).trim();
@@ -904,7 +920,7 @@ export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHe
     const info = candidates.map(candidate => rows.find(row => row?.purl && row.filename === candidate.filename)).find(Boolean);
     return { data: response && response.req_0 && response.req_0.data, rows, info };
   };
-  let json = await qqMusicRequest(vkeyPayload, cookieHeader);
+  let json = await qqPlaybackStep(deadline, signal => qqMusicRequest(vkeyPayload, cookieHeader, undefined, { signal }));
   let { data, rows: infos, info } = readVkey(json);
   let purl = info && info.purl;
   let vkeyShape = 'web';
@@ -930,22 +946,28 @@ export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHe
   if ((exactQuality || advanced || !purl) && !targetNames.has(info?.filename)
       && !explicitlyDenied(primaryTargetRows) && (!noTrack || !purl)) {
     try {
-      const device = await getQQRadioDevice();
-      await ensureQQQimei(device);
-      await ensureQQAndroidSession(device);
-      const { candidates } = qqRadioLoginTypes(cookieHeader);
+      // Do not start another device/session/VKey chain after the common budget expires.
       // Keep a usable lower tier while asking the secondary route for the exact target.
       const retryFiles = purl ? target : fileCandidates;
       const retryParam = {
         ...param, filename: retryFiles.map(item => item.filename),
         songmid: retryFiles.map(() => songmid), songtype: retryFiles.map(() => 0),
       };
-      const androidJson = await qqMusicRequest(
-        { comm: buildQQRadioComm(cookieHeader, device, candidates[0]), req_0: { ...vkeyPayload.req_0, param: retryParam } },
-        buildQQRadioCookie(cookieHeader),
-        QQ_MUSICU_UA,
-        { gTk: qqGtk(cookieHeader) },
-      );
+      const androidJson = await qqPlaybackStep(deadline, async signal => {
+        const device = await getQQRadioDevice();
+        if (signal.aborted) throw qqPlaybackDeadlineError();
+        await ensureQQQimei(device, signal);
+        if (signal.aborted) throw qqPlaybackDeadlineError();
+        await ensureQQAndroidSession(device, signal);
+        if (signal.aborted) throw qqPlaybackDeadlineError();
+        const { candidates } = qqRadioLoginTypes(cookieHeader);
+        return qqMusicRequest(
+          { comm: buildQQRadioComm(cookieHeader, device, candidates[0]), req_0: { ...vkeyPayload.req_0, param: retryParam } },
+          buildQQRadioCookie(cookieHeader),
+          QQ_MUSICU_UA,
+          { gTk: qqGtk(cookieHeader), signal },
+        );
+      });
       const fallback = readVkey(androidJson, retryFiles);
       targetResult = [...primaryTargetRows, ...targetRows(fallback.rows)];
       if (fallback.info && fallback.info.purl) {
@@ -956,7 +978,10 @@ export async function handleQQSongUrl(mid, mediaMid, qualityPreference, cookieHe
         purl = fallback.info.purl;
         vkeyShape = 'android';
       }
-    } catch (_) { secondaryFailed = true; }
+    } catch (error) {
+      if (!purl && String(error?.message || '') === 'QQ_PLAYBACK_DEADLINE') throw error;
+      secondaryFailed = true;
+    }
   }
   noteLibraryStep('qq', 'song-url:vkey', {
     shape: vkeyShape,
@@ -2210,7 +2235,7 @@ async function qqMusicuCall(module, method, param, cookieHeader, extraComm, opti
   const json = await qqMusicRequest({
     comm: buildQQAuthComm(cookieHeader, extraComm),
     req_0: { module, method, param },
-  }, options.cookie || cookieHeader, options.ua);
+  }, options.cookie || cookieHeader, options.ua, { signal: options.signal });
   return qqMusicuRead(json);
 }
 
@@ -2468,7 +2493,7 @@ function buildQQQimeiPayload(device, now) {
 }
 
 /** 一次 QIMEI bootstrap 往返，返回 { qimei, qimei36 }（取不到就是空串）。 */
-async function requestQQQimei(device) {
+async function requestQQQimei(device, signal) {
   const now = new Date();
   const cryptKey = qqRandomHex(16);
   const nonce = qqRandomHex(16);
@@ -2482,6 +2507,7 @@ async function requestQQQimei(device) {
 
   const response = await fetch(QQ_QIMEI_URL, {
     method: 'POST',
+    signal,
     headers: {
       method: 'GetQimei',
       service: 'trpc.tme_datasvr.qimeiproxy.QimeiProxy',
@@ -2517,7 +2543,7 @@ async function requestQQQimei(device) {
 }
 
 /** 取 QIMEI，带 24 小时缓存；失败只是留空，不阻断请求。 */
-async function ensureQQQimei(device) {
+async function ensureQQQimei(device, signal) {
   if (device.qimei) return { qimei: device.qimei, qimei36: device.qimei36 || '' };
   const fresh = (cached) => cached && cached.qimei
     && Number.isFinite(cached.savedAt)
@@ -2532,7 +2558,7 @@ async function ensureQQQimei(device) {
     }
   } catch (_) {}
   try {
-    const result = await requestQQQimei(device);
+    const result = await requestQQQimei(device, signal);
     noteLibraryStep('qq', 'qimei:bootstrap', {
       code: result.outerCode,
       innerCode: result.innerCode,
@@ -2585,7 +2611,7 @@ let qqAndroidSessionCache = null;
  *
  * 只缓存在设备上下文里，报告只记「有没有」与长度，不落 uid/sid 原文。
  */
-async function ensureQQAndroidSession(device) {
+async function ensureQQAndroidSession(device, signal) {
   const fresh = qqAndroidSessionCache
     && Date.now() - qqAndroidSessionCache.at < QQ_ANDROID_SESSION_TTL_MS;
   if (fresh) {
@@ -2607,7 +2633,7 @@ async function ensureQQAndroidSession(device) {
       { uid: device.sessionUid || '', vkey: 0, caller: 0 },
       '',
       anonymousComm,
-      { ua: QQ_MUSICU_UA },
+      { ua: QQ_MUSICU_UA, signal },
     );
     const session = (result.data && result.data.session) || {};
     const uid = String(session.uid || '').trim();

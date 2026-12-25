@@ -38,7 +38,18 @@ public final class SharedArtworkAccess {
     }
     public static Uri contentUri(Context context,String url,int targetPx) {
         if(LocalArtworkStore.isLocalArtworkUri(context,url))return Uri.parse(url);
-        return contentUri(context,ResourceCachePolicy.sizedArtworkUrl(url,targetPx));
+        int edge=Math.max(0,Math.min(2048,targetPx));
+        return contentUri(context,ResourceCachePolicy.sizedArtworkUrl(url,edge)).buildUpon()
+            .appendQueryParameter("edge",String.valueOf(edge))
+            .appendQueryParameter("source",url).build();
+    }
+
+    /** Exact source request; cache-only recovery never hits the network after a transport failure. */
+    public static Uri originalContentUri(Context context,String url,int targetPx,boolean cacheOnly) {
+        return contentUri(context,url).buildUpon()
+            .appendQueryParameter("edge",String.valueOf(Math.max(0,Math.min(2048,targetPx))))
+            .appendQueryParameter("originalFallback","1")
+            .appendQueryParameter("cacheOnly", cacheOnly?"1":"0").build();
     }
     public static Uri contentUri(Context context, String url) {
         if(LocalArtworkStore.isLocalArtworkUri(context,url))return Uri.parse(url);

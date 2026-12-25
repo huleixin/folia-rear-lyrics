@@ -125,4 +125,52 @@ it('keeps an anonymous NetEase standard preview distinct from an exact Hi-Res re
     expect(requested.filter(path => path.endsWith('/song/enhance/player/url/v1'))).toHaveLength(1);
 });
 
+// Offline regression for yesterday's 15–39 second URL-lookup complaints. The metadata
+// endpoint ignores AbortSignal in this fixture to exercise the caller's hard deadline.
+it('cancels hung optional QQ song detail and still resolves the requested quality', async () => {
+    vi.useFakeTimers();
+    try {
+        const detail = vi.fn();
+        const vkey = vi.fn();
+        let detailSignal: AbortSignal | null | undefined;
+        vi.stubGlobal('fetch', vi.fn((_url: string, options: RequestInit) => {
+            const body = JSON.parse(String(options.body));
+            if (body.songinfo) {
+                detail(); detailSignal = options.signal;
+                return new Promise<Response>(() => {});
+            }
+            vkey();
+            return Promise.resolve(json({req_0:{data:{sip:['https://fixture.invalid/'], midurlinfo:[{filename:'M800SONG.mp3',purl:'fixture'}]}}}));
+        }));
+        const pending = handleQQSongUrl('SONG', '', 'high', '');
+        await vi.advanceTimersByTimeAsync(1_199);
+        expect(vkey).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await pending).toMatchObject({url:'https://fixture.invalid/fixture', level:'exhigh'});
+        expect(detail).toHaveBeenCalledTimes(1);
+        expect(detailSignal?.aborted).toBe(true);
+        expect(vkey).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+});
+
+it('stops a hung QQ primary URL request within the shared 10-second budget', async () => {
+    vi.useFakeTimers();
+    try {
+        let primarySignal: AbortSignal | null | undefined;
+        const fetchMock = vi.fn((_url: string, options: RequestInit) => {
+            const body = JSON.parse(String(options.body));
+            if (body.songinfo) return Promise.resolve(json({}));
+            primarySignal = options.signal;
+            return new Promise<Response>(() => {});
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        const pending = handleQQSongUrl('SONG', 'MEDIA', 'high', '');
+        const failed = expect(pending).rejects.toThrow('QQ_PLAYBACK_DEADLINE');
+        await vi.advanceTimersByTimeAsync(10_000);
+        await failed;
+        expect(primarySignal?.aborted).toBe(true);
+        expect(fetchMock).toHaveBeenCalledTimes(2); // metadata + one primary request, no retry
+    } finally { vi.useRealTimers(); }
+});
+
 afterEach(() => vi.unstubAllGlobals());

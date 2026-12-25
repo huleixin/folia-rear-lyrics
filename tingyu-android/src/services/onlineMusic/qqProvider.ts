@@ -427,7 +427,10 @@ const missingPlayUrlEntryAttempt = (resolvedQuality: AudioQualityPreference): Pr
  * 全部失败（或遇到限流、服务缺失、超时这类继续降档也没用的失败）时抛出 summarizePlaybackAttempts 的汇总错误。
  * auth-required 原样重抛同一个实例。
  */
-const getAudioSource = async (song: SongResult, quality: AudioQualityPreference, exactQuality = false) => {
+const getAudioSource = async (song: SongResult, quality: AudioQualityPreference, exactQuality = false, isCurrent = () => true) => {
+    const startedAt = Date.now();
+    const assertCurrent = () => { if (!isCurrent()) throw new DOMException('Playback changed', 'AbortError'); };
+    assertCurrent();
     const songmid = getQqSongMid(song);
     if (!songmid) {
         // 拼不出 music_play 的路径：这是歌曲数据不完整，不是「没有音源」，不发请求。
@@ -459,9 +462,13 @@ const getAudioSource = async (song: SongResult, quality: AudioQualityPreference,
 
     let networkRetryUsed = false;
     const requestPlay = async (params: Record<string, string>) => {
+        assertCurrent();
         try { return await requestQq<any>('music_play', params); }
         catch (error) {
-            if (networkRetryUsed || !(error instanceof OnlineProviderError) || error.code !== 'network'
+            assertCurrent();
+            // Only retry a genuinely quick transient connect failure. The timeout of a stalled
+            // native bridge or backend must never be amplified by another identical request.
+            if (networkRetryUsed || Date.now() - startedAt >= 3_000 || !(error instanceof OnlineProviderError) || error.code !== 'network'
                 || error.httpStatus !== undefined || error.retryAfterMs !== undefined || error.details?.stage === 'upstream') throw error;
             networkRetryUsed = true;
             return await requestQq<any>('music_play', params);
@@ -478,6 +485,7 @@ const getAudioSource = async (song: SongResult, quality: AudioQualityPreference,
         });
     }
     for (const candidate of candidates) {
+        assertCurrent();
         try {
             const response = await requestPlay({
                 songmid,
@@ -485,6 +493,7 @@ const getAudioSource = async (song: SongResult, quality: AudioQualityPreference,
                 quality: candidate.apiQuality,
                 ...(exactQuality && bundled ? { exactQuality: '1' } : {}),
             });
+            assertCurrent();
             const playUrl = response?.data?.playUrl;
             const playUrlMap = playUrl && typeof playUrl === 'object' ? playUrl : {};
             const direct = playUrlMap[songmid];
@@ -553,6 +562,8 @@ const getAudioSource = async (song: SongResult, quality: AudioQualityPreference,
                 attempts.push(missingPlayUrlEntryAttempt(candidate.resolvedQuality));
             }
         } catch (error) {
+            assertCurrent();
+            if ((error as Error)?.name === 'AbortError') throw error;
             likelyCause = undefined;
             if (error instanceof OnlineProviderError && (error.code === 'auth-required' || error.details?.qualityFallbackReason)) throw error;
             console.warn('[QQProvider] playback:quality-failed', {

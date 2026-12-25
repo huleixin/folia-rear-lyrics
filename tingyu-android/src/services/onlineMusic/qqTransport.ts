@@ -357,7 +357,11 @@ export const requestQq = async <T = unknown>(
             return body as T;
         } catch (error) {
             if (error instanceof OnlineProviderError) throw error;
-            throw new OnlineProviderError('network', error instanceof Error ? error.message : String(error), 'qq', error);
+            const message = error instanceof Error ? error.message : String(error);
+            // The bundled playback bridge deliberately uses one deadline across metadata and VKey.
+            // Its timeout must not look like a generic transport failure eligible for another request.
+            const timedOut = operation === 'music_play' && /QQ_PLAYBACK_DEADLINE|FOLIA_EXTENSION_BRIDGE_TIMEOUT|Bridged request timed out/.test(message);
+            throw new OnlineProviderError(timedOut ? 'timeout' : 'network', message, 'qq', error);
         }
     }
 
@@ -383,7 +387,7 @@ export const requestQq = async <T = unknown>(
     // answer with `Access-Control-Allow-Origin: *`, so those requests still omit browser credentials.
     const credentials: RequestCredentials = isSameOriginBase(base) ? 'same-origin' : 'omit';
     const timeoutSignal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-        ? AbortSignal.timeout(15_000)
+        ? AbortSignal.timeout(operation === 'music_play' ? 10_000 : 15_000)
         : undefined;
     const init: RequestInit = isPost
         ? { method: 'POST', credentials, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), ...(timeoutSignal ? { signal: timeoutSignal } : {}) }

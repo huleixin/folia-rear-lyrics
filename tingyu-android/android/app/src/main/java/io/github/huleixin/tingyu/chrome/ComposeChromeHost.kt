@@ -3447,7 +3447,9 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
         compose.disposeComposition()
         (web.parent as? ViewGroup)?.removeView(web)
         (compose.parent as? ViewGroup)?.removeView(compose)
-        parent?.addView(web,index.coerceAtMost(parent?.childCount ?: 0),params)
+        // A renderer-dead WebView is detached permanently; never reattach it during Activity teardown.
+        if ((web.context as? io.github.huleixin.tingyu.MainActivity)?.isMainWebRendererGone() != true)
+            parent?.addView(web,index.coerceAtMost(parent?.childCount ?: 0),params)
         host = null; parent = null
     }
 }
