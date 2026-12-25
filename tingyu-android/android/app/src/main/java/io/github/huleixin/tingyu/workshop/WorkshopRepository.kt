@@ -70,7 +70,8 @@ internal class WorkshopRepository(
         if(inspected||inspecting)return
         inspecting=true
         try{
-            if(policy==null||transport==null)return
+            val activePolicy=policy?:return
+            if(transport==null)return
             val primary=persistence.read()
             val migrating=primary==null&&legacyCatalogueLedger!=null
             val bytes=primary?:legacyCatalogueLedger?.read()?:return;demand(bytes.size<=LIMIT,"storage_limit")
@@ -80,7 +81,7 @@ internal class WorkshopRepository(
             val proofs=raw.keys().asSequence().associateWith{h->
                 val envelope=b64.decode(raw.getString(h))
                 // Historic package proofs are read-only, not valid active catalogue inputs.
-                val proof=runCatching{policy.catalog(envelope,clock(),false).also{demand(it.sequence>=minimumCatalogueSequence,"catalog_namespace")}}
+                val proof=runCatching{activePolicy.catalog(envelope,clock(),false).also{demand(it.sequence>=minimumCatalogueSequence,"catalog_namespace")}}
                     .getOrElse{legacyCataloguePolicy?.catalog(envelope,clock(),false)?.also{demand(it.sequence<minimumCatalogueSequence,"catalog_namespace")}?:throw it}
                 demand(proof.payloadHash==h,"storage_integrity");proof
             }
@@ -105,7 +106,7 @@ internal class WorkshopRepository(
                 val entry=proof.entries.firstOrNull{it.id==p.getString("id")&&it.version==p.getInt("versionCode")}?:throw WorkshopException("storage")
                 val zip=b64.decode(p.getString("zip"))
                 // Future-app incompatibility is fail closed for read but preserving data through app rollback is not supported.
-                val pack=policy.unpack(entry,zip,true)
+                val pack=activePolicy.unpack(entry,zip,true)
                 val floor=floors[entry.id]?:throw WorkshopException("storage")
                 demand(floor.version>=entry.version&&(floor.version!=entry.version||floor.hash==entry.hash),"storage_integrity")
                 packs[entry.id to entry.version]=Installed(entry,proof,zip,pack)
