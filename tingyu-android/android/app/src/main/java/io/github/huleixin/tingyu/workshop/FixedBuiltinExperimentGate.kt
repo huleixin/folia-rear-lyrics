@@ -8,14 +8,14 @@ internal object FixedBuiltinReviewed {
         return doc.optBoolean("installed")&&rear.optBoolean("configured")&&rear.optString("mode") in setOf("smart","random")
     }
     internal fun pinFor(id:String,version:Int):Pin? = pins[id]?.takeIf{it.version==version} ?: fidelityPins[id]?.takeIf{it.version==version} ?: thirdPins[id]?.takeIf{it.version==version}
-    // Exact data ZIPs built from renderer source 2a671f709ffb2a08a000c2f9fad1c5228afa1490.
+    // Exact data ZIPs built from renderer source 233a4700cab73352fa535506f9ed69e585c764b1.
     internal val thirdPins:Map<String,Pin> = mapOf(
-        "ext:tingyu.cinerama" to Pin("workshop-cinerama-fixed",1,"da131985ce3b75172dac18e1d61028dcd512fdd2f54533119dbe7b95e8af9967"),
-        "ext:tingyu.huayu" to Pin("workshop-huayu-fixed",1,"3ed180ff9369ea9c3250778ae507a248015557a735f6182dc4da3ed4214c0b2d"),
-        "ext:tingyu.wave-light" to Pin("workshop-wave-light-fixed",1,"47a33b09a62345ef223fc2f3dcef1c786332e1a4ec5147ca72e4bebd7eb93315"),
-        "ext:tingyu.visualizer-jump" to Pin("workshop-visualizer-jump-fixed",1,"91204dfa2c3c4e064eaa07444db5d8ecbfba9c5a28f33804b01deee8d16c057e"),
-        "ext:tingyu.zhaixing" to Pin("workshop-zhaixing-fixed",1,"0eeda1dacf6e77bc9be5328a70b82c425052418bc0dddd7e58d521dcf864fd6f"),
-        "ext:tingyu.cocteau-dreams" to Pin("workshop-cocteau-dreams-fixed",1,"67d1751c41f918894453591215353964a8d2067c8916b694b2efc9d38cf31d2b"))
+        "ext:tingyu.cinerama" to Pin("workshop-cinerama-fixed",1,"be532b20b4bec6a5586acefb1cc8edda78766d1eccd76f7bfd23299b681d447a"),
+        "ext:tingyu.huayu" to Pin("workshop-huayu-fixed",1,"aff6e5cff99bb5b56011e43e56969cf056655be7cabc7e789a92b180b4f44005"),
+        "ext:tingyu.wave-light" to Pin("workshop-wave-light-fixed",1,"cfa9c2d4d6827806d4ce9534fc7c8859fc90c65d1689c2c9bf2d11f6062b6109"),
+        "ext:tingyu.visualizer-jump" to Pin("workshop-visualizer-jump-fixed",1,"61f7889338273fd1eb72a6791cd6917eea2fcc8a5f0c55a3a8bc76c2f2050518"),
+        "ext:tingyu.zhaixing" to Pin("workshop-zhaixing-fixed",1,"bee2d10efa1ab3aa7bade1ab9653fc9ea27ca6b185d16444378ab3abff6eee45"),
+        "ext:tingyu.cocteau-dreams" to Pin("workshop-cocteau-dreams-fixed",1,"e0a2174fb690b1991a4ad39cdef1e50bef021f9a980c682336790b03864acbf2"))
     internal val fidelityPins:Map<String,Pin> = mapOf(
         "ext:tingyu.hz52" to Pin("workshop-hz52-v2-fixed",2,"30b4bf1f0fad79940d7aa7fbbc1745f9199c91387261723acffb6c9f47fd8643"),
         "ext:tingyu.iron-time" to Pin("workshop-iron-time-v2-fixed",2,"950090f5017d2fd0e3b5bf28a47b709d03be328a6035a1e52f007b22d21fc45d"),
