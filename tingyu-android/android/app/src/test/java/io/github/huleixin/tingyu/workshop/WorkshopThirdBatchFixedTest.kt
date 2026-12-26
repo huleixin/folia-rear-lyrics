@@ -45,12 +45,14 @@ class WorkshopThirdBatchFixedTest {
         val packs=slugs.map(::pack);val h=Harness(packs)
         assertEquals(6,h.repo.fixedBuiltinCandidates().rows.size)
         for(p in packs){
+            assertTrue(FixedBuiltinReviewed.contains(p.id))
             assertEquals(p.bytes.sha256(),FixedBuiltinReviewed.pinFor(p.id,1)?.sha)
             assertNull(FixedBuiltinReviewed.pinFor(p.id,2))
             assertTrue(h.repo.select("rear",p.id))
             assertEquals(p.id,h.repo.fixedSelectedRear()?.candidate?.id)
             assertEquals(p.id,h.repo.activeFixedDefaultRear()?.getJSONObject("manifest")?.getString("id"))
         }
+        assertFalse(FixedBuiltinReviewed.contains("ext:unreviewed.stage"))
         h.rights=false;h.repo.entitlementChanged();assertNull(h.repo.fixedSelectedRear())
         h.rights=true;h.repo.entitlementChanged();assertEquals(6,h.repo.fixedBuiltinCandidates().rows.size)
         h.current=catalog(2,packs,true);h.repo.refresh()

@@ -3,6 +3,7 @@ package io.github.huleixin.tingyu.workshop
 /** Reviewed fixed-default renderer compatibility. Exact signed package versions/hashes only. */
 internal object FixedBuiltinReviewed {
     internal data class Pin(val mode:String,val version:Int,val sha:String)
+    fun contains(id:String):Boolean = id in pins || id in fidelityPins || id in thirdPins
     fun explicitDirectorEnabled(doc:org.json.JSONObject):Boolean {
         val rear=doc.optJSONObject("screens")?.optJSONObject("rear")?:return false
         return doc.optBoolean("installed")&&rear.optBoolean("configured")&&rear.optString("mode") in setOf("smart","random")

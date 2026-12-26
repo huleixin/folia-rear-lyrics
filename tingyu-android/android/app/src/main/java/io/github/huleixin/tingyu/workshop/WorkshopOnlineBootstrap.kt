@@ -46,11 +46,19 @@ internal object WorkshopOnlineBootstrap {
             }
             val previousLedger=WorkshopDisk(app,if(stableV3)"stage-workshop-stable-v2" else "stage-workshop-stable-v1")
             if(stableV2){
-                val historicalTransport=WorkshopStableTransport(app,STABLE_HOSTS,previewCatalog=!stableV3,previewCatalogueVersion=2,stableCatalogueV2=stableV3)
-                val historicalPolicy=WorkshopPolicy(BuildConfig.VERSION_CODE,"stable",STABLE_SIGNING_PUBLIC_KEY_SPKI,AndroidWorkshopBase64,historicalTransport::approvedUrl,setOf("front","rear"))
+                val historicalPolicy=historicalStablePolicy(app,BuildConfig.VERSION_CODE)
                 WorkshopStore(app,policy,transport,WorkshopDisk(app,if(stableV3)"stage-workshop-stable-v3" else "stage-workshop-stable-v2"),legacyParameters={id -> legacy.legacyParameterOverrides(id)},legacyCatalogueLedger=previousLedger,legacyCataloguePolicy=historicalPolicy,minimumCatalogueSequence=if(stableV3)3_000_000_000L else 2_000_000_000L)
             }else WorkshopStore(app,policy,transport,previousLedger,legacyParameters={id -> legacy.legacyParameterOverrides(id)})
         }catch(_:Exception){WorkshopStore(app,null,null)}
+    }
+    internal fun historicalStablePolicy(context:Context,hostVersion:Int,publicKey:String=STABLE_SIGNING_PUBLIC_KEY_SPKI,b64:WorkshopBase64=AndroidWorkshopBase64):WorkshopPolicy {
+        // An installed package retains the signed proof from its original download, even
+        // after the current directory has advanced through several namespaces.
+        // These exact historical routes are read-only; the active V3 network policy stays strict.
+        val previous=listOf(
+            WorkshopStableTransport(context.applicationContext,STABLE_HOSTS,stableCatalogueV2=true),
+            WorkshopStableTransport(context.applicationContext,STABLE_HOSTS,previewCatalog=true,previewCatalogueVersion=2))
+        return WorkshopPolicy(hostVersion,"stable",publicKey,b64,{url->previous.any{it.approvedUrl(url)}},setOf("front","rear"))
     }
     /** Protected private theme/source keep their original independently checked update proof. */
     private fun access(context:Context):SourceAccess {
