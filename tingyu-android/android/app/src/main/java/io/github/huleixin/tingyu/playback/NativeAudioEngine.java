@@ -1768,7 +1768,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 // 重新解析失败或低档也播不动，就走正常的重试/跳过路径。
                 downgradeTriedKey=songKey;
                 final NativePlaylist.Track self=list.trackFor(songKey);
-                final String target=songKey,token=sourceId;
+                final String target=songKey;
                 final long generation=++retryGeneration;
                 final MediaItem expected=player.getCurrentMediaItem();
                 final String quality=!nextPrefix.isEmpty()
@@ -1776,6 +1776,8 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                     :(!neteaseQuality.isEmpty()?neteaseQuality:lxQuality);
                 if(self==null||expected==null||expected.localConfiguration==null)return false;
                 // URL resolution can perform HTTP. Keep it off the Media3 application thread.
+                // UI adoption changes sourceId while retaining this exact media item.
+                // Playback changes, pause, stop and release still invalidate the generation.
                 PlaybackRecoveryWork.start(work->main.post(work),()->{
                     io.github.huleixin.tingyu.resolver.SourceResolution resolved=null;
                     String uri=null,reason="resolve-failed";
@@ -1785,7 +1787,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                         else reason=resolved==null?"no-resolution":resolved.reason;
                     }catch(Exception problem){reason=problem.getClass().getSimpleName();}
                     return new String[]{uri,reason};
-                },()->generation==retryGeneration&&sourceId.equals(token)&&songKey.equals(target)
+                },()->!released&&generation==retryGeneration&&songKey.equals(target)
                     &&player.getCurrentMediaItem()==expected,result->{
                         final String loweredUri=result[0],failureReason=result[1];
                         if(loweredUri==null){

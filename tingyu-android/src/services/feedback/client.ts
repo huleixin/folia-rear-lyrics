@@ -2,7 +2,7 @@ import {collectDiagnosticEnvironment, diagnosticEventsJsonl} from '../diagnostic
 import {readCrashDiagnostics,readNativePlaybackFailureTrace} from '../../utils/crashDiagnostics';
 import {nativeDiagnosticsPlugin} from '../diagnostics/diagnosticLog';
 import {readFrameTimingSnapshot} from '../../utils/frameTimingDiagnostics';
-import {scrubText} from './schema.mjs';
+import {scrubText,isFailureEvent} from './schema.mjs';
 
 // src/services/feedback/client.ts: lazy worker, no upload without an explicit send action.
 export type CloudPreview={localId:string;preview:string;bytes:number};
@@ -28,6 +28,6 @@ export async function prepareCloudFeedback(draft:{category:string;description:st
       webview:env.webview??'',width:screen.width,height:screen.height,pad:Math.min(screen.width,screen.height)>=600},
     frontendEvents:draft.includeDiagnostics?diagnosticEventsJsonl():'',
     events:trace.map(e=>({t:e.at,m:e.type==='background-playback-summary'?'playback':'media3',
-      l:/error|fail|stall|buffer/i.test(e.type)?'error':'info',e:e.type,f:e.data})),
+      l:isFailureEvent(e.type)?'error':'info',e:e.type,f:e.data})),
     nativeEvents:native?.events??'',nativeCrashes:native?.crashes??'[]',usbExclusive:native&&'usbExclusive' in native?native.usbExclusive:undefined,crashes,performance});
 }

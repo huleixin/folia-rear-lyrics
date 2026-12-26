@@ -2,6 +2,10 @@
 export const MAX_LOG_BYTES = 5 * 1024 * 1024;
 export const CATEGORIES = ['playback','stutter','crash','lyrics','display','rear','pad','local','other'];
 export const STATUSES = ['pending','investigating','verification','fixed','unreproduced','closed'];
+// Match failure words at event-name boundaries so install never matches stall.
+export function isFailureEvent(name) {
+  return /(?:^|[^a-z0-9])(?:errors?|failed|failures?|fail|blocked|stutter|stalls?|buffer(?:ing)?|timeouts?)(?:$|[^a-z0-9])/i.test(String(name));
+}
 const MODULES = ['lifecycle','nav','ui','playback','audio','source','lyrics','rear','island','lsp','shizuku','webview','js','perf','feedback','storage','media3','native'];
 const NUMBERS = ['durationMs','elapsedMs','latencyMs','bufferMs','positionMs','count','sdk','width','height','fps','dropped','code','errorCode','retries','statusCode','httpStatus','bytes','epoch','attempt','ms','frameCount','jankCount'];
 const FLAGS = ['playing','buffering','ready','enabled','visible','native','pad','connected','success','owns'];
@@ -121,7 +125,7 @@ export function validateFeedback(input) {
 export function evidence(input) {
   const c=[...(input.diagnostics?.crashes??[])].reverse().find(c=>c.stack&&c.type);
   const e=[...(input.diagnostics?.events??[])].reverse().find(e=>['error','fatal','warn'].includes(e.l)&&
-    (e.f.errorCode!==undefined||e.f.code!==undefined||/stutter|stall|buffer|failure|timeout|error/.test(e.e)));
+    (e.f.errorCode!==undefined||e.f.code!==undefined||isFailureEvent(e.e)));
   if(c)return {key:['stack-v1',input.category,c.source,c.type,c.stack.split('\n').slice(0,8).join('\n'),c.version||input.metadata.version].join('|'),severity:'high',feature:c.type};
   if(e)return {key:['event-v1',input.category,e.m,e.e,e.f.errorCode??e.f.code??'',e.f.channel??'',input.metadata.version].join('|'),severity:input.category==='playback'?'high':'medium',feature:e.m+':'+e.e};
   return {key:null,severity:input.category==='crash'?'high':'low',feature:'insufficient-evidence'};
