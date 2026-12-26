@@ -15,7 +15,7 @@ type Props=Omit<WorkshopStageProps,'descriptor'|'loadFont'|'verifyFont'>&{descri
 const finite=(v:number,lo:number,hi:number)=>Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):lo;
 const transparent=(p:Props)=>p.descriptor.settings.transparentBackground===true||(p.descriptor.target==='front'&&p.background?.transparent===true);
 export default React.memo(function ThirdBatchStage(props:Props){
- const root=useRef<HTMLDivElement>(null),host=useRef<HTMLDivElement>(null),latest=useRef(props);
+ const root=useRef<HTMLDivElement>(null),host=useRef<HTMLDivElement>(null),empty=useRef<HTMLDivElement>(null),latest=useRef(props);
  const runtime=useRef<StageRuntime|null>(null),resizeNow=useRef<(()=>void)|null>(null);
  latest.current=props;
  const projected=useMemo(()=>projectLyrics(props.lines),[props.lines]);
@@ -79,8 +79,11 @@ export default React.memo(function ThirdBatchStage(props:Props){
     container.getBoundingClientRect();
     for(const animation of container.getAnimations({subtree:true})){animation.pause();animation.currentTime=age;}
     const p=latest.current,painted=container.querySelector('canvas') as HTMLCanvasElement|null;
-    let valid=painted?painted.width>0&&painted.height>0&&(p.descriptor.id!=='ext:tingyu.cocteau-dreams'||painted.dataset.rendererPainted==='true'):container.innerText.trim().length>0;
-    if(valid&&painted&&p.descriptor.id==='ext:tingyu.huayu'&&readyCallback!==p.onSurfaceReady){
+    // DOM engines also paint backgrounds when lyrics are absent or text is disabled.
+    // Require an actual engine root with layout, rather than the adapter's mount point.
+    const domPainted=Array.from(container.firstElementChild?.children??[]).some(node=>{const box=node.getBoundingClientRect();return box.width>0&&box.height>0;});
+    let valid=painted?painted.width>0&&painted.height>0&&(p.descriptor.id!=='ext:tingyu.cocteau-dreams'||painted.dataset.rendererPainted==='true'):domPainted;
+    if(valid&&painted&&p.descriptor.id==='ext:tingyu.huayu'&&p.showText!==false&&readyCallback!==p.onSurfaceReady){
      const pixels=painted.getContext('2d')?.getImageData(0,0,painted.width,painted.height).data;
      valid=!!pixels?.some((alpha,index)=>index%16===3&&alpha>0);
     }
@@ -92,7 +95,7 @@ export default React.memo(function ThirdBatchStage(props:Props){
      cancelReady=(p.frameDriver?.afterCommit??afterStageDomCommit)(()=>{if(enabled()&&latest.current.onSurfaceReady===notify&&latest.current.surfaceRequest===request&&current.current.context.track.instance===instance&&evidence.isConnected)notify();});
     }
    },
-   onResize(s){size=s;const safe=s.safeArea;Object.assign(container.style,{left:safe.left+'px',top:safe.top+'px',width:safe.width+'px',height:safe.height+'px'});container.dataset.workshopDprLimit=String(surfaceInfo().dprLimit);for(const fn of events.resize)fn({width:safe.width,height:safe.height});},
+   onResize(s){size=s;const safe=s.safeArea;const box={left:safe.left+'px',top:safe.top+'px',width:safe.width+'px',height:safe.height+'px'};Object.assign(container.style,box);if(empty.current)Object.assign(empty.current.style,box);container.dataset.workshopDprLimit=String(surfaceInfo().dprLimit);for(const fn of events.resize)fn({width:safe.width,height:safe.height});},
    onChange(){dirty=true;},onFailure(error){surface.dataset.workshopError=error instanceof Error?error.message:'renderer_failed';latest.current.onSurfaceError?.();drop();},onDispose(){cancelReady?.();drop();},
   });
   runtime.current=stage;
@@ -117,10 +120,10 @@ export default React.memo(function ThirdBatchStage(props:Props){
   return()=>{dead=true;runtime.current=null;resizeNow.current=null;observer.disconnect();rasterObserver.disconnect();offTime();quality();document.removeEventListener('visibilitychange',visibility);document.fonts?.removeEventListener('loadingdone',font);mq?.removeEventListener('change',font);stage.dispose();};
  },[props.descriptor.id,props.descriptor.versionCode,props.currentTime,props.frameDriver]);
  useLayoutEffect(()=>{runtime.current?.update(context,true);runtime.current?.reconcile(true);},[context,props.descriptor.settings,props.paused,props.enabled,props.onSurfaceReady,props.surfaceRequest]);
- useLayoutEffect(()=>{resizeNow.current?.();},[props.rearSafeArea]);
+ useLayoutEffect(()=>{resizeNow.current?.();},[props.rearSafeArea,lines.length]);
  return <div ref={root} role="img" aria-label={THIRD_BATCH_METADATA[props.descriptor.id].name} data-workshop-third={props.descriptor.id} style={{position:'absolute',inset:0,overflow:'hidden',pointerEvents:'none',opacity:props.visualizerOpacity??1,background:transparent(props)?'transparent':props.theme.backgroundColor}}>
   <div ref={host} style={{position:'absolute',overflow:'hidden',pointerEvents:'none'}}/>
-  {!lines.length&&props.showText!==false&&<div style={{position:'absolute',inset:'15%',display:'grid',placeContent:'center',textAlign:'center',fontFamily:resolveThemeFontStack(props.theme),fontWeight:resolveThemeFontWeight(props.theme,600),color:props.theme.primaryColor}}>{props.songTitle}<small>{props.songArtist}</small></div>}
+  {!lines.length&&props.showText!==false&&<div ref={empty} data-workshop-empty style={{position:'absolute',padding:'15%',boxSizing:'border-box',display:'grid',placeContent:'center',textAlign:'center',fontFamily:resolveThemeFontStack(props.theme),fontWeight:resolveThemeFontWeight(props.theme,600),color:props.theme.primaryColor}}>{props.songTitle}<small>{props.songArtist}</small></div>}
  </div>;
 });
 export function fixedThirdDescriptor(id:ThirdBatchId):ThirdBatchRuntimeDescriptor {

@@ -1,10 +1,10 @@
 from pathlib import Path
 import os,zipfile,json,hashlib,xml.etree.ElementTree as E,shutil
 r=Path(__file__).resolve().parents[2];w=r/'theme-stage';dist=w/'dist'
-version=os.environ.get('TINGYU_THEME_VERSION','1.2.10');out=Path('D:/tingyu/releases/theme-visual-'+version);out.mkdir(parents=True,exist_ok=True)
+version=os.environ.get('TINGYU_THEME_VERSION','1.2.10');out=Path(os.environ.get('TINGYU_THEME_OUTPUT_DIR','D:/tingyu/releases/theme-visual-'+version));out.mkdir(parents=True,exist_ok=True)
 min_code=int(os.environ.get('TINGYU_THEME_MIN_CODE','478'))
 standby_direct=os.environ.get('TINGYU_THEME_DIRECT_VIDEO','1' if min_code>=515 else '0')=='1'
-baseline=Path('D:/tingyu/releases/theme-visual-1.0.6/tingyu-theme-1.0.6.zip')
+baseline=Path(os.environ.get('TINGYU_THEME_BASELINE','D:/tingyu/releases/theme-visual-1.0.6/tingyu-theme-1.0.6.zip'))
 b=json.loads((w/'generated/identity.json').read_text(encoding='utf8'));manifest=json.loads((r/'.release-work/theme-mode/source-manifest.json').read_text(encoding='utf8'))
 fingerprint=hashlib.sha256()
 for p in sorted(dist.rglob('*')):
@@ -75,7 +75,7 @@ probe_path=out/('tingyu-theme-'+version+'-aod-probe.zip')
 with zipfile.ZipFile(probe_path,'w',zipfile.ZIP_DEFLATED) as z:
  for name,raw in sorted(probe.items()):
   if not name.startswith(web) or name in [web+'index.html',web+'host.js',web+'renderer.html']:z.writestr(name,raw)
-rollback=out/'tingyu-theme-1.1.3-rollback.zip';shutil.copy2(Path('D:/tingyu/releases/theme-stable-1.1.3/tingyu-theme-1.1.3.zip'),rollback)
+rollback=out/'tingyu-theme-1.1.3-rollback.zip';shutil.copy2(Path(os.environ.get('TINGYU_THEME_ROLLBACK','D:/tingyu/releases/theme-stable-1.1.3/tingyu-theme-1.1.3.zip')),rollback)
 report=dict(output=str(path),themeVersion=version,resourceBuildId=resource,compatibilityThemeBuildId=b['themeBuildId'],rendererBuildId=b['rendererBuildId'],protocolVersion=2,minAppVersion=b['minAppVersion'],minVersionCode=b['minVersionCode'],sha256=hashlib.sha256(path.read_bytes()).hexdigest(),bytes=path.stat().st_size,uncompressedBytes=sum(map(len,files.values())),entries=len(files),stageCount=len(manifest['stageIds']),visualRewrites=0,physicalVerified=False,aodStageIntegration='all-registry-entries; hardware-pending',probe=str(probe_path),probeSha256=hashlib.sha256(probe_path.read_bytes()).hexdigest(),rollback=str(rollback))
 if standby_direct:report['standbyDirectVideo']=True
 (out/'build-report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8');shutil.copy2(r/'.release-work/theme-mode/source-manifest.json',out/'source-manifest.json')

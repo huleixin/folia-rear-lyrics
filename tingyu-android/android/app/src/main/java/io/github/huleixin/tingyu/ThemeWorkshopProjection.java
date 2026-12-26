@@ -19,7 +19,7 @@ public final class ThemeWorkshopProjection {
  static final String MAML_127="tingyu-theme-1.2.27-7543e2ccf539-maml", HTML_127="tingyu-theme-1.2.27-7543e2ccf539-html", JS_127="tingyu-theme-1.2.27-2364208bd9cf-js";
  static final String MAML_128="tingyu-theme-1.2.28-5adfccaca8bd-maml", HTML_128="tingyu-theme-1.2.28-5adfccaca8bd-html", JS_128="tingyu-theme-1.2.28-ca1a3f62bf2e-js";
  static final String MAML_129="tingyu-theme-1.2.29-8ca66410523f-maml", HTML_129="tingyu-theme-1.2.29-8ca66410523f-html", JS_129="tingyu-theme-1.2.29-f398ab0ba9fc-js";
- static final String MAML_133="tingyu-theme-1.2.33-b76a0d44ee1d-maml", HTML_133="tingyu-theme-1.2.33-b76a0d44ee1d-html", JS_133="tingyu-theme-1.2.33-b8e925d502be-js";
+ static final String MAML_133="tingyu-theme-1.2.33-31bd5ac620f6-maml", HTML_133="tingyu-theme-1.2.33-31bd5ac620f6-html", JS_133="tingyu-theme-1.2.33-04499520df0d-js";
  static String exactProfile(String build,String html,String renderer,int protocol,int abi){
   if(protocol!=ThemeRearBuild.PROTOCOL||abi!=ABI)return null;
   if(MAML.equals(build)&&HTML.equals(html)&&JS.equals(renderer))return MAML;

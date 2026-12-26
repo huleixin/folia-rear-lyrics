@@ -27,7 +27,7 @@
 
 1. `node dev/build/buildWorkshopThirdBatchEngines.mjs` 重建全部静态渲染代码。
 2. `npx vite build --config dev/build/viteWorkshopThirdBatch.config.ts` 构建隔离的真实渲染入口；输出至本机任务目录。
-3. 用本地静态服务器在 127.0.0.1:4183 提供构建目录，运行 `node dev/build/verifyWorkshopThirdBatch.mjs <证据目录>`。仅使用静默合成排版文本，禁止外网请求。逐套检查手机竖屏、背屏和缩略图、正反向 seek、暂停像素稳定和禁用后停止渲染，并输出真正截图与 320×200 WebP。
+3. 用本地静态服务器在 127.0.0.1:4183 提供构建目录，运行 `node dev/build/verifyWorkshopThirdBatch.mjs <证据目录>`。仅使用静默合成排版文本，禁止外网请求。逐套检查手机竖屏、背屏和缩略图、正反向 seek、暂停像素稳定和禁用后停止渲染，并输出真正截图与 320×200 WebP。再运行 `node dev/build/verifyWorkshopThirdBatchEdges.mjs <边界证据目录>`，检查无歌词和关闭文字时首帧就绪、暂停稳定及歌曲信息的背屏安全区。
 4. `node dev/build/buildWorkshopThirdBatch.mjs --source-commit <不可变渲染提交> --preview-dir <实际预览目录> --out <产物目录>` 构建确定性数据包与哈希回执。`--fixture` 只用于本地验证，回执明确为不可发布。
 
 610+ 使用独立 stable-v3 目录，3000000000 起的签名序号及新本地账本；旧 stable-v2 目录和票据不暴露或下载新增固定渲染器。迁移只读旧账本并保留原安装记录。服务端沿用 stable-v2 的独立项目暂存、预览、审核激活、精确版本撤销及统一付费 Pro 下载校验；旧八套的 ZIP、签名目录、参数版本和收费权益保持既有语义。新增 compiled 资源只接受这六个内置 ID、准确版本/设置/renderer 和 host 610+。所有远程操作均独立于本地构建；没有因本次开发自动发布或激活生产目录。
