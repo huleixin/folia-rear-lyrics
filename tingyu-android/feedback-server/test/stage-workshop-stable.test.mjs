@@ -947,3 +947,35 @@ test('608+ reviewed declarative scenes publish independent signed packages witho
  assert.equal((await action('activate',upgrade)).status,409);
  assert.equal((await cat(L)).entries.length,1);f.sql.close();
 });
+
+test('610 compiled painters stage independently and retain paid-Pro download and retirement gates',async()=>{
+ const {buildThirdBatchArtifact}=await import('../../dev/build/buildWorkshopThirdBatch.mjs');
+ const {THIRD_BATCH_SCHEMAS}=await import('../../shared/workshopThirdBatch.mjs');
+ const f=fixture();setupWorkshopEnv(f);
+ const A='/api/admin/stage-workshop/stable-v2',P='/api/stage-workshop/stable-v3',headers={...admin,'X-Tingyu-Product':'android'};
+ const post=(path,body)=>f.call(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const baseline=makeStagePackage({id:'ext:test.compiled-baseline'});
+ assert.equal((await f.call('/api/admin/stage-workshop/stable/package',{method:'PUT',headers,body:baseline.zipBytes})).status,201);
+ assert.equal((await post('/api/admin/stage-workshop/stable/activate',{confirm:true})).status,200);
+ const issued=await createAdminProCardsBatch(new Request('https://test.invalid/api/admin/pro/cards/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cardType:'full_lifetime',count:1})}),f.env,'admin');
+ const {codes}=await issued.json(),device=await createSignedDevice(randomUUID()),auth=await(await redeemProCard(await device.redemption(codes[0]),f.env)).json();
+ assert.ok(auth.deviceToken);
+ for(const id of Object.keys(THIRD_BATCH_SCHEMAS)){
+  const pack=await buildThirdBatchArtifact(id,'a'.repeat(40));
+  assert.equal((await f.call('/api/admin/stage-workshop/stable/package',{method:'PUT',headers,body:pack.zip})).status,400);
+  const up=await f.call(A+'/scene/package',{method:'PUT',headers,body:pack.zip});assert.equal(up.status,201,await up.text());
+  const path=P+'/packages/'+encodeURIComponent(id)+'/1';assert.equal((await f.call(path)).status,404);
+  const pre=await f.call(A+'/scene/preview',{method:'PUT',headers:{...headers,'X-Stage-ID':id,'X-Stage-Version':'1','Content-Type':'image/webp'},body:PREVIEW_WEBP});assert.equal(pre.status,200,await pre.text());
+  const activate=await post(A+'/scene/activate',{confirm:true,id,versionCode:1,sha256:pack.sha256,licenseReviewed:true,compatibilityReviewed:true,securityReviewed:true});assert.equal(activate.status,200,await activate.text());
+  assert.equal((await f.call(path)).status,403);
+  const oldV2=await(await f.call('/api/stage-workshop/stable-v2/catalog')).json();const oldPayload=JSON.parse(Buffer.from(oldV2.payload,'base64').toString());assert.ok(!oldPayload.entries.some(e=>Object.hasOwn(THIRD_BATCH_SCHEMAS,e.manifest.id)));
+  assert.equal((await f.call('/api/stage-workshop/stable-v2/packages/'+encodeURIComponent(id)+'/1')).status,404);
+  const request=await device.signReq(P+'/pro-ticket',{id,versionCode:1},auth.deviceToken);
+  const ticket=await f.call(P+'/pro-ticket',{method:'POST',headers:request.headers,body:await request.text()});assert.equal(ticket.status,200,await ticket.clone().text());
+  const token=(await ticket.json()).token,download=await f.call(path,{headers:{Authorization:'Bearer '+token}});assert.equal(download.status,200);assert.deepEqual(Buffer.from(await download.arrayBuffer()),pack.zip);
+  const retired=await post(A+'/scene/retire',{confirm:true,id,versionCode:1,sha256:pack.sha256});assert.equal(retired.status,200,await retired.text());
+  assert.equal((await f.call(path,{headers:{Authorization:'Bearer '+token}})).status,404);
+ }
+ const legacy=await(await f.call('/api/stage-workshop/stable/catalog')).json();assert.equal(JSON.parse(Buffer.from(legacy.payload,'base64').toString()).entries.length,1);
+ f.sql.close();
+});

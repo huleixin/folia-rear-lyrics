@@ -121,7 +121,7 @@ describe('theme native descriptor compatibility',()=>{
         expect(projectThemeWorkshop({...snapshot,workshopRearStage:{...song,songIdentity:{...identity,songKey:'other'}}},300)).toBeNull();
     });
     it('retains four old theme IDs and old Scene Shift/Sweet behavior',()=>{
-        expect(THEME_WORKSHOP_IDS).toEqual(['ext:cloudy.huanjing','ext:zilux.pixel-journey','ext:folium.moonfall','ext:wjk.sweet-lyrics',...ids]);
+        expect(THEME_WORKSHOP_IDS.filter(id=>!['ext:tingyu.cinerama','ext:tingyu.huayu','ext:tingyu.wave-light','ext:tingyu.visualizer-jump','ext:tingyu.zhaixing','ext:tingyu.cocteau-dreams'].includes(id))).toEqual(['ext:cloudy.huanjing','ext:zilux.pixel-journey','ext:folium.moonfall','ext:wjk.sweet-lyrics',...ids]);
         expect(projectThemeWorkshop(themeSnapshot({...scene,target:'rear',scope:'manual',songIdentity:null}),0)?.descriptor.id).toBe(scene.id);
         expect(projectThemeWorkshop(themeSnapshot({...sweet,scope:'manual',songIdentity:null}),0)?.descriptor.id).toBe(sweet.id);
     });
@@ -155,7 +155,7 @@ describe('native-card-only fixed rear receipt',()=>{
         expect(fixedRearReceipt(config)).toBeNull();
     });
     it('retains the four original fixed native-card modes and rejects unknown ones',()=>{
-        expect(FIXED_REAR_MODES).toEqual(['workshop-scene-shift-fixed','workshop-pixel-journey-fixed','workshop-moonfall-fixed','workshop-sweet-lyrics-fixed',...fixedModes,...fixedModes.map(mode=>mode.replace('-fixed','-v2-fixed'))]);
+        expect(FIXED_REAR_MODES.slice(0,12)).toEqual(['workshop-scene-shift-fixed','workshop-pixel-journey-fixed','workshop-moonfall-fixed','workshop-sweet-lyrics-fixed',...fixedModes,...fixedModes.map(mode=>mode.replace('-fixed','-v2-fixed'))]);
         expect(isFixedRearMode('workshop-unknown-fixed')).toBe(false);
     });
 });

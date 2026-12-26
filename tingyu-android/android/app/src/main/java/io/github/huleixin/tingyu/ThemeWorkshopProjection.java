@@ -19,6 +19,7 @@ public final class ThemeWorkshopProjection {
  static final String MAML_127="tingyu-theme-1.2.27-7543e2ccf539-maml", HTML_127="tingyu-theme-1.2.27-7543e2ccf539-html", JS_127="tingyu-theme-1.2.27-2364208bd9cf-js";
  static final String MAML_128="tingyu-theme-1.2.28-5adfccaca8bd-maml", HTML_128="tingyu-theme-1.2.28-5adfccaca8bd-html", JS_128="tingyu-theme-1.2.28-ca1a3f62bf2e-js";
  static final String MAML_129="tingyu-theme-1.2.29-8ca66410523f-maml", HTML_129="tingyu-theme-1.2.29-8ca66410523f-html", JS_129="tingyu-theme-1.2.29-f398ab0ba9fc-js";
+ static final String MAML_133="tingyu-theme-1.2.33-b76a0d44ee1d-maml", HTML_133="tingyu-theme-1.2.33-b76a0d44ee1d-html", JS_133="tingyu-theme-1.2.33-b8e925d502be-js";
  static String exactProfile(String build,String html,String renderer,int protocol,int abi){
   if(protocol!=ThemeRearBuild.PROTOCOL||abi!=ABI)return null;
   if(MAML.equals(build)&&HTML.equals(html)&&JS.equals(renderer))return MAML;
@@ -28,6 +29,7 @@ public final class ThemeWorkshopProjection {
   if(MAML_130.equals(build)&&HTML_130.equals(html)&&JS_130.equals(renderer))return MAML_130;
   if(MAML_131.equals(build)&&HTML_131.equals(html)&&JS_131.equals(renderer))return MAML_131;
   if(exactTheme132Build(build)&&HTML_132.equals(html)&&JS_132.equals(renderer))return MAML_132;
+  if(MAML_133.equals(build)&&HTML_133.equals(html)&&JS_133.equals(renderer))return MAML_133;
   return null;
  }
  static final String MAML_130="tingyu-theme-1.2.30-9dc57dfc6881-maml", HTML_130="tingyu-theme-1.2.30-9dc57dfc6881-html", JS_130="tingyu-theme-1.2.30-9716582c254b-js";
@@ -35,7 +37,7 @@ public final class ThemeWorkshopProjection {
  // Fill only from the real 1.2.32 build receipt. Empty values cannot authorize a profile.
  static final String MAML_132="tingyu-theme-1.2.32-bd3394e8211d-maml", HTML_132="tingyu-theme-1.2.32-bd3394e8211d-html", JS_132="tingyu-theme-1.2.32-f7845c9f80e7-js";
  public static boolean exactTheme132Build(String build){return !MAML_132.isEmpty()&&!HTML_132.isEmpty()&&!JS_132.isEmpty()&&MAML_132.equals(build);}
- static String nativeProfile(String build,int protocol){return protocol==ThemeRearBuild.PROTOCOL&&(MAML.equals(build)||MAML_127.equals(build)||MAML_128.equals(build)||MAML_129.equals(build)||MAML_130.equals(build)||MAML_131.equals(build)||exactTheme132Build(build))?build:null;}
+ static String nativeProfile(String build,int protocol){return protocol==ThemeRearBuild.PROTOCOL&&(MAML.equals(build)||MAML_127.equals(build)||MAML_128.equals(build)||MAML_129.equals(build)||MAML_130.equals(build)||MAML_131.equals(build)||exactTheme132Build(build)||MAML_133.equals(build))?build:null;}
  private static final ThemeWorkshopLease lease=new ThemeWorkshopLease(LEASE_MS);
  private static JSONObject binding;
  private static long fontWindowAt; private static int fontRequests;
@@ -112,15 +114,22 @@ public final class ThemeWorkshopProjection {
   return held;
  }
  private static boolean secondId(String id){return "ext:tingyu.hz52".equals(id)||"ext:tingyu.iron-time".equals(id)||"ext:tingyu.word-tide".equals(id)||"ext:tingyu.vinyl".equals(id);}
- private static boolean genericLive(long now){return exactTheme132Build(MAML_132)&&lease.matchesProfile(MAML_132,now);}
- static boolean genericId(String id){return id!=null&&id.length()<=96&&!allowedId(id)&&id.matches("ext:[a-z][a-z0-9]*(?:[.][a-z][a-z0-9-]*){1,5}");}
- public static synchronized boolean supportedId(Context c,String id){long now=SystemClock.elapsedRealtime();return supported(c)&&((allowedId(id)&&(!secondId(id)||lease.matchesProfile(MAML_129,now)||lease.matchesProfile(MAML_130,now)||lease.matchesProfile(MAML_131,now)||genericLive(now)))||(genericId(id)&&genericLive(now)));}
- public static synchronized boolean supportedVersion(Context c,String id,int version){long now=SystemClock.elapsedRealtime();return version>0&&supportedId(c,id)&&(!secondId(id)||version==1||(version==2&&(lease.matchesProfile(MAML_130,now)||lease.matchesProfile(MAML_131,now)||genericLive(now))));}
+ public static boolean exactTheme133Build(String build){return MAML_133.equals(build);}
+ private static boolean thirdId(String id){return id!=null&&io.github.huleixin.tingyu.workshop.WorkshopThirdBatch.renderer(id)!=null;}
+ private static boolean thirdLive(long now){return lease.matchesProfile(MAML_133,now);}
+ private static boolean genericLive(long now){return exactTheme132Build(MAML_132)&&lease.matchesProfile(MAML_132,now)||thirdLive(now);}
+ static boolean genericId(String id){return id!=null&&id.length()<=96&&!allowedId(id)&&!thirdId(id)&&id.matches("ext:[a-z][a-z0-9]*(?:[.][a-z][a-z0-9-]*){1,5}");}
+ public static synchronized boolean supportedId(Context c,String id){long now=SystemClock.elapsedRealtime();if(thirdId(id))return supported(c)&&thirdLive(now);return supported(c)&&((allowedId(id)&&(!secondId(id)||lease.matchesProfile(MAML_129,now)||lease.matchesProfile(MAML_130,now)||lease.matchesProfile(MAML_131,now)||genericLive(now)))||(genericId(id)&&genericLive(now)));}
+ public static synchronized boolean supportedVersion(Context c,String id,int version){long now=SystemClock.elapsedRealtime();if(thirdId(id))return version==1&&supportedId(c,id);return version>0&&supportedId(c,id)&&(!secondId(id)||version==1||(version==2&&(lease.matchesProfile(MAML_130,now)||lease.matchesProfile(MAML_131,now)||genericLive(now))));}
  /** Called only for signed catalogue entries / already hash-verified local packages. A catalogue
   * without package bytes may announce compatibility, but the actual renderer must match on install. */
  public static boolean acceptsThemePackage(JSONObject m,JSONObject stage){
   if(m==null)return false;
   String id=m.optString("id");
+  if(thirdId(id)){
+   if(m.optInt("schemaVersion")!=2||m.optInt("hostApi")!=2||m.optInt("versionCode")!=1||m.optInt("minAppVersionCode")<610||!"declarative-v2".equals(m.optString("entryType"))||!"pro".equals(m.optString("access"))||!"AGPL-3.0".equals(m.optString("license")))return false;
+   return stage==null||stage.length()==1&&io.github.huleixin.tingyu.workshop.WorkshopThirdBatch.renderer(id).equals(stage.optString("renderer"));
+  }
   if(allowedId(id))return true;
   if(!genericId(id)||m.optInt("schemaVersion")!=1||m.optInt("hostApi")!=1||!"declarative-v1".equals(m.optString("entryType"))||!"pro".equals(m.optString("access"))||m.optInt("minAppVersionCode")<608)return false;
   if(stage==null)return true;

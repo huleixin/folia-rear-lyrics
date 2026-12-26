@@ -1,0 +1,12 @@
+{
+  "folium": 1,
+  "id": "huayu",
+  "name": "话语 Huayu",
+  "version": "1.3.19",
+  "author": "furry-maimai-fork",
+  "description": "Zilux2 的「话语」歌词效果：整首歌是一段聊天记录，气泡逐句发进画面，逐字跟唱、头像、引用、撤回、拆句、会话栏与输入条全部来自上游真实舞台；30 种消息形状、4 种气泡质感、3 种入场/2 种出场、镜头跟随与推近、全部滑杆与头像图片均可调，五语言界面；只使用 Folia 宿主字体并支持主题 wordColors 关键词着色；透明背景主开关常驻设置面板顶部，关掉封面底与舞台底色，透出 Folia 自己的背景。",
+  "client": "client.mjs",
+  "preview": "preview.jpg",
+  "permissions": ["playback.control"],
+  "folia": ">=0.8.0"
+}

@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "huayu",
+  "modVersion": "1.3.19",
+  "digest": "sha256:f405fa3bb0587d03f7b5c0eb7e2423a1756089119ccea1a85a8f4b2d6693ebb4",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-23T13:52:46.122Z",
+  "signature": "bEFl6zckoXNiukvuMX076pZMzOZT/nFcHlL3w8NDMySlbk0O9vGwlf/0QLIkUxYL6Ahnh0h3o07ZbrU1YEdXBA=="
+}

@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "cocteau-dreams",
+  "modVersion": "1.0.2",
+  "digest": "sha256:6fc85f2250b308baf7819d48586d547e7cef7dd492360844c3c1ac746e789df0",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-26T08:12:36.015Z",
+  "signature": "P1xlyTxusMtC7zM2ZGkEECTTkYLgeeEAWw3LoRsjCGDHxIAc5+6OrKXq2ol4sL9B2Fl3Zbp8zt7jMW0Qh1kTAw=="
+}

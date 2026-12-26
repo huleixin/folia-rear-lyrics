@@ -98,7 +98,7 @@ internal val WORKSHOP_SECOND_BATCH_RENDERERS=mapOf(
     "ext:tingyu.iron-time" to "iron-time-canvas-v1",
     "ext:tingyu.word-tide" to "word-tide-canvas-v1",
     "ext:tingyu.vinyl" to "vinyl-canvas-v1")
-private val WORKSHOP_DATA_RENDERERS=WORKSHOP_SECOND_BATCH_RENDERERS+mapOf(WORKSHOP_SCENE_ID to WORKSHOP_SCENE_RENDERER,WORKSHOP_PIXEL_ID to WORKSHOP_PIXEL_RENDERER,WORKSHOP_MOON_ID to WORKSHOP_MOON_RENDERER)
+private val WORKSHOP_DATA_RENDERERS=WORKSHOP_SECOND_BATCH_RENDERERS+WorkshopThirdBatch.renderers+mapOf(WORKSHOP_SCENE_ID to WORKSHOP_SCENE_RENDERER,WORKSHOP_PIXEL_ID to WORKSHOP_PIXEL_RENDERER,WORKSHOP_MOON_ID to WORKSHOP_MOON_RENDERER)
 private fun workshopFileLimits(abi:Int,id:String):Map<String,Int>{
     val basic=mapOf("stage.json" to WORKSHOP_STAGE_LIMIT)
     return if(abi==1||id in WORKSHOP_DATA_RENDERERS)basic else {
@@ -183,13 +183,14 @@ internal class WorkshopPolicy(
         demand(abi in setOf(1,2)&&root.text("entryType")=="declarative-v$abi"&&root.text("entryPath")=="stage.json"&&root.get("reviewed")==true)
         val id=root.text("id",96);demand(WORKSHOP_ID.matches(id))
         if(abi==1)demand(id!=WORKSHOP_SWEET_ID&&id !in WORKSHOP_DATA_RENDERERS,"renderer_id")
-        if(abi==2)demand((id==WORKSHOP_SWEET_ID&&root.text("license")=="MIT")||(id in setOf(WORKSHOP_SCENE_ID,WORKSHOP_PIXEL_ID)&&root.text("license")=="AGPL-3.0")||(id==WORKSHOP_MOON_ID&&root.text("license")=="AGPL-3.0-only")||(id in WORKSHOP_SECOND_BATCH_RENDERERS&&root.text("license")=="AGPL-3.0"),"renderer_id")
+        if(abi==2)demand((id==WORKSHOP_SWEET_ID&&root.text("license")=="MIT")||(id in setOf(WORKSHOP_SCENE_ID,WORKSHOP_PIXEL_ID)&&root.text("license")=="AGPL-3.0")||(id==WORKSHOP_MOON_ID&&root.text("license")=="AGPL-3.0-only")||((id in WORKSHOP_SECOND_BATCH_RENDERERS||id in WorkshopThirdBatch.renderers)&&root.text("license")=="AGPL-3.0"),"renderer_id")
         val ver=root.integer("versionCode");root.text("versionName",48)
         val host=root.integer("hostApi");val min=root.integer("minAppVersionCode");val max=if(root.has("maxAppVersionCode"))root.integer("maxAppVersionCode")else Int.MAX_VALUE
         demand(max>=min)
         val targets=root.strings("targets",setOf("front","rear"))
         root.strings("backends",setOf("web"))
         val access=root.text("access",8);demand(access in setOf("free","pro"))
+        if(id in WorkshopThirdBatch.renderers)demand(abi==2&&host==2&&ver==1&&min>=WorkshopThirdBatch.MIN_HOST&&access=="pro"&&targets==setOf("front","rear"),"third_batch_policy")
         if(id in WORKSHOP_SECOND_BATCH_RENDERERS)demand(abi==2&&host==2&&access=="pro"&&((ver==1&&min>=601)||(ver==2&&min>=602))&&targets==setOf("front","rear"),"preview_policy")
         root.text("name",64);root.text("description",300);root.text("author",100);root.text("license",100);root.text("sourceCommit",128);root.text("changelog",1500)
         val source=try{URI(root.text("sourceUrl",512))}catch(_:Exception){throw WorkshopException("schema")}
@@ -215,6 +216,7 @@ internal class WorkshopPolicy(
             WORKSHOP_SCENE_ID->validateSceneSettings(settings)
             WORKSHOP_MOON_ID->validateMoonSettings(settings)
             in WORKSHOP_SECOND_BATCH_RENDERERS->validateSecondBatchSettings(id,ver,settings)
+            in WorkshopThirdBatch.renderers->WorkshopThirdBatch.validate(id,ver,settings)
             else->throw WorkshopException("renderer_id")
         }
         val ids=HashSet<String>()
@@ -469,7 +471,7 @@ internal class WorkshopPolicy(
                     "bool"->v is Boolean
                     "color"->manifest.abi==2&&v is String&&WORKSHOP_COLOR.matches(v)
                     "enum"->v is String && (0 until s.getJSONArray("values").length()).any{v==s.getJSONArray("values").get(it)}
-                    "number"->v is Number&&v.toDouble().isFinite()&&v.toDouble() in s.number("min")..s.number("max")&&stepAligned(v.toDouble(),s.number("min"),s.number("step"))
+                    "number"->v is Number&&v.toDouble().isFinite()&&v.toDouble() in s.number("min")..(if(manifest.id in WorkshopThirdBatch.renderers)s.getDouble("max")else s.number("max"))&&stepAligned(v.toDouble(),s.number("min"),s.number("step"))
                     else->false
                 }
                 out.put(id,if(ok)v else s.get("default"))

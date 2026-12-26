@@ -7,9 +7,9 @@ import {themeBridge,loadThemeWorkshopFont,type StageDelivery} from './transport'
 import {verifyThemeWorkshopFont,type ThemeWorkshopSelection} from './workshopDescriptor';
 import {createThemeWorkshopFrameDriver} from './workshopFrames';
 
-export function actualWorkshopCanvas(root:HTMLElement,selection:ThemeWorkshopSelection,time?:number):HTMLCanvasElement|null {
-    for(const c of Array.from(root.querySelectorAll<HTMLCanvasElement>('canvas[data-workshop-stage][data-workshop-version]'))){
-        if(c.dataset.workshopStage!==selection.descriptor.id||c.dataset.workshopVersion!==String(selection.descriptor.versionCode)||c.dataset.workshopLine===undefined||c.width<=0||c.height<=0||c.clientWidth<=0||c.clientHeight<=0)continue;
+export function actualWorkshopCanvas(root:HTMLElement,selection:ThemeWorkshopSelection,time?:number):HTMLElement|null {
+    for(const c of Array.from(root.querySelectorAll<HTMLElement>('[data-workshop-stage][data-workshop-version]'))){
+        if(c.dataset.workshopStage!==selection.descriptor.id||c.dataset.workshopVersion!==String(selection.descriptor.versionCode)||c.dataset.workshopLine===undefined||c instanceof HTMLCanvasElement&&(c.width<=0||c.height<=0)||c.clientWidth<=0||c.clientHeight<=0)continue;
         if(time!==undefined&&(!Number.isFinite(Number(c.dataset.workshopLyricTime))||Math.abs(Number(c.dataset.workshopLyricTime)-time)>.01))continue;
         return c;
     }
@@ -44,7 +44,7 @@ export default function ThemeWorkshopRenderer({selection,data,onFailure,...props
         return driver.afterCommit(()=>{
             const el=root.current;if(!el||!valid())return;const c=actualWorkshopCanvas(el,selection),visible=getComputedStyle(el).visibility==='visible';
             if(!c||!visible)return;
-            themeBridge.rendererState({renderedStageId:selection.descriptor.id,renderedTransactionId:data.transactionId,stageMounted:true,layoutStable:true,firstFrame:'web-visible; physical-output-unverified',firstFrameGeometry:{width:c.clientWidth,height:c.clientHeight,canvas:[c.width,c.height],viewport:[innerWidth,innerHeight],dpr:devicePixelRatio},stageId:selection.descriptor.id});
+            themeBridge.rendererState({renderedStageId:selection.descriptor.id,renderedTransactionId:data.transactionId,stageMounted:true,layoutStable:true,firstFrame:'web-visible; physical-output-unverified',firstFrameGeometry:{width:c.clientWidth,height:c.clientHeight,canvas:c instanceof HTMLCanvasElement?[c.width,c.height]:null,viewport:[innerWidth,innerHeight],dpr:devicePixelRatio},stageId:selection.descriptor.id});
             themeBridge.visibleFrame(data.songId,data.transactionId);
             try{(window as any).maml?.putInt('webReady',1);}catch{}
             themeBridge.record('workshop-first-frame',{stageId:selection.descriptor.id,version:selection.descriptor.versionCode,visible:true,physicalVerified:false});

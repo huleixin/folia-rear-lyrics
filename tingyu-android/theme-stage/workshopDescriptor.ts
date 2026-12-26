@@ -1,7 +1,9 @@
 import {isSceneShiftDescriptor,isPixelDescriptor,isMoonfallDescriptor,isSweetDescriptor,isSecondBatchDescriptor,projectWorkshopPreview,projectSongIdentity,sameSongIdentity,type RuntimeDescriptor,type SweetRuntimeDescriptor} from '@tingyu/components/visualizer/workshop/stageContext';
+import {isThirdBatchDescriptor} from '@tingyu/components/visualizer/workshop/stageContext';
+import {THIRD_BATCH_SCHEMAS} from '../shared/workshopThirdBatch.mjs';
 
 export const WORKSHOP_THEME_ABI=1;
-export const THEME_WORKSHOP_IDS=['ext:cloudy.huanjing','ext:zilux.pixel-journey','ext:folium.moonfall','ext:wjk.sweet-lyrics','ext:tingyu.hz52','ext:tingyu.iron-time','ext:tingyu.word-tide','ext:tingyu.vinyl'] as const;
+export const THEME_WORKSHOP_IDS=[...Object.keys(THIRD_BATCH_SCHEMAS),'ext:cloudy.huanjing','ext:zilux.pixel-journey','ext:folium.moonfall','ext:wjk.sweet-lyrics','ext:tingyu.hz52','ext:tingyu.iron-time','ext:tingyu.word-tide','ext:tingyu.vinyl'] as const;
 export interface ThemeWorkshopSelection {descriptor:RuntimeDescriptor; binding:Readonly<{session:string;generation:number;transactionId:string;songId:string;leaseMs:30000}>; key:string;expiresAt:number;}
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown,max:number):v is string=>typeof v==='string'&&v.length>0&&v.length<=max;
@@ -23,7 +25,7 @@ export function projectThemeWorkshop(s:unknown,now=performance.now()):ThemeWorks
     if(Object.keys(raw).some(k=>!common.has(k))||raw.target!=='rear'||(raw.scope!=='song'&&raw.scope!=='manual'))return null;
     const projected=projectWorkshopPreview(raw,'rear');if(!projected)return null;
     const generic=projected.stage.renderer==='lyrics-scene-v1';
-    if(!generic&&!isSceneShiftDescriptor(projected)&&!isPixelDescriptor(projected)&&!isMoonfallDescriptor(projected)&&!isSweetDescriptor(projected)&&!isSecondBatchDescriptor(projected))return null;
+    if(!generic&&!isThirdBatchDescriptor(projected)&&!isSceneShiftDescriptor(projected)&&!isPixelDescriptor(projected)&&!isMoonfallDescriptor(projected)&&!isSweetDescriptor(projected)&&!isSecondBatchDescriptor(projected))return null;
     // Generic stage is accepted only after the shared projectWorkshopPreview validator;
     // ordinary legacy geometry is not a theme renderer, and metadata cannot widen it.
     if(!(generic?exactTree(raw.stage,projected.stage):exactScalars(raw.stage,projected.stage))||!exactScalars(raw.settings,projected.settings))return null;

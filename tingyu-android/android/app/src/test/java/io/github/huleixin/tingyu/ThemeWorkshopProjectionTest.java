@@ -3,6 +3,16 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 import org.json.JSONObject;
 public class ThemeWorkshopProjectionTest {
+ @Test public void thirdBatchNeedsMatchingCompiledManifestAndExact133Receipt()throws Exception{
+  assertTrue(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_133,ThemeWorkshopProjection.HTML_133,ThemeWorkshopProjection.JS_133,2,1));
+  assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_133,ThemeWorkshopProjection.HTML_132,ThemeWorkshopProjection.JS_133,2,1));
+  JSONObject m=new JSONObject().put("id","ext:tingyu.cinerama").put("schemaVersion",2).put("hostApi",2).put("entryType","declarative-v2").put("versionCode",1).put("minAppVersionCode",610).put("access","pro").put("license","AGPL-3.0");
+  assertTrue(ThemeWorkshopProjection.acceptsThemePackage(m,new JSONObject().put("renderer","cinerama-dom-v1")));
+  assertFalse(ThemeWorkshopProjection.acceptsThemePackage(m,new JSONObject().put("renderer","lyrics-geometry-v1")));
+  assertFalse(ThemeWorkshopProjection.acceptsThemePackage(new JSONObject(m.toString()).put("minAppVersionCode",609),null));
+  assertFalse(ThemeWorkshopProjection.acceptsThemePackage(new JSONObject(m.toString()).put("versionCode",2),null));
+  assertFalse(ThemeWorkshopProjection.genericId("ext:tingyu.cinerama"));
+ }
  @Test public void exactBuildTripletAndAbiOnly(){
   String m=ThemeWorkshopProjection.MAML,h=ThemeWorkshopProjection.HTML,j=ThemeWorkshopProjection.JS;
   assertTrue(ThemeWorkshopProjection.exactReceipt(m,h,j,2,1));

@@ -1,0 +1,561 @@
+diff --git a/ck/Zilux2/web/src/ui/huayu.ts b/ck/port-build/huayu-work/web/src/ui/huayu.ts
+index cfc3154..4a6a44f 100644
+--- a/ck/Zilux2/web/src/ui/huayu.ts
++++ b/ck/port-build/huayu-work/web/src/ui/huayu.ts
+@@ -36,15 +36,21 @@ import {
+   type HuayuSideMode,
+ } from './huayuSettings';
+ import { drawMessageMotif, lineMotifs } from './huayuMessageMotifs';
+-import { coverColorsOfUrl } from './coverColors';
+-import { onPlayer, playAt, playerState } from './player';
++// Folia 移植：播放器 / 封面取色 / 在线封面改走构建副本里的适配层，不碰 Zilux2 的宿主桥。
++import { coverColorsOfUrl, onPlayer, onlineArtwork, playAt, playerState } from './huayuFoliaAdapter';
+ import type { OnlineTrack } from '../online/types';
+-import { onlineArtwork } from '../online/artwork';
+ import type { LumiereMode, LumiereSongInput } from './lyricStage';
+ import type { StageTheme as Theme } from './lyricStage';
+ import { lyricFontStack } from './lyricFont';
+ 
+-type SongLine = LumiereSongInput['lines'][number];
++/** Folia：主题 wordColors 换算出的关键词区间（UTF-16 偏移，相对 line.text），可选。 */
++interface KeywordRange {
++  startOffset: number;
++  endOffset: number;
++  color: string;
++}
++
++type SongLine = LumiereSongInput['lines'][number] & { keywordRanges?: KeywordRange[] };
+ type Site = 'left' | 'right';
+ 
+ export interface HuayuStage {
+@@ -54,6 +60,8 @@ export interface HuayuStage {
+   setTheme(theme: Theme): void;
+   activate(): void;
+   deactivate(): void;
++  /** Folia：手动驱动模式（manual: true）下由宿主每帧调用，传入自己的单调时钟毫秒。 */
++  render(now?: number): void;
+   dispose(): void;
+ }
+ 
+@@ -136,6 +144,8 @@ interface Glyph {
+   width: number;
+   startMs: number;
+   endMs: number;
++  /** Folia 关键词色：存在时这个字形用宿主的颜色画正文（热色 / 辉光取其提亮色）。 */
++  color?: string;
+ }
+ 
+ interface LaidRow {
+@@ -255,11 +265,19 @@ export interface HuayuStageOptions {
+   /** 设置面板预览用：不跟播放器走，直接读这个时钟（毫秒）。 */
+   clock?: () => number;
+   settings?: typeof huayuSettings;
++  /** Folia：界面文案替换（传入中文原文，返回当前语言的文字）；不传时保持上游中文。 */
++  text?: (text: string) => string;
++  /** Folia：不自己起 requestAnimationFrame，由宿主用 render(now) 驱动（暂停 / 静态预览可完全控住）。 */
++  manual?: boolean;
++  /** Folia：点左上角「待播」标题收起会话栏时回调（宿主没法在这里写 Folia 设置，交给客户端处理）。 */
++  onHideContacts?: () => void;
+ }
+ 
+ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+   const externalClock = options.clock ?? null;
+   const config = options.settings ?? huayuSettings;
++  const T = options.text ?? ((text: string): string => text);
++  const manual = options.manual === true;
+   const root = document.createElement('div');
+   root.className = 'lyrics-stage is-huayu';
+ 
+@@ -285,7 +303,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+   input.spellcheck = false;
+   input.autocomplete = 'off';
+   input.setAttribute('autocapitalize', 'off');
+-  input.setAttribute('aria-label', '话语输入');
++  input.setAttribute('aria-label', T('话语输入'));
+   root.append(input);
+   let inputFocused = false;
+   let inputValue = '';
+@@ -319,6 +337,10 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+   /** 「随曲」配色：从当前封面抽出来的主色；取不到就退回主题色。 */
+   let coverAccent: string | null = null;
+   let coverAccentKey = '';
++  /** Folia：同一首歌的封面地址可能后到，用令牌挡掉旧封面的迟到取色结果。 */
++  let coverAccentToken = 0;
++  /** Folia：只在「随曲」气泡外观确实需要时才取封面色（预设质感不发这次采样请求）。 */
++  let coverAccentRequested = '';
+   let palette: Palette = buildPalette(null);
+   let raf = 0;
+   let teardownTimer = 0;
+@@ -503,12 +525,85 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+ 
+   const fontOf = (size: number, weight = 600): string => `${weight} ${size}px ${fontFamily}`;
+ 
++  /** 这一行上 Folia 关键词配色的区间（UTF-16 偏移，相对 line.text）；不合法的条目直接丢掉。 */
++  const keywordRangesOf = (line: SongLine): KeywordRange[] => {
++    const raw = Array.isArray(line.keywordRanges) ? line.keywordRanges : [];
++    const textLength = line.text.length;
++    const ranges: KeywordRange[] = [];
++    for (const range of raw) {
++      if (!range || !Number.isFinite(range.startOffset) || !Number.isFinite(range.endOffset) || typeof range.color !== 'string') continue;
++      const start = Math.max(0, Math.min(textLength, Math.round(range.startOffset)));
++      const end = Math.max(start, Math.min(textLength, Math.round(range.endOffset)));
++      if (end > start) ranges.push({ startOffset: start, endOffset: end, color: range.color });
++    }
++    return ranges.sort((a, b) => a.startOffset - b.startOffset || a.endOffset - b.endOffset);
++  };
++
++  /** 某个原文偏移落在哪条关键词区间里（区间不重叠，按起点排序）。 */
++  const keywordColorAt = (ranges: KeywordRange[], offset: number): string | undefined => {
++    for (const range of ranges) {
++      if (offset >= range.startOffset && offset < range.endOffset) return range.color;
++      if (range.startOffset > offset) break;
++    }
++    return undefined;
++  };
++
++  /**
++   * 把一段连续文字按关键词区间边界切成若干 glyph。
++   * rawFrom 是这段文字在原句 line.text 里的起始 UTF-16 偏移（找不到时为 -1，此时不着色）。
++   * 每段的时间按字符长度在 [startMs, endMs] 内线性插值，逐字跟唱的节奏与整词一致。
++   */
++  const splitGlyphsByKeywords = (
++    text: string,
++    rawFrom: number,
++    startMs: number,
++    endMs: number,
++    ranges: KeywordRange[],
++  ): Glyph[] => {
++    const length = text.length;
++    if (length === 0) return [];
++    const offsets = new Set<number>([0, length]);
++    if (rawFrom >= 0 && ranges.length > 0) {
++      for (const range of ranges) {
++        for (const point of [range.startOffset, range.endOffset]) {
++          const local = point - rawFrom;
++          if (local > 0 && local < length) offsets.add(local);
++        }
++      }
++    }
++    const cuts = [...offsets].sort((a, b) => a - b);
++    const span = Math.max(1, endMs - startMs);
++    const glyphs: Glyph[] = [];
++    for (let index = 0; index < cuts.length - 1; index += 1) {
++      const from = cuts[index]!;
++      const to = cuts[index + 1]!;
++      if (to <= from) continue;
++      const color = rawFrom >= 0 ? keywordColorAt(ranges, rawFrom + from) : undefined;
++      glyphs.push({
++        text: text.slice(from, to),
++        width: 0,
++        startMs: startMs + (span * from) / length,
++        endMs: startMs + (span * to) / length,
++        ...(color ? { color } : {}),
++      });
++    }
++    return glyphs;
++  };
++
+   const glyphsOf = (line: SongLine): Glyph[] => {
+     if (!ctx) return [];
++    const ranges = keywordRangesOf(line);
++    const start = line.timeMs;
++    const end = start + Math.max(400, line.durationMs);
+     if (line.words.length === 0) {
+-      const start = line.timeMs;
+-      const end = start + Math.max(400, line.durationMs);
+-      return [{ text: line.text, width: ctx.measureText(line.text).width, startMs: start, endMs: end }];
++      // 没有逐词时间：整行默认一个 glyph；有关键词色时仍按区间边界切开，绝不把只命中一部分的整句染掉。
++      if (ranges.length === 0) {
++        return [{ text: line.text, width: ctx.measureText(line.text).width, startMs: start, endMs: end }];
++      }
++      return splitGlyphsByKeywords(line.text, 0, start, end, ranges).map((glyph) => ({
++        ...glyph,
++        width: ctx!.measureText(glyph.text).width,
++      }));
+     }
+     // QRC 会在中文字之间也打 spaceBefore，那是分词标记不是排版空格；
+     // 也有的源把英文一个词一条、spaceBefore 只标在词首。规则：
+@@ -516,6 +611,8 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+     const cjkChar = /[぀-ヿ㐀-䶿一-鿿가-힯！-｠]/;
+     const glyphs: Glyph[] = [];
+     let previousRaw = '';
++    // 按顺序在原文里找每个词的起始偏移；找不到（源文本与词表不一致）就不给这个词着色，不影响排版。
++    let rawCursor = 0;
+     for (const word of line.words) {
+       if (word.text.length === 0) continue;
+       const needSpace = word.spaceBefore === true
+@@ -525,15 +622,20 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+       previousRaw = word.text;
+       if (needSpace) {
+         // 空格单独占一个字形，宽度自己定死。交给字体去排的话，主题换成中文字体后
+-        // 它的半角空格是 0.5 个字宽，英文词距会被撑成中文标点那么宽。
++        // 它的半角空格是 0.5 个字宽，英文词距会被撑成中文标点那么宽。关键词不染这个合成空格。
+         glyphs.push({ text: ' ', width: bodySize * 0.26, startMs: word.startMs, endMs: word.startMs + 1 });
+       }
+-      glyphs.push({
+-        text: word.text,
+-        width: 0,
+-        startMs: word.startMs,
+-        endMs: Math.max(word.endMs, word.startMs + 1),
+-      });
++      let rawStart = line.text.indexOf(word.text, rawCursor);
++      if (rawStart < 0) rawStart = line.text.indexOf(word.text);
++      if (rawStart >= 0) rawCursor = rawStart + word.text.length;
++      const wordStart = word.startMs;
++      const wordEnd = Math.max(word.endMs, word.startMs + 1);
++      if (rawStart < 0 || ranges.length === 0) {
++        glyphs.push({ text: word.text, width: 0, startMs: wordStart, endMs: wordEnd });
++      } else {
++        // 长词里可能只有几个字命中关键词：按 range 边界切开，每个 piece 自带 color 与插值时间。
++        glyphs.push(...splitGlyphsByKeywords(word.text, rawStart, wordStart, wordEnd, ranges));
++      }
+     }
+     return glyphs;
+   };
+@@ -548,6 +650,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+       width: ctx!.measureText(char).width,
+       startMs: glyph.startMs,
+       endMs: glyph.endMs,
++      ...(glyph.color ? { color: glyph.color } : {}),
+     }));
+   };
+ 
+@@ -643,7 +746,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+   ): void => {
+     if (!ctx) return;
+     const size = Math.round(bodySize * 0.78);
+-    const text = site === 'right' ? '你撤回了一条消息' : '对方撤回了一条消息';
++    const text = site === 'right' ? T('你撤回了一条消息') : T('对方撤回了一条消息');
+     ctx.save();
+     ctx.font = fontOf(size, 500);
+     const textW = ctx.measureText(text).width;
+@@ -808,6 +911,8 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+     lineIndex = -1;
+     typingAlpha = 0;
+     layerAlpha = 0;
++    // Folia：关键词切分 / 换歌后每行高度可能不同；连同长卷累计高度缓存一起作废。
++    spanKey = '';
+     // 换歌等于换一张画布，镜头直接落位，不要从上一首的位置慢慢飘过来。
+     camSnap = true;
+   };
+@@ -1093,8 +1198,12 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+     const unlit = cfg.unlitOpacity;
+     const body = bodyColor(shape);
+     const hot = hotColor(shape);
++    /** 关键词字形：正文用宿主给的色；正在唱 / 高光时在它基础上向白色提亮，辉光也用这个提亮色。 */
++    const hotOf = (color: string | undefined): string => (color ? blendColor(color, '#ffffff', 0.42) : hot);
+     let cursor = x;
+     for (const glyph of row.glyphs) {
++      const glyphBody = glyph.color || body;
++      const glyphHot = hotOf(glyph.color);
+       // 每个字三段连续过渡：未唱（压暗）→ 正在唱（强调色 + 轻微抬升 + 辉光）→ 已唱（本色）。
+       // ramp 跟着这个字自己的演唱时长走，快歌也不会「啪」地一跳。
+       const span = Math.max(60, glyph.endMs - glyph.startMs);
+@@ -1112,14 +1221,14 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+         ctx.translate(cx, y - lift);
+         ctx.scale(pop, pop);
+         ctx.translate(-cx, -y);
+-        ctx.fillStyle = blendColor(body, hot, heat);
++        ctx.fillStyle = blendColor(glyphBody, glyphHot, heat);
+         ctx.globalAlpha = alpha * lerp(unlit, 1, level);
+-        ctx.shadowColor = hot;
++        ctx.shadowColor = glyphHot;
+         ctx.shadowBlur = heat * bodySize * 0.62 * cfg.glow;
+         ctx.fillText(glyph.text, cursor, y);
+         ctx.restore();
+       } else {
+-        ctx.fillStyle = body;
++        ctx.fillStyle = glyphBody;
+         ctx.globalAlpha = alpha * lerp(unlit, 1, level);
+         ctx.shadowBlur = 0;
+         ctx.fillText(glyph.text, cursor, y);
+@@ -1639,7 +1748,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+      pieceOwner 记住每个分段来自原第几行，buildSides 据此让同源分段共用一侧，
+      否则一句歌词会被切成「我一句、你一句」，看着像两个人在念同一句。 */
+ 
+-  type HuayuLine = NonNullable<LumiereSongInput>['lines'][number];
++  type HuayuLine = SongLine;
+   /** 拆句抽签：这一行要不要切开，按歌+行号定死，同一首歌每次进来切的是同样几句。 */
+   const splitDraw = (trackKey: string, index: number): number =>
+     spread32(hash32(`${trackKey}|split`) + Math.imul(index, 0x9e3779b1)) / 4294967296;
+@@ -1654,6 +1763,52 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+     return `${cfg.splitWords}|${Math.round(cfg.splitChars)}|${Math.round(cfg.splitChance * 100)}`;
+   };
+ 
++  /**
++   * 拆句后把原句的关键词区间搬到每个分段上：按词在原文里的顺序位置，算出分段每个字符对应的
++   * 原文 UTF-16 偏移（词表与原文对不上 / 合成空格记 -1），再取该偏移命中的关键词颜色，
++   * 合并相邻同色字为相对分段文本的区间。关键词跨拆句边界时，两边各自保留属于自己那部分。
++   */
++  const pieceKeywordRanges = (line: SongLine, bucket: HuayuWord[]): KeywordRange[] => {
++    const rawRanges = Array.isArray(line.keywordRanges) ? line.keywordRanges : [];
++    if (rawRanges.length === 0) return [];
++    let rawCursor = 0;
++    let piece = '';
++    const sourceOf: number[] = [];
++    for (const word of bucket) {
++      let at = line.text.indexOf(word.text, rawCursor);
++      if (at < 0) at = line.text.indexOf(word.text);
++      if (at >= 0) rawCursor = at + word.text.length;
++      if (word.spaceBefore) {
++        piece += ' ';
++        sourceOf.push(-1);
++      }
++      piece += word.text;
++      for (let i = 0; i < word.text.length; i += 1) sourceOf.push(at >= 0 ? at + i : -1);
++    }
++    const trimmed = piece.trim();
++    if (trimmed.length === 0) return [];
++    const lead = piece.length - piece.replace(/^\s+/, '').length;
++    const colored: Array<string | undefined> = [];
++    for (let i = 0; i < trimmed.length; i += 1) {
++      const source = sourceOf[lead + i];
++      colored.push(source === undefined || source < 0 ? undefined : keywordColorAt(rawRanges, source));
++    }
++    const ranges: KeywordRange[] = [];
++    let index = 0;
++    while (index < colored.length) {
++      const color = colored[index];
++      if (!color) {
++        index += 1;
++        continue;
++      }
++      let end = index + 1;
++      while (end < colored.length && colored[end] === color) end += 1;
++      ranges.push({ startOffset: index, endOffset: end, color });
++      index = end;
++    }
++    return ranges;
++  };
++
+   const splitSong = (input: LumiereSongInput | null): LumiereSongInput | null => {
+     const cfg = config();
+     pieceOwner = [];
+@@ -1665,7 +1820,8 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+     const limit = Math.max(4, Math.round(cfg.splitChars));
+     const offset = input.lyricOffsetMs;
+     const lines: HuayuLine[] = [];
+-    input.lines.forEach((line, lineIndex) => {
++    input.lines.forEach((rawLine, lineIndex) => {
++      const line = rawLine as SongLine;
+       const chars = Array.from(line.text).filter((char) => !/\s/.test(char)).length;
+       // 本来就够短、没有逐词时间、或者这次抽签没抽中（概率拆句）的句子不拆。
+       const drawn = splitDraw(input.trackKey ?? '', lineIndex) < clamp01(cfg.splitChance);
+@@ -1681,13 +1837,16 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+         if (bucket.length === 0) return;
+         const head = bucket[0]!;
+         const tail = bucket[bucket.length - 1]!;
++        const text = bucket.map((word) => (word.spaceBefore ? ' ' : '') + word.text).join('').trim();
++        const ranges = pieceKeywordRanges(line, bucket);
+         lines.push({
+           timeMs: Math.max(0, head.startMs - offset),
+           durationMs: Math.max(600, tail.endMs - head.startMs),
+-          text: bucket.map((word) => (word.spaceBefore ? ' ' : '') + word.text).join('').trim(),
++          text,
+           // 译文只挂第一段，否则一句歌词的译文会在每个分段里重复一遍。
+           translation: firstPiece ? line.translation : '',
+           words: bucket,
++          ...(ranges.length > 0 ? { keywordRanges: ranges } : {}),
+         });
+         pieceOwner.push(lineIndex);
+         firstPiece = false;
+@@ -1839,6 +1998,14 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+   const paintRail = (alpha: number, dt: number): void => {
+     if (!ctx) return;
+     railRows = [];
++    // Folia：运行中关掉「待播列表」时 railW 立刻归零，而 railAlpha 还在沿淡出曲线下降；
++    // 上游这时仍会拿 railW - padXr * .8 的负宽度去 roundRect，arcTo 抛 IndexSizeError 并把整帧
++    // 判成 failed（舞台直接隐藏）。宽度为 0 就不再画，并让淡出状态直接归零，重新打开时再淡入。
++    if (railW <= 0) {
++      railAlpha = 0;
++      railYReady = false;
++      return;
++    }
+     syncRailQueue();
+     const wantShow = railW > 0 && railQueue.length > 0;
+     // 出现/收起是同一条曲线的两个方向，改开关或拖宽度都不跳。
+@@ -1880,7 +2047,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+ 
+     ctx.font = fontOf(Math.round(railUnit * 0.72), 700);
+     ctx.fillStyle = withAlpha(palette.leftMuted, 0.95);
+-    ctx.fillText('待播', padXr, divider * 0.52);
++    ctx.fillText(T('待播'), padXr, divider * 0.52);
+ 
+     // 列表本体裁进可视区：上下溢出部分不画，也不吃掉点击。
+     ctx.save();
+@@ -1961,7 +2128,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+       const showMeta = textRight - textX >= railUnit * 8.4;
+       const timeW = showMeta ? railUnit * 3.2 : 0;
+       const room = Math.max(railUnit * 1.6, textRight - textX - timeW);
+-      const artistName = track.artist?.trim() || track.title?.trim() || '未知歌手';
++      const artistName = track.artist?.trim() || track.title?.trim() || T('未知歌手');
+       ctx.font = fontOf(Math.round(railUnit * 0.98), hot ? 700 : 600);
+       ctx.fillStyle = hot ? palette.leftText : withAlpha(palette.leftText, 0.74);
+       ctx.fillText(fitText(artistName, room), textX, cy - railUnit * 0.5);
+@@ -1975,10 +2142,13 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+         ctx.textAlign = 'right';
+         ctx.font = fontOf(Math.max(10, Math.round(railUnit * 0.64)), 500);
+         ctx.fillStyle = withAlpha(palette.leftMuted, 0.66);
+-        ctx.fillText(clockText(track.durationMs), textRight, cy - railUnit * 0.54);
++        // Folia 的队列歌曲 DTO 没有时长：拿不到就不画这一小列，避免出现 "NaN:NaN"。
++        if (typeof track.durationMs === 'number' && track.durationMs > 0) {
++          ctx.fillText(clockText(track.durationMs), textRight, cy - railUnit * 0.54);
++        }
+         if (hot) {
+           ctx.fillStyle = withAlpha(accent, 0.8);
+-          ctx.fillText('播放中', textRight, cy + railUnit * 0.64);
++          ctx.fillText(T('播放中'), textRight, cy + railUnit * 0.64);
+         }
+         ctx.textAlign = 'left';
+       }
+@@ -2044,7 +2214,8 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+       // 点标题那一行＝收起待播栏（和设置里的「待播列表」是同一个开关），
+       // 收起来之后这块宽度直接还给画面；想再打开去效果设置里勾回来。
+       if (y < Math.max(36, bodySize * 2.8) * 0.72) {
+-        if(!options.settings)saveHuayuSettings({ ...config(), showContacts: false });
++        if (options.onHideContacts) options.onHideContacts();
++        else if(!options.settings)saveHuayuSettings({ ...config(), showContacts: false });
+         return;
+       }
+       for (const row of railRows) {
+@@ -2154,7 +2325,8 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+       translation: '',
+       words: [],
+     };
+-    locals.push({ seq: ++localSeq, atIndex, line, layout, bornAt: performance.now(), top: 0, grow: 0, dying: false });
++    // Folia 手动驱动时舞台的 now 是宿主给的单调时钟（暂停会停）；手动消息的出生时刻也取同一时钟。
++    locals.push({ seq: ++localSeq, atIndex, line, layout, bornAt: lastFrameAt || performance.now(), top: 0, grow: 0, dying: false });
+     input.value = '';
+     inputValue = '';
+   };
+@@ -2309,7 +2481,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+     if (placeholderIn > 0.01) {
+       ctx.globalAlpha = placeholderIn;
+       ctx.fillStyle = withAlpha(palette.leftMuted, 0.72);
+-      ctx.fillText('发消息…', textX, midY, textMax);
++      ctx.fillText(T('发消息…'), textX, midY, textMax);
+       ctx.globalAlpha = alpha;
+     }
+     let caretX = textX;
+@@ -2399,11 +2571,11 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+     c.fill();
+     c.fillStyle = '#2b2530';
+     c.font = fontOf(Math.max(11, bodySize * .78));
+-    c.fillText(song?.title || '话语', sideMargin + bodySize * .65, centerY, viewWidth * .48);
++    c.fillText(song?.title || T('话语'), sideMargin + bodySize * .65, centerY, viewWidth * .48);
+     c.textAlign = 'right';
+     c.fillStyle = 'rgb(43 37 48 / 0.55)';
+     c.font = fontOf(Math.max(10, bodySize * .58), 500);
+-    c.fillText(`${index + 1} / ${song?.lines.length ?? 0} 条`, Math.max(80, contentRight), centerY);
++    c.fillText(`${index + 1} / ${song?.lines.length ?? 0} ${T('条')}`, Math.max(80, contentRight), centerY);
+     c.textAlign = 'left';
+     c.fillStyle = accent;
+     c.fillRect(0, divider - 2, viewWidth * clamp01(time / Math.max(1, song?.durationMs || 1)), 2);
+@@ -2412,9 +2584,9 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+     c.clip();
+   }
+ 
+-  const renderFrame = (): void => {
++  const renderFrame = (at?: number): void => {
+     if (!active || disposed) return;
+-    const now = performance.now();
++    const now = typeof at === 'number' && Number.isFinite(at) ? at : performance.now();
+     const dt = lastFrameAt > 0 ? Math.min(0.1, Math.max(0, (now - lastFrameAt) / 1000)) : 1 / 60;
+     lastFrameAt = now;
+     const raw = externalClock ? externalClock() : anchorMs + (playing ? now - anchorAt : 0);
+@@ -2437,6 +2609,8 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+ 
+         // 整层淡入：切歌 / 跳播 / 刚进页面都从 0 起，避免上一首的句子闪一帧。
+         const cfg = config();
++        // Folia：切到「随曲」气泡外观时才需要封面主色；预设质感不额外请求（已在请求中的不重复）。
++        maybeLoadCoverAccent(song, songKey);
+         // 皮肤：auto 时按歌名抽一套，同一首歌每次进来都是同一套外观。
+         if (cfg.randomShapes && (cfg !== sequenceSettings || songKey !== sequenceSong)) {
+           sequenceSettings = cfg;
+@@ -2673,12 +2847,13 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+       root.classList.add('is-failed');
+     }
+ 
+-    raf = window.requestAnimationFrame(renderFrame);
++    if (!manual) raf = window.requestAnimationFrame(renderFrame);
+   };
+ 
+   /** 取当前封面的主色当「随曲」配色；换歌后旧请求回来不认账。 */
+   function loadCoverAccent(input: LumiereSongInput | null, key: string): void {
+     coverAccentKey = key;
++    const token = ++coverAccentToken;
+     const url = input?.coverUrl ?? null;
+     if (!url) {
+       if (coverAccent) {
+@@ -2688,7 +2863,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+       return;
+     }
+     void coverColorsOfUrl(url).then((colors) => {
+-      if (coverAccentKey !== key) return;
++      if (coverAccentKey !== key || token !== coverAccentToken) return;
+       const next = colors?.dominant ?? null;
+       if (next === coverAccent) return;
+       coverAccent = next;
+@@ -2696,6 +2871,15 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+     });
+   }
+ 
++  /** Folia：懒加载封面主色。预设气泡质感不需要它；切到 auto 时下一帧会补取，同一封面只取一次。 */
++  function maybeLoadCoverAccent(input: LumiereSongInput | null, key: string): void {
++    if (config().bubbleStyle !== 'auto') return;
++    const requestKey = `${key}|${input?.coverUrl ?? ''}`;
++    if (coverAccentRequested === requestKey) return;
++    coverAccentRequested = requestKey;
++    loadCoverAccent(input, key);
++  }
++
+   /* ── 对外接口 ─────────────────────────────────────────────── */
+ 
+   return {
+@@ -2707,6 +2891,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+ 
+     setSong(input: LumiereSongInput | null): void {
+       const nextKey = songSignature(input);
++      const previousCover = rawSong?.coverUrl ?? '';
+       rawSong = input;
+       splitKey = splitKeyOf();
+       song = splitSong(input);
+@@ -2714,12 +2899,16 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+         // 同一首歌、只是拆词设置变了：句子变了但气泡位置不必重来。
+         sides = buildSides(song);
+         layoutCache.clear();
++        // Folia：关键词着色 / 封面变化也走这条分支，字形切分可能改变换行与高度，累计高度缓存同样要重算。
++        spanKey = '';
++        // Folia：封面地址可能比歌晚到；同一首歌换了封面也要重新抽「随曲」主色。
++        if ((input?.coverUrl ?? '') !== previousCover) maybeLoadCoverAccent(input, nextKey);
+         return;
+       }
+       songKey = nextKey;
+       sides = buildSides(song);
+       layoutCache.clear();
+-      loadCoverAccent(input, nextKey);
++      maybeLoadCoverAccent(input, nextKey);
+       resetStream();
+       root.classList.toggle('is-content', (song?.lines.length ?? 0) > 0);
+       if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+@@ -2738,6 +2927,11 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+       for (const entry of entries) entry.layout = layoutOf(entry.index);
+     },
+ 
++    render(now?: number): void {
++      if (disposed || !active) return;
++      renderFrame(now);
++    },
++
+     activate(): void {
+       if (disposed) return;
+       if (teardownTimer) {
+@@ -2752,7 +2946,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
+       syncPlayer();
+       resetStream();
+       lastFrameAt = 0;
+-      if (!raf) raf = window.requestAnimationFrame(renderFrame);
++      if (!manual && !raf) raf = window.requestAnimationFrame(renderFrame);
+     },
+ 
+     deactivate(): void {

@@ -1,0 +1,11 @@
+{
+  "folium": 1,
+  "id": "zhaixing",
+  "name": "摘星 Stargazing",
+  "version": "1.0.0",
+  "author": "furry-maimai-fork",
+  "description": "Zilux2 的「摘星」银河歌词效果：银心星尘沿旋臂聚成歌词，可调银河配色、倾角、转速、亮度、飞行与成字时长、歌词大小、重点词与下一句；只优先使用 Folia 宿主字体，接入 Folia 主题关键词着色与封面色，透明背景开关常驻设置面板顶部，露出 Folia 自己的背景。界面支持五种语言。",
+  "client": "client.mjs",
+  "preview": "preview.jpg",
+  "folia": ">=0.8.0"
+}

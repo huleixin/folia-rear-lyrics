@@ -1,0 +1,35 @@
+# 舞台工坊第三批：六套原版固定渲染适配
+
+本批已授权实现巨幕、话语、动感波光、跳一跳、摘星和 Cocteau Dreams。用户后续提出烟雨江南和暗房显影并要求直接移植；其来源 `furry-maimai-fork/lizi-mods` 明示上游未声明许可证，尚未取得可用于复制和分发的授权，因此这两套没有复制或伪装为已接入，也没有用独立仿写替代直接移植要求。
+
+## 契约与原版来源
+
+六套资源使用独立 ID，版本为 1.0.0 (1)，要求手机版 host 610+。158 项有限设置来自所审查原版的 schema；远程包始终只有 `manifest.json` 与 `stage.json`。固定渲染器随 APK 和匹配主题内置，不动态安装代码，不提供上游命令、文件授权、存储或播放器写接口。话语的任意头像 URL、头像文本输入没有进入远程协议，shapePool 使用固定审核值。
+
+| ID | 原版版本 | 上游许可 |
+| --- | --- | --- |
+| ext:tingyu.cinerama | 1.0.1 | AGPL-3.0 |
+| ext:tingyu.huayu | 1.3.19 | AGPL-3.0-only |
+| ext:tingyu.wave-light | 1.6.0 | MIT |
+| ext:tingyu.visualizer-jump | 1.3.0 | AGPL-3.0 |
+| ext:tingyu.zhaixing | 1.0.0 | AGPL-3.0-only，Three.js MIT |
+| ext:tingyu.cocteau-dreams | 1.0.2 | MIT |
+
+精确上游地址、提交和市场快照固定在 `shared/workshopThirdBatch.mjs`。审查的原始源码和许可位于 `third_party/workshop-third-batch/<slug>/original`，额外的 Zilux2 摘星依赖固定于 v1.3.18 的 `80a23c4b3fe0e8659d929dded66a35d7c9789018`，在 `upstream-supplement` 中保留。巨幕和跳一跳的 AGPL 许可证分别从各自原始 CNB 提交根目录取得。
+
+## 宿主适配
+
+`dev/build/buildWorkshopThirdBatchEngines.mjs` 首先从提供的 TypeScript 源码重建话语和摘星，再把六套本地 ESM 源码编成每次挂载独立的闭包工厂。主屏、预览、Shizuku 背屏与 LSP 固定默认渲染器不共享播放器或字体全局状态。字体、字重、歌词、时间和真实音频只取自宿主。未提供音频时不生成替代节拍；未携带演示歌曲、歌词、预览图、字体或外部素材。
+
+动感波光原生 rAF、CSS 入场动画和定时统计统一接入宿主时钟；暂停停帧，隐藏停止调度。Canvas 延迟 resize 清空位图时只补绘一次。话语补充深色背景下线条歌词的对比度。正背屏参数仍使用既有独立存储，背屏内容使用相机/时钟安全区域。原版的任意图片选择、点播待播列表、输入聊天消息和导出命令没有获得新的本机能力。
+
+## 构建与验证
+
+1. `node dev/build/buildWorkshopThirdBatchEngines.mjs` 重建全部静态渲染代码。
+2. `npx vite build --config dev/build/viteWorkshopThirdBatch.config.ts` 构建隔离的真实渲染入口；输出至本机任务目录。
+3. 用本地静态服务器在 127.0.0.1:4183 提供构建目录，运行 `node dev/build/verifyWorkshopThirdBatch.mjs <证据目录>`。仅使用静默合成排版文本，禁止外网请求。逐套检查手机竖屏、背屏和缩略图、正反向 seek、暂停像素稳定和禁用后停止渲染，并输出真正截图与 320×200 WebP。
+4. `node dev/build/buildWorkshopThirdBatch.mjs --source-commit <不可变渲染提交> --preview-dir <实际预览目录> --out <产物目录>` 构建确定性数据包与哈希回执。`--fixture` 只用于本地验证，回执明确为不可发布。
+
+610+ 使用独立 stable-v3 目录，3000000000 起的签名序号及新本地账本；旧 stable-v2 目录和票据不暴露或下载新增固定渲染器。迁移只读旧账本并保留原安装记录。服务端沿用 stable-v2 的独立项目暂存、预览、审核激活、精确版本撤销及统一付费 Pro 下载校验；旧八套的 ZIP、签名目录、参数版本和收费权益保持既有语义。新增 compiled 资源只接受这六个内置 ID、准确版本/设置/renderer 和 host 610+。所有远程操作均独立于本地构建；没有因本次开发自动发布或激活生产目录。
+
+自动化覆盖资源包与恶意能力变更拒绝、JS/Android 参数与版本边界、旧舞台投影、下载与撤销。物理小米背屏、具体 ROM、低性能真机功耗和国内网络体验仍须真机验收；浏览器软件渲染的结果不作为物理屏幕或真机帧率结论。

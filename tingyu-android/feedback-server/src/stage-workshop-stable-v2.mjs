@@ -2,10 +2,12 @@ import { json, signed, verified, identity, limitedJson } from './security.mjs';
 import { authenticateProDevice, readUnifiedProGrant } from './proCards.mjs';
 import { validateStage, sha, MAX_ZIP, ID } from './stage-workshop-format.mjs';
 import { appendAuditLog } from './releases.mjs';
+import { THIRD_BATCH_SCHEMAS,THIRD_BATCH_MIN_HOST,thirdBatchSchema } from '../../shared/workshopThirdBatch.mjs';
 import { allowedPublicOrigin, validateStaticWebp, signCatalogEnvelope, readBoundedBytes, stableObjectKey, stageWorkshopStableConfigured } from './stage-workshop-stable.mjs';
 
 // Separate production inventory; neither legacy stable nor either private-preview catalogue is mutated.
 const P='/api/stage-workshop/stable-v2', A='/api/admin/stage-workshop/stable-v2', LEGACY='/api/stage-workshop/stable';
+const P3='/api/stage-workshop/stable-v3';
 const NO_STORE={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'};
 const fail=(error,status=400)=>json({error},status,NO_STORE);
 const HASH=/^[a-f0-9]{64}$/;
@@ -23,6 +25,9 @@ const second=id=>Object.hasOwn(STABLE_V2_APPROVED,id);
 const RESERVED=new Set([...ids,'ext:cloudy.huanjing','ext:folium.moonfall','ext:wjk.sweet-lyrics','ext:zilux.pixel-journey']);
 const extensionId=id=>typeof id==='string'&&ID.test(id)&&!RESERVED.has(id);
 const extensionKey=(id,v,digest)=>`stage-workshop/stable/v2/scenes/${id}/${v}/${digest}.zip`;
+const admittedExtension=m=>Object.hasOwn(THIRD_BATCH_SCHEMAS,m.id)
+ ?m.schemaVersion===2&&m.hostApi===2&&m.entryType==='declarative-v2'&&m.minAppVersionCode>=THIRD_BATCH_MIN_HOST&&!!thirdBatchSchema(m.id,m.versionCode)
+ :m.schemaVersion===1&&m.hostApi===1&&m.entryType==='declarative-v1'&&m.minAppVersionCode>=608;
 const keyFor=(id,digest)=>`stage-workshop/stable/v2/${id}/2/${digest}.zip`;
 const sourceKey=(id,digest)=>`stage-workshop/mobile-preview-v1/${id}/2/${digest}.zip`;
 const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
@@ -35,11 +40,11 @@ function manifestOf(row,fresh){
   const [digest,size]=STABLE_V2_APPROVED[row.id];
   if(m.versionCode!==2||m.versionName!=='1.0.1'||m.schemaVersion!==2||m.hostApi!==2||m.minAppVersionCode!==602||row.sha256!==digest||row.size_bytes!==size||row.object_key!==keyFor(row.id,digest))throw Error('catalogue_integrity');
  }else if(fresh){
-  if(!extensionId(row.id)||m.schemaVersion!==1||m.hostApi!==1||m.entryType!=='declarative-v1'||m.minAppVersionCode<608||row.object_key!==extensionKey(row.id,row.version_code,row.sha256))throw Error('catalogue_integrity');
+  if(!extensionId(row.id)||!admittedExtension(m)||row.object_key!==extensionKey(row.id,row.version_code,row.sha256))throw Error('catalogue_integrity');
  }else if(row.object_key!==stableObjectKey(row.id,row.version_code,row.sha256))throw Error('catalogue_integrity');
  return m;
 }
-async function entry(origin,row,fresh){
+async function entry(origin,row,fresh,publicPrefix=P){
  const m=manifestOf(row,fresh);
  let preview;
  if(fresh&&!row.base64)throw Error('preview_integrity');
@@ -49,7 +54,7 @@ async function entry(origin,row,fresh){
   if(encode(bytes)!==row.base64||await sha(bytes)!==row.preview_sha||fresh&&second(row.id)&&(row.preview_sha!==STABLE_V2_APPROVED[row.id][2]||bytes.length!==STABLE_V2_APPROVED[row.id][3]))throw Error('preview_integrity');
   preview={mime:'image/webp',width:320,height:200,sha256:row.preview_sha,base64:row.base64};
  }
- return {manifest:m,downloadUrl:`${origin}${fresh?P:LEGACY}/packages/${encodeURIComponent(row.id)}/${row.version_code}`,size:row.size_bytes,sha256:row.sha256,...(preview?{preview}:{})};
+ return {manifest:m,downloadUrl:`${origin}${fresh?publicPrefix:LEGACY}/packages/${encodeURIComponent(row.id)}/${row.version_code}`,size:row.size_bytes,sha256:row.sha256,...(preview?{preview}:{})};
 }
 async function readBytes(env,key,digest,size){
  const o=await env.LOGS_BUCKET.get(key);
@@ -70,7 +75,7 @@ async function rowFor(env,id,v){
 const bump=env=>env.DB.prepare('UPDATE workshop_stable_v2_state SET sequence=sequence+1,issued_at=? WHERE id=1').bind(Date.now());
 async function validScene(env,raw){
  const p=await validateStage(raw),m=p.manifest;
- if(!extensionId(m.id)||m.access!=='pro'||m.schemaVersion!==1||m.hostApi!==1||m.entryType!=='declarative-v1'||m.minAppVersionCode<608||p.stage.renderer!=='lyrics-scene-v1'||await env.DB.prepare('SELECT id FROM workshop_stable_packages WHERE id=? LIMIT 1').bind(m.id).first())throw Error('scene_policy');
+ if(!extensionId(m.id)||m.access!=='pro'||!admittedExtension(m)||p.stage.renderer!==(thirdBatchSchema(m.id,m.versionCode)?.renderer??'lyrics-scene-v1')||await env.DB.prepare('SELECT id FROM workshop_stable_packages WHERE id=? LIMIT 1').bind(m.id).first())throw Error('scene_policy');
  return p;
 }
 async function adminScene(req,env,path){
@@ -197,6 +202,7 @@ async function promote(env,body){
 }
 export async function routeStageWorkshopStableV2(req,env){
  const url=new URL(req.url),p=url.pathname;
+ const currentPrefix=p.startsWith(P3+"/")?P3:P,compiledCatalogue=currentPrefix===P3;
  if(!stageWorkshopStableConfigured(env))return fail('stage_workshop_disabled',503);
  try{
   if(p.startsWith(A+'/')){
@@ -216,7 +222,7 @@ export async function routeStageWorkshopStableV2(req,env){
   }
   if(!allowedPublicOrigin(url,env))return fail('workshop_origin',403);
   if((await stableGate(env))?.enabled!==1)return fail('stage_workshop_disabled',503);
-  if(p===P+'/catalog'&&req.method==='GET'){
+  if(p===currentPrefix+'/catalog'&&req.method==='GET'){
    const now=Date.now(),origin=url.hostname==='tingyu-feedback-api.2473297053.workers.dev'?'https://feedback.20262000.xyz':url.origin;
    await env.DB.prepare('UPDATE workshop_stable_v2_state SET sequence=sequence+1,issued_at=? WHERE id=1 AND issued_at<?').bind(now,now-6*3600_000).run();
    for(let attempt=0;attempt<3;attempt++){
@@ -231,12 +237,12 @@ export async function routeStageWorkshopStableV2(req,env){
    for(const r of old)entries.push(await entry(origin,r,false));
    if(fresh.enabled===1&&fresh.retired!==1){
     if(fixed.length!==ids.length)return fail('catalogue_integrity',503);
-    for(const r of fixed)entries.push(await entry(origin,r,true));
+    for(const r of fixed)entries.push(await entry(origin,r,true,currentPrefix));
    }
-   for(const r of scenes)entries.push(await entry(origin,r,true));
-   const revoked=[...(fresh.retired===1?ids.map(id=>({id,versionCode:2})):[]),...retired.map(r=>({id:r.id,versionCode:r.version_code}))];
+   for(const r of scenes)if(compiledCatalogue||!Object.hasOwn(THIRD_BATCH_SCHEMAS,r.id))entries.push(await entry(origin,r,true,currentPrefix));
+   const revoked=[...(fresh.retired===1?ids.map(id=>({id,versionCode:2})):[]),...retired.filter(r=>compiledCatalogue||!Object.hasOwn(THIRD_BATCH_SCHEMAS,r.id)).map(r=>({id:r.id,versionCode:r.version_code}))];
    if((await env.DB.prepare('SELECT sequence FROM workshop_stable_state WHERE id=1').first())?.sequence!==legacy.sequence||(await state(env))?.sequence!==fresh.sequence)continue;
-   const issuedAt=Math.max(Number(legacy.issued_at),Number(fresh.issued_at)),sequence=OFFSET+Number(legacy.sequence)+Number(fresh.sequence);
+   const issuedAt=Math.max(Number(legacy.issued_at),Number(fresh.issued_at)),sequence=(compiledCatalogue?3_000_000_000:OFFSET)+Number(legacy.sequence)+Number(fresh.sequence);
    if(!Number.isSafeInteger(sequence)||!Number.isSafeInteger(issuedAt)||entries.length>64||revoked.length>512)return fail('catalogue_integrity',503);
    const payload={schemaVersion:1,sequence,issuedAt,expiresAt:issuedAt+24*3600_000,channel:'stable',entries,revoked};
    const envelope=await signCatalogEnvelope(payload,env.WORKSHOP_STABLE_SIGNING_PKCS8);
@@ -244,7 +250,7 @@ export async function routeStageWorkshopStableV2(req,env){
    }
    return fail('catalogue_changed',503);
   }
-  if(p===P+'/pro-ticket'&&req.method==='POST'){
+  if(p===currentPrefix+'/pro-ticket'&&req.method==='POST'){
    let raw;try{raw=new TextDecoder('utf-8',{fatal:true}).decode(await readBoundedBytes(req,4096));}catch{return fail('invalid_request');}
    const auth=await authenticateProDevice(req,env,p,raw);
    if(!auth.ok)return fail(auth.error,auth.status);
@@ -252,24 +258,26 @@ export async function routeStageWorkshopStableV2(req,env){
    if(!g.active)return fail('pro_grant_required',403);
    const id=String(auth.body?.id||''),v=Number(auth.body?.versionCode);
    if(!ID.test(id)||!Number.isSafeInteger(v)||v<1)return fail('invalid_stage_request');
+   if(!compiledCatalogue&&Object.hasOwn(THIRD_BATCH_SCHEMAS,id))return fail("not_available",404);
    const row=await rowFor(env,id,v);
    if(!row)return fail('not_available',404);
    manifestOf(row,true);
    const exp=Math.min(Date.now()+120_000,g.expiresAtMs??Infinity);
-   const token=await signed({kind:'workshop-stable-v2-stage-download',id,v,sha256:row.sha256,proDevice:auth.device.id,accountId:auth.account.id,exp},env.WORKSHOP_STABLE_TICKET_SECRET);
+   const token=await signed({kind:'workshop-stable-v2-stage-download',namespace:currentPrefix,id,v,sha256:row.sha256,proDevice:auth.device.id,accountId:auth.account.id,exp},env.WORKSHOP_STABLE_TICKET_SECRET);
    return json({token,expiresIn:Math.max(0,Math.floor((exp-Date.now())/1000))},200,NO_STORE);
   }
   if(req.method!=='GET')return fail('method_not_allowed',405);
-  const match=/^\/packages\/([^/]+)\/(\d+)$/.exec(p.slice(P.length));
+  const match=/^\/packages\/([^/]+)\/(\d+)$/.exec(p.slice(currentPrefix.length));
   if(match){
    let id;try{id=decodeURIComponent(match[1]);}catch{return fail('not_found',404);}
    const v=Number(match[2]);
    if(!ID.test(id)||!Number.isSafeInteger(v)||v<1)return fail('not_found',404);
+   if(!compiledCatalogue&&Object.hasOwn(THIRD_BATCH_SCHEMAS,id))return fail("not_available",404);
    const r=await rowFor(env,id,v);
    if(!r)return fail('not_available',404);
    manifestOf(r,true);
    const t=await verified(req.headers.get('Authorization')?.replace(/^Bearer /i,'').trim()||'',env.WORKSHOP_STABLE_TICKET_SECRET);
-   if(t?.kind!=='workshop-stable-v2-stage-download'||t.id!==id||t.v!==v||t.sha256!==r.sha256||!await liveGrant(env,t))return fail('pro_grant_required',403);
+   if((t?.namespace??P)!==currentPrefix||t?.kind!=='workshop-stable-v2-stage-download'||t.id!==id||t.v!==v||t.sha256!==r.sha256||!await liveGrant(env,t))return fail('pro_grant_required',403);
    const b=await readBytes(env,r.object_key,r.sha256,r.size_bytes);
    if(!b)return fail('artifact_integrity',503);
    if((await stableGate(env))?.enabled!==1)return fail('not_available',404);

@@ -1,0 +1,1544 @@
+[
+  {
+    "schemaVersion": 2,
+    "id": "ext:tingyu.cinerama",
+    "versionCode": 1,
+    "versionName": "1.0.0",
+    "hostApi": 2,
+    "minAppVersionCode": 610,
+    "entryType": "declarative-v2",
+    "entryPath": "stage.json",
+    "targets": [
+      "front",
+      "rear"
+    ],
+    "backends": [
+      "web"
+    ],
+    "access": "pro",
+    "name": "巨幕",
+    "description": "巨幕 · 原版 1.0.1 固定源码适配，独立舞台实例、听屿歌词时钟与正背屏配置。",
+    "author": "听屿 / tumuyan",
+    "sourceUrl": "https://github.com/huleixin/folia-rear-lyrics",
+    "license": "AGPL-3.0",
+    "sourceCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "reviewed": true,
+    "files": [
+      {
+        "path": "stage.json",
+        "sha256": "b5a531499774b959ca6f392389b290b50aa6194dd76964d6480b2f32d23c263b",
+        "size": 30
+      }
+    ],
+    "settings": [
+      {
+        "id": "transparentBackground",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "id": "heroWeight",
+        "type": "number",
+        "default": 0.4,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "smallWeight",
+        "type": "number",
+        "default": 0.2,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "ribbonWeight",
+        "type": "number",
+        "default": 0.4,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "layoutEarlyWeight",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "layoutLetterboxWeight",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "heroChunkChance",
+        "type": "number",
+        "default": 0.55,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "unitStagger",
+        "type": "number",
+        "default": 0.6,
+        "min": 0.4,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "heroMotion",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1.5,
+        "step": 0.05
+      },
+      {
+        "id": "heroFillAxis",
+        "type": "enum",
+        "default": "both",
+        "values": [
+          "both",
+          "x",
+          "y"
+        ]
+      },
+      {
+        "id": "fillChance",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "fontScale",
+        "type": "number",
+        "default": 1,
+        "min": 0.8,
+        "max": 1.3,
+        "step": 0.02
+      },
+      {
+        "id": "letterSpacing",
+        "type": "number",
+        "default": 1,
+        "min": 0.6,
+        "max": 1.6,
+        "step": 0.05
+      },
+      {
+        "id": "lineHeight",
+        "type": "number",
+        "default": 1,
+        "min": 0.85,
+        "max": 1.25,
+        "step": 0.01
+      },
+      {
+        "id": "italicChance",
+        "type": "number",
+        "default": 0.35,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "marquee",
+        "type": "enum",
+        "default": "auto",
+        "values": [
+          "off",
+          "auto",
+          "bands",
+          "frame"
+        ]
+      },
+      {
+        "id": "marqueeSpeed",
+        "type": "number",
+        "default": 1,
+        "min": 0.2,
+        "max": 3,
+        "step": 0.05
+      },
+      {
+        "id": "marqueeBandPct",
+        "type": "number",
+        "default": 12,
+        "min": 6,
+        "max": 20,
+        "step": 0.5
+      },
+      {
+        "id": "marqueeFontRatio",
+        "type": "number",
+        "default": 0.55,
+        "min": 0.3,
+        "max": 0.8,
+        "step": 0.05
+      },
+      {
+        "id": "marqueeTitleChance",
+        "type": "number",
+        "default": 0.25,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "marqueeFill",
+        "type": "enum",
+        "default": "none",
+        "values": [
+          "none",
+          "tint"
+        ]
+      },
+      {
+        "id": "marqueeFillColor",
+        "type": "enum",
+        "default": "accent",
+        "values": [
+          "accent",
+          "secondary"
+        ]
+      },
+      {
+        "id": "marqueeEdge",
+        "type": "enum",
+        "default": "glow",
+        "values": [
+          "none",
+          "solid",
+          "glow"
+        ]
+      },
+      {
+        "id": "marqueeGlow",
+        "type": "number",
+        "default": 0.3,
+        "min": 0,
+        "max": 1.5,
+        "step": 0.05
+      },
+      {
+        "id": "marqueeTextGlow",
+        "type": "number",
+        "default": 0.2,
+        "min": 0,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "marqueeEdgeColor",
+        "type": "enum",
+        "default": "auto",
+        "values": [
+          "auto",
+          "accent",
+          "secondary"
+        ]
+      },
+      {
+        "id": "marqueeEdgeSides",
+        "type": "enum",
+        "default": "inner",
+        "values": [
+          "inner",
+          "both"
+        ]
+      },
+      {
+        "id": "marqueeEdgeDrift",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 3,
+        "step": 0.05
+      },
+      {
+        "id": "ribbonCount",
+        "type": "number",
+        "default": 6,
+        "min": 3,
+        "max": 9,
+        "step": 1
+      },
+      {
+        "id": "ribbonAngle",
+        "type": "number",
+        "default": 1,
+        "min": 0.4,
+        "max": 1.4,
+        "step": 0.05
+      },
+      {
+        "id": "ribbonDrift",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 3,
+        "step": 0.05
+      }
+    ],
+    "visual": {
+      "styles": [
+        "dynamic",
+        "rhythmic",
+        "lyrical"
+      ],
+      "audioReactive": false
+    },
+    "quality": [
+      "low",
+      "normal"
+    ],
+    "changelog": "新增原版舞台，沿用统一 Pro、独立正背屏参数和本机固定渲染器。外部头像文件不进入远程参数包。"
+  },
+  {
+    "schemaVersion": 2,
+    "id": "ext:tingyu.huayu",
+    "versionCode": 1,
+    "versionName": "1.0.0",
+    "hostApi": 2,
+    "minAppVersionCode": 610,
+    "entryType": "declarative-v2",
+    "entryPath": "stage.json",
+    "targets": [
+      "front",
+      "rear"
+    ],
+    "backends": [
+      "web"
+    ],
+    "access": "pro",
+    "name": "话语",
+    "description": "话语 · 原版 1.3.19 固定源码适配，独立舞台实例、听屿歌词时钟与正背屏配置。",
+    "author": "听屿 / furry-maimai-fork",
+    "sourceUrl": "https://github.com/huleixin/folia-rear-lyrics",
+    "license": "AGPL-3.0",
+    "sourceCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "reviewed": true,
+    "files": [
+      {
+        "path": "stage.json",
+        "sha256": "de2dd663ede76b4df6adc2cbd1ee4634191e1e7991dc90f4acedcdf2c8113538",
+        "size": 30
+      }
+    ],
+    "settings": [
+      {
+        "id": "transparentBackground",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "fontScale",
+        "type": "number",
+        "default": 1,
+        "min": 0.7,
+        "max": 1.7,
+        "step": 0.02
+      },
+      {
+        "id": "visibleCount",
+        "type": "number",
+        "default": 6,
+        "min": 3,
+        "max": 14,
+        "step": 1
+      },
+      {
+        "id": "baseRatio",
+        "type": "number",
+        "default": 0.755,
+        "min": 0.45,
+        "max": 0.92,
+        "step": 0.005
+      },
+      {
+        "id": "widthRatio",
+        "type": "number",
+        "default": 0.56,
+        "min": 0.3,
+        "max": 0.82,
+        "step": 0.01
+      },
+      {
+        "id": "radius",
+        "type": "number",
+        "default": 1,
+        "min": 0.15,
+        "max": 1.3,
+        "step": 0.05
+      },
+      {
+        "id": "sideMode",
+        "type": "enum",
+        "default": "random",
+        "values": [
+          "random",
+          "alternate",
+          "left",
+          "right"
+        ]
+      },
+      {
+        "id": "quoteChance",
+        "type": "number",
+        "default": 0.34,
+        "min": 0,
+        "max": 1,
+        "step": 0.02
+      },
+      {
+        "id": "splitWords",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "splitChars",
+        "type": "number",
+        "default": 6,
+        "min": 4,
+        "max": 20,
+        "step": 1
+      },
+      {
+        "id": "splitChance",
+        "type": "number",
+        "default": 0.75,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "chatWindow",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "showContacts",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "railScale",
+        "type": "number",
+        "default": 0.9,
+        "min": 0.7,
+        "max": 1.6,
+        "step": 0.05
+      },
+      {
+        "id": "autoSwitchChat",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "switchGapSec",
+        "type": "number",
+        "default": 2,
+        "min": 2,
+        "max": 20,
+        "step": 1
+      },
+      {
+        "id": "switchMs",
+        "type": "number",
+        "default": 320,
+        "min": 140,
+        "max": 900,
+        "step": 10
+      },
+      {
+        "id": "showComposer",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "draftTyping",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "bgMode",
+        "type": "enum",
+        "default": "off",
+        "values": [
+          "cover",
+          "off"
+        ]
+      },
+      {
+        "id": "shape",
+        "type": "enum",
+        "default": "bubble",
+        "values": [
+          "bubble",
+          "pill",
+          "card",
+          "underline",
+          "rail",
+          "elbow",
+          "orbit",
+          "route",
+          "brackets",
+          "wave",
+          "ticket",
+          "receipt",
+          "ribbon",
+          "tab",
+          "stack",
+          "circuit",
+          "comet",
+          "needle",
+          "stitch",
+          "staff",
+          "ruler",
+          "braid",
+          "morse",
+          "postage",
+          "bookmark",
+          "film",
+          "scroll",
+          "cloud",
+          "folder",
+          "awning"
+        ]
+      },
+      {
+        "id": "randomShapes",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "shapeChance",
+        "type": "number",
+        "default": 100,
+        "min": 0,
+        "max": 100,
+        "step": 1
+      },
+      {
+        "id": "shapePool",
+        "type": "enum",
+        "default": "underline,rail,elbow,orbit,route,brackets,wave",
+        "values": [
+          "underline,rail,elbow,orbit,route,brackets,wave"
+        ]
+      },
+      {
+        "id": "bubbleStyle",
+        "type": "enum",
+        "default": "auto",
+        "values": [
+          "auto",
+          "jelly",
+          "cream",
+          "ink"
+        ]
+      },
+      {
+        "id": "bubbleAlpha",
+        "type": "number",
+        "default": 1,
+        "min": 0.25,
+        "max": 1,
+        "step": 0.01
+      },
+      {
+        "id": "unlitOpacity",
+        "type": "number",
+        "default": 0.4,
+        "min": 0.1,
+        "max": 0.75,
+        "step": 0.01
+      },
+      {
+        "id": "glow",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "tilt",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "sendGrowMs",
+        "type": "number",
+        "default": 260,
+        "min": 80,
+        "max": 700,
+        "step": 10
+      },
+      {
+        "id": "revokeMs",
+        "type": "number",
+        "default": 340,
+        "min": 120,
+        "max": 900,
+        "step": 10
+      },
+      {
+        "id": "revokeChance",
+        "type": "number",
+        "default": 0.12,
+        "min": 0,
+        "max": 1,
+        "step": 0.02
+      },
+      {
+        "id": "showTranslation",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "showTicks",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "showTime",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "showAvatar",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "avatarShape",
+        "type": "enum",
+        "default": "circle",
+        "values": [
+          "circle",
+          "squircle"
+        ]
+      },
+      {
+        "id": "enter",
+        "type": "enum",
+        "default": "auto",
+        "values": [
+          "auto",
+          "hop",
+          "stretch",
+          "swing"
+        ]
+      },
+      {
+        "id": "exit",
+        "type": "enum",
+        "default": "gentle",
+        "values": [
+          "gentle",
+          "snappy"
+        ]
+      },
+      {
+        "id": "cameraStrength",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "cameraZoom",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "step": 0.02
+      },
+      {
+        "id": "cameraZoomSpeed",
+        "type": "number",
+        "default": 2.25,
+        "min": 0.15,
+        "max": 3,
+        "step": 0.05
+      },
+      {
+        "id": "enterMs",
+        "type": "number",
+        "default": 700,
+        "min": 100,
+        "max": 700,
+        "step": 10
+      },
+      {
+        "id": "enterRise",
+        "type": "number",
+        "default": 2,
+        "min": 0,
+        "max": 3,
+        "step": 0.05
+      },
+      {
+        "id": "enterDrift",
+        "type": "number",
+        "default": 3,
+        "min": 0,
+        "max": 3,
+        "step": 0.05
+      },
+      {
+        "id": "overshoot",
+        "type": "number",
+        "default": 2.2,
+        "min": 0,
+        "max": 2.2,
+        "step": 0.02
+      },
+      {
+        "id": "elasticity",
+        "type": "number",
+        "default": 0.88,
+        "min": 0,
+        "max": 2,
+        "step": 0.02
+      },
+      {
+        "id": "enterElastic",
+        "type": "number",
+        "default": 0.74,
+        "min": 0,
+        "max": 2,
+        "step": 0.02
+      },
+      {
+        "id": "popDepth",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 0.5,
+        "step": 0.01
+      },
+      {
+        "id": "swayAngle",
+        "type": "number",
+        "default": 12,
+        "min": 0,
+        "max": 12,
+        "step": 0.1
+      },
+      {
+        "id": "swaySpeed",
+        "type": "number",
+        "default": 0.55,
+        "min": 0.4,
+        "max": 2.2,
+        "step": 0.05
+      },
+      {
+        "id": "riseSpeed",
+        "type": "number",
+        "default": 13,
+        "min": 4,
+        "max": 28,
+        "step": 0.5
+      },
+      {
+        "id": "showTyping",
+        "type": "bool",
+        "default": true
+      }
+    ],
+    "visual": {
+      "styles": [
+        "lyrical",
+        "romantic",
+        "calm"
+      ],
+      "audioReactive": false
+    },
+    "quality": [
+      "low",
+      "normal"
+    ],
+    "changelog": "新增原版舞台，沿用统一 Pro、独立正背屏参数和本机固定渲染器。外部头像文件不进入远程参数包。"
+  },
+  {
+    "schemaVersion": 2,
+    "id": "ext:tingyu.wave-light",
+    "versionCode": 1,
+    "versionName": "1.0.0",
+    "hostApi": 2,
+    "minAppVersionCode": 610,
+    "entryType": "declarative-v2",
+    "entryPath": "stage.json",
+    "targets": [
+      "front",
+      "rear"
+    ],
+    "backends": [
+      "web"
+    ],
+    "access": "pro",
+    "name": "动感波光",
+    "description": "动感波光 · 原版 1.6.0 固定源码适配，独立舞台实例、听屿歌词时钟与正背屏配置。",
+    "author": "听屿 / pomepii",
+    "sourceUrl": "https://github.com/huleixin/folia-rear-lyrics",
+    "license": "AGPL-3.0",
+    "sourceCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "reviewed": true,
+    "files": [
+      {
+        "path": "stage.json",
+        "sha256": "7da134495d6ff43ad9a1caad7c8e9a3619a7dfc83cddaded778b792d0fe8c69c",
+        "size": 32
+      }
+    ],
+    "settings": [
+      {
+        "id": "transparentBackground",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "id": "waveSource",
+        "type": "enum",
+        "default": "cover",
+        "values": [
+          "cover",
+          "theme"
+        ]
+      },
+      {
+        "id": "brightness",
+        "type": "number",
+        "default": 1,
+        "min": 0.3,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "speed",
+        "type": "number",
+        "default": 1,
+        "min": 0.2,
+        "max": 3,
+        "step": 0.1
+      },
+      {
+        "id": "keyword",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "textScale",
+        "type": "number",
+        "default": 1,
+        "min": 0.6,
+        "max": 1.8,
+        "step": 0.05
+      }
+    ],
+    "visual": {
+      "styles": [
+        "calm",
+        "lyrical",
+        "atmospheric"
+      ],
+      "audioReactive": false
+    },
+    "quality": [
+      "low",
+      "normal"
+    ],
+    "changelog": "新增原版舞台，沿用统一 Pro、独立正背屏参数和本机固定渲染器。外部头像文件不进入远程参数包。"
+  },
+  {
+    "schemaVersion": 2,
+    "id": "ext:tingyu.visualizer-jump",
+    "versionCode": 1,
+    "versionName": "1.0.0",
+    "hostApi": 2,
+    "minAppVersionCode": 610,
+    "entryType": "declarative-v2",
+    "entryPath": "stage.json",
+    "targets": [
+      "front",
+      "rear"
+    ],
+    "backends": [
+      "web"
+    ],
+    "access": "pro",
+    "name": "跳一跳",
+    "description": "跳一跳 · 原版 1.3.0 固定源码适配，独立舞台实例、听屿歌词时钟与正背屏配置。",
+    "author": "听屿 / tumuyan",
+    "sourceUrl": "https://github.com/huleixin/folia-rear-lyrics",
+    "license": "AGPL-3.0",
+    "sourceCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "reviewed": true,
+    "files": [
+      {
+        "path": "stage.json",
+        "sha256": "1e1ea2552e9e7422164ba2ed651d3100ed79168d24eb10131695cfe7c492f0d4",
+        "size": 26
+      }
+    ],
+    "settings": [
+      {
+        "id": "transparentBackground",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "id": "pitch",
+        "type": "number",
+        "default": 34,
+        "min": 18,
+        "max": 60,
+        "step": 1
+      },
+      {
+        "id": "cameraDistance",
+        "type": "number",
+        "default": 1,
+        "min": 0.6,
+        "max": 1.8,
+        "step": 0.05
+      },
+      {
+        "id": "spacing",
+        "type": "number",
+        "default": 1.2,
+        "min": 0.1,
+        "max": 6,
+        "step": 0.05
+      },
+      {
+        "id": "pillarHeight",
+        "type": "number",
+        "default": 1.9,
+        "min": 0.2,
+        "max": 3,
+        "step": 0.05
+      },
+      {
+        "id": "restGap",
+        "type": "number",
+        "default": 1.75,
+        "min": 0,
+        "max": 10,
+        "step": 0.05
+      },
+      {
+        "id": "pillarSpring",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "textFace",
+        "type": "enum",
+        "default": "top",
+        "values": [
+          "top",
+          "front",
+          "side",
+          "above"
+        ]
+      },
+      {
+        "id": "chunkChars",
+        "type": "number",
+        "default": 2,
+        "min": 1,
+        "max": 4,
+        "step": 1
+      },
+      {
+        "id": "preferPair",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "step": 1
+      },
+      {
+        "id": "translationMode",
+        "type": "enum",
+        "default": "translation",
+        "values": [
+          "translation",
+          "romanization",
+          "off"
+        ]
+      },
+      {
+        "id": "translationSize",
+        "type": "number",
+        "default": 1.05,
+        "min": 0.5,
+        "max": 3,
+        "step": 0.05
+      },
+      {
+        "id": "translationRows",
+        "type": "number",
+        "default": 3,
+        "min": 1,
+        "max": 5,
+        "step": 1
+      },
+      {
+        "id": "translationAlign",
+        "type": "enum",
+        "default": "top",
+        "values": [
+          "top",
+          "center",
+          "bottom"
+        ]
+      },
+      {
+        "id": "translationOffset",
+        "type": "number",
+        "default": 0,
+        "min": -0.8,
+        "max": 0.8,
+        "step": 0.05
+      },
+      {
+        "id": "translationOpacity",
+        "type": "number",
+        "default": 0.8,
+        "min": 0.15,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "translationLayer",
+        "type": "enum",
+        "default": "behind",
+        "values": [
+          "behind",
+          "above"
+        ]
+      },
+      {
+        "id": "translationPerspective",
+        "type": "enum",
+        "default": "glyph",
+        "values": [
+          "off",
+          "block",
+          "glyph"
+        ]
+      },
+      {
+        "id": "pillarOpacity",
+        "type": "number",
+        "default": 0.8,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "pillarSideOpacity",
+        "type": "number",
+        "default": 0.8,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "pillarEdgeOpacity",
+        "type": "number",
+        "default": 0.8,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "otherRowOpacity",
+        "type": "number",
+        "default": 0.9,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "translationGlow",
+        "type": "number",
+        "default": 0.28,
+        "min": 0,
+        "max": 1,
+        "step": 0.01
+      },
+      {
+        "id": "flySeconds",
+        "type": "number",
+        "default": 0.45,
+        "min": 0.1,
+        "max": 1.2,
+        "step": 0.05
+      },
+      {
+        "id": "runnerScale",
+        "type": "number",
+        "default": 1.2,
+        "min": 0.2,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "arc",
+        "type": "number",
+        "default": 1.2,
+        "min": 0,
+        "max": 2.4,
+        "step": 0.05
+      },
+      {
+        "id": "trail",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      }
+    ],
+    "visual": {
+      "styles": [
+        "dynamic",
+        "rhythmic",
+        "dreamy"
+      ],
+      "audioReactive": false
+    },
+    "quality": [
+      "low",
+      "normal"
+    ],
+    "changelog": "新增原版舞台，沿用统一 Pro、独立正背屏参数和本机固定渲染器。外部头像文件不进入远程参数包。"
+  },
+  {
+    "schemaVersion": 2,
+    "id": "ext:tingyu.zhaixing",
+    "versionCode": 1,
+    "versionName": "1.0.0",
+    "hostApi": 2,
+    "minAppVersionCode": 610,
+    "entryType": "declarative-v2",
+    "entryPath": "stage.json",
+    "targets": [
+      "front",
+      "rear"
+    ],
+    "backends": [
+      "web"
+    ],
+    "access": "pro",
+    "name": "摘星",
+    "description": "摘星 · 原版 1.0.0 固定源码适配，独立舞台实例、听屿歌词时钟与正背屏配置。",
+    "author": "听屿 / furry-maimai-fork",
+    "sourceUrl": "https://github.com/huleixin/folia-rear-lyrics",
+    "license": "AGPL-3.0",
+    "sourceCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "reviewed": true,
+    "files": [
+      {
+        "path": "stage.json",
+        "sha256": "8adce73bdbcb1a80b782a63d603835a82d851f98d6e0c52f30439c4b7527bec5",
+        "size": 34
+      }
+    ],
+    "settings": [
+      {
+        "id": "transparentBackground",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "id": "followCover",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "spectrum",
+        "type": "enum",
+        "default": "orion",
+        "values": [
+          "orion",
+          "ice",
+          "rose",
+          "amber"
+        ]
+      },
+      {
+        "id": "inclination",
+        "type": "number",
+        "default": 17,
+        "min": -40,
+        "max": 40,
+        "step": 1
+      },
+      {
+        "id": "orbit",
+        "type": "number",
+        "default": 100,
+        "min": 0,
+        "max": 220,
+        "step": 5
+      },
+      {
+        "id": "luminance",
+        "type": "number",
+        "default": 100,
+        "min": 30,
+        "max": 160,
+        "step": 5
+      },
+      {
+        "id": "gather",
+        "type": "number",
+        "default": 1250,
+        "min": 550,
+        "max": 2000,
+        "step": 50
+      },
+      {
+        "id": "reveal",
+        "type": "number",
+        "default": 760,
+        "min": 300,
+        "max": 1100,
+        "step": 20
+      },
+      {
+        "id": "scale",
+        "type": "number",
+        "default": 100,
+        "min": 65,
+        "max": 150,
+        "step": 5
+      },
+      {
+        "id": "emphasis",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "next",
+        "type": "bool",
+        "default": false
+      }
+    ],
+    "visual": {
+      "styles": [
+        "dreamy",
+        "atmospheric",
+        "lyrical"
+      ],
+      "audioReactive": false
+    },
+    "quality": [
+      "low",
+      "normal"
+    ],
+    "changelog": "新增原版舞台，沿用统一 Pro、独立正背屏参数和本机固定渲染器。外部头像文件不进入远程参数包。"
+  },
+  {
+    "schemaVersion": 2,
+    "id": "ext:tingyu.cocteau-dreams",
+    "versionCode": 1,
+    "versionName": "1.0.0",
+    "hostApi": 2,
+    "minAppVersionCode": 610,
+    "entryType": "declarative-v2",
+    "entryPath": "stage.json",
+    "targets": [
+      "front",
+      "rear"
+    ],
+    "backends": [
+      "web"
+    ],
+    "access": "pro",
+    "name": "Cocteau Dreams",
+    "description": "Cocteau Dreams · 原版 1.0.2 固定源码适配，独立舞台实例、听屿歌词时钟与正背屏配置。",
+    "author": "听屿 / kisu-nitai",
+    "sourceUrl": "https://github.com/huleixin/folia-rear-lyrics",
+    "license": "AGPL-3.0",
+    "sourceCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "reviewed": true,
+    "files": [
+      {
+        "path": "stage.json",
+        "sha256": "cfae359608e75d0ab2f3a4d377f811cd7c5c0aee4941abad7a90e96c25164526",
+        "size": 31
+      }
+    ],
+    "settings": [
+      {
+        "id": "transparentBackground",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "id": "preset",
+        "type": "enum",
+        "default": "normal",
+        "values": [
+          "soft",
+          "normal",
+          "intense",
+          "custom"
+        ]
+      },
+      {
+        "id": "fit",
+        "type": "enum",
+        "default": "cover",
+        "values": [
+          "contain",
+          "cover"
+        ]
+      },
+      {
+        "id": "showCover",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "id": "brightness",
+        "type": "number",
+        "default": 1,
+        "min": 0.4,
+        "max": 1.4,
+        "step": 0.01
+      },
+      {
+        "id": "particles",
+        "type": "number",
+        "default": 3000,
+        "min": 500,
+        "max": 60000,
+        "step": 500
+      },
+      {
+        "id": "lightSize",
+        "type": "number",
+        "default": 1.2,
+        "min": 0.4,
+        "max": 3,
+        "step": 0.05
+      },
+      {
+        "id": "lightGain",
+        "type": "number",
+        "default": 1,
+        "min": 0.2,
+        "max": 3,
+        "step": 0.05
+      },
+      {
+        "id": "trailLength",
+        "type": "number",
+        "default": 0.55,
+        "min": 0,
+        "max": 1,
+        "step": 0.01
+      },
+      {
+        "id": "ribbons",
+        "type": "number",
+        "default": 0.15,
+        "min": 0,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "ribbonMatch",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "flow",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "extrudeBands",
+        "type": "number",
+        "default": 0.6,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "sparks",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "textSize",
+        "type": "number",
+        "default": 1.2,
+        "min": 0.5,
+        "max": 2.2,
+        "step": 0.05
+      },
+      {
+        "id": "lyricFluid",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "lyricBlend",
+        "type": "number",
+        "default": 0.7,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "layoutVariety",
+        "type": "number",
+        "default": 0.6,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "depthLayers",
+        "type": "number",
+        "default": 24,
+        "min": 1,
+        "max": 64,
+        "step": 1
+      },
+      {
+        "id": "extrusion",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "soundMotion",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "intensity",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "variation",
+        "type": "number",
+        "default": 0.6,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "grain",
+        "type": "number",
+        "default": 0.6,
+        "min": 0,
+        "max": 1.5,
+        "step": 0.05
+      },
+      {
+        "id": "halftone",
+        "type": "number",
+        "default": 0.25,
+        "min": 0,
+        "max": 1.5,
+        "step": 0.05
+      },
+      {
+        "id": "metaballs",
+        "type": "number",
+        "default": 0.1,
+        "min": 0,
+        "max": 1.5,
+        "step": 0.05
+      },
+      {
+        "id": "fluid",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "renderScale",
+        "type": "number",
+        "default": 1,
+        "min": 0.4,
+        "max": 2,
+        "step": 0.05
+      },
+      {
+        "id": "trailScale",
+        "type": "number",
+        "default": 0.5,
+        "min": 0.25,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "showStats",
+        "type": "bool",
+        "default": false
+      }
+    ],
+    "visual": {
+      "styles": [
+        "dreamy",
+        "dynamic",
+        "atmospheric"
+      ],
+      "audioReactive": true
+    },
+    "quality": [
+      "low",
+      "normal"
+    ],
+    "changelog": "新增原版舞台，沿用统一 Pro、独立正背屏参数和本机固定渲染器。外部头像文件不进入远程参数包。"
+  }
+]

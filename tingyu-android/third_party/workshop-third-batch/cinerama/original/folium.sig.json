@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "cinerama",
+  "modVersion": "1.0.1",
+  "digest": "sha256:0bd4cb7bebc2795e15cf6dcd5fbbfb799730f10b191899a1205d7695e2f7d29d",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-23T14:01:52.556Z",
+  "signature": "6rbETWm7jO3TTyTKFuuBLf1Noo08dgqXFySzRBAX7Gv7cB859uquHrEcnejZRarkuG26tJW8K1U4ZgGuehO9Cw=="
+}

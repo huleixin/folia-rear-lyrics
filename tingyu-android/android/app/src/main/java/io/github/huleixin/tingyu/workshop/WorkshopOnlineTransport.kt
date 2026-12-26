@@ -17,8 +17,8 @@ internal class WorkshopBetaProof(val manifestRawJson:String,val revision:Long,va
 internal class WorkshopSourceReceipt(val releaseId:String,val apkSha256:String,val sourceSha256:String,val size:Long,val versionCode:Long,val token:String,val expiresAt:Long)
 /** Finite protected theme ABI; immutable manifest and route must agree exactly. */
 internal object ProtectedThemeVersionPolicy {
-    fun minimum(version:String):Long?=when(version){"1.2.26"->588L;"1.2.27"->590L;"1.2.28"->595L;"1.2.29"->601L;"1.2.30"->602L;"1.2.31"->603L;"1.2.32"->608L;else->null}
-    fun accepts(version:String,buildId:String,min:Long,proofVersion:Long):Boolean = minimum(version)==min&&proofVersion>=min&&buildId.matches(Regex("tingyu-theme-"+Regex.escape(version)+"-[0-9a-f]{12}-maml"))&&(version!="1.2.29"||buildId=="tingyu-theme-1.2.29-8ca66410523f-maml")&&(version!="1.2.30"||buildId=="tingyu-theme-1.2.30-9dc57dfc6881-maml")&&(version!="1.2.31"||buildId=="tingyu-theme-1.2.31-f696ae8cb83f-maml")&&(version!="1.2.32"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme132Build(buildId))
+    fun minimum(version:String):Long?=when(version){"1.2.26"->588L;"1.2.27"->590L;"1.2.28"->595L;"1.2.29"->601L;"1.2.30"->602L;"1.2.31"->603L;"1.2.32"->608L;"1.2.33"->610L;else->null}
+    fun accepts(version:String,buildId:String,min:Long,proofVersion:Long):Boolean = minimum(version)==min&&proofVersion>=min&&buildId.matches(Regex("tingyu-theme-"+Regex.escape(version)+"-[0-9a-f]{12}-maml"))&&(version!="1.2.29"||buildId=="tingyu-theme-1.2.29-8ca66410523f-maml")&&(version!="1.2.30"||buildId=="tingyu-theme-1.2.30-9dc57dfc6881-maml")&&(version!="1.2.31"||buildId=="tingyu-theme-1.2.31-f696ae8cb83f-maml")&&(version!="1.2.32"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme132Build(buildId))&&(version!="1.2.33"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme133Build(buildId))
 }
 internal class WorkshopGrantToken(val value:String,val expiresAtMs:Long)
 internal class WorkshopGrantSession(
@@ -250,9 +250,10 @@ internal class WorkshopStableTransport(
     private val betaAuthStore:io.github.huleixin.tingyu.update.BetaAuthStore=io.github.huleixin.tingyu.update.BetaAuthStore(context.applicationContext),
     private val previewCatalogueVersion:Int=1,
     private val stableCatalogueV2:Boolean=false,
+    private val stableCatalogueV3:Boolean=false,
 ):WorkshopTransport {
     private val stablePrefix="/api/stage-workshop/stable/"
-    private val stableV2Prefix="/api/stage-workshop/stable-v2/"
+    private val stableV2Prefix=if(stableCatalogueV3)"/api/stage-workshop/stable-v3/" else "/api/stage-workshop/stable-v2/"
     private val firstBatch=setOf(WORKSHOP_SWEET_ID,WORKSHOP_SCENE_ID,WORKSHOP_PIXEL_ID,WORKSHOP_MOON_ID)
     private val previewPrefix="/api/stage-workshop/mobile-preview-v1/"
     private val prefix=if(stableCatalogueV2)stableV2Prefix else if(previewCatalog&&previewCatalogueVersion==2)"/api/stage-workshop/mobile-preview-v2/" else if(previewCatalog)previewPrefix else stablePrefix

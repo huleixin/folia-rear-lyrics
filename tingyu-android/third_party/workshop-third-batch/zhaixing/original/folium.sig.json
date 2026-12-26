@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "zhaixing",
+  "modVersion": "1.0.0",
+  "digest": "sha256:c1496440c995b45162ead8007186027bb21dcbfdf11e2ba497da236b9f84eef8",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-18T01:14:54.255Z",
+  "signature": "wx3sEVlw78M5CNzQKcZscmaNs0eg7Koi2yymGU/6DRS38NXLoD/Pa+XB2DtX8HFipHDoVNWpxe5l4pu8hwo5Dw=="
+}

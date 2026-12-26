@@ -32,6 +32,15 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class WorkshopStableTransportTest {
+    @Test fun compiledCatalogueHasSeparateUrlScopeAndKeepsLegacyResources() {
+        val c=ApplicationProvider.getApplicationContext<Context>()
+        val modern=WorkshopStableTransport(c,listOf("feedback.20262000.xyz"),stableCatalogueV2=true,stableCatalogueV3=true)
+        val prior=WorkshopStableTransport(c,listOf("feedback.20262000.xyz"),stableCatalogueV2=true)
+        val url="https://feedback.20262000.xyz/api/stage-workshop/stable-v3/packages/ext%3Atingyu.cinerama/1"
+        assertTrue(modern.approvedUrl(url));assertFalse(prior.approvedUrl(url))
+        assertFalse(modern.approvedUrl(url.replace("stable-v3","stable-v2")))
+        assertTrue(modern.approvedUrl("https://feedback.20262000.xyz/api/stage-workshop/stable/packages/ext%3Acloudy.huanjing/3"))
+    }
     private object B64 : WorkshopBase64 {
         override fun encode(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
         override fun decode(value: String): ByteArray = Base64.getDecoder().decode(value)

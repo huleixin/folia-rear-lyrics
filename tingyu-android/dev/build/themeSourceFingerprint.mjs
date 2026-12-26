@@ -7,6 +7,7 @@ export const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../
 // Runtime contracts live outside src and must participate in identical renderer identities.
 export const themeSharedSourceInputs=Object.freeze([
  'shared/workshopSecondBatch.mjs','shared/workshopSecondBatch.d.mts',
+ 'shared/workshopThirdBatch.mjs','shared/workshopThirdBatch.d.mts',
  'shared/workshopDeclarativeScene.mjs','shared/workshopDeclarativeScene.d.mts',
 ]);
 export async function themeSourceFingerprint(){

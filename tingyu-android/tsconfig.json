@@ -40,6 +40,9 @@
     "theme-stage/dist",
     "theme-stage/upstream",
     "widget-demo",
-    "third_party/workshop"
+    "third_party/workshop",
+    "third_party/workshop-third-batch",
+    "src/components/visualizer/workshop/thirdBatch/upstream",
+    "src/components/visualizer/workshop/thirdBatch/compiled/*.mjs"
   ]
 }

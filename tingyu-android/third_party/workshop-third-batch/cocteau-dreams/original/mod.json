@@ -1,0 +1,13 @@
+{
+  "folium": 1,
+  "id": "cocteau-dreams",
+  "name": "Cocteau Dreams",
+  "version": "1.0.2",
+  "author": "kisu-nitai",
+  "description": "Psychedelic dream-pop lyric style: long-exposure light trails, chunky 3D lettering, shard sparks, fluid motion and living-film veins that fuse with the album cover. Soft, Normal and Intense presets; cover art optional (transparent by default). Recommended font: Heavitas. Preview: Intense preset with Heavitas, on \"Heaven or Las Vegas\" by Cocteau Twins.",
+  "client": "client.mjs",
+  "preview": "preview.jpg",
+  "permissions": [
+    "filesystem.data"
+  ]
+}
