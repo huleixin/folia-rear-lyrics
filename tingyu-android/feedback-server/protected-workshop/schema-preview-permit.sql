@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS preview_permit(id INTEGER PRIMARY KEY CHECK(id=1),device_hash TEXT NOT NULL,prior_release_id TEXT NOT NULL,prior_apk_sha256 TEXT NOT NULL,target_release_id TEXT NOT NULL,target_apk_sha256 TEXT NOT NULL,expires_at INTEGER NOT NULL);

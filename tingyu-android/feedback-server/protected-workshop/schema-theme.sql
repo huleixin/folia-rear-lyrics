@@ -1,0 +1,2 @@
+CREATE TABLE IF NOT EXISTS theme_packages(release_id TEXT NOT NULL,apk_sha256 TEXT NOT NULL,theme_sha256 TEXT NOT NULL,size_bytes INTEGER NOT NULL,object_key TEXT NOT NULL,build_id TEXT NOT NULL,min_version_code INTEGER NOT NULL,changelog TEXT NOT NULL,PRIMARY KEY(release_id,apk_sha256));
+CREATE TABLE IF NOT EXISTS theme_sources(release_id TEXT NOT NULL,apk_sha256 TEXT NOT NULL,theme_sha256 TEXT NOT NULL,source_sha256 TEXT NOT NULL,size_bytes INTEGER NOT NULL,object_key TEXT NOT NULL,PRIMARY KEY(release_id,apk_sha256,theme_sha256));

@@ -1,0 +1,11 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {themeVersionFor} from './worker.mjs';
+// The new theme keeps the protected exact-build and host floor checks.
+test('610 theme accepts only the reviewed 1.2.33 receipt',()=>{
+ const build='tingyu-theme-1.2.33-31bd5ac620f6-maml';
+ assert.equal(themeVersionFor(build,610),'1.2.33');
+ assert.equal(themeVersionFor(build,609),null);
+ assert.equal(themeVersionFor('tingyu-theme-1.2.33-000000000000-maml',610),null);
+ assert.equal(themeVersionFor('tingyu-theme-1.2.33-31bd5ac620f6-html',610),null);
+ assert.equal(themeVersionFor('tingyu-theme-1.2.31-f696ae8cb83f-maml',603),'1.2.31');
+});

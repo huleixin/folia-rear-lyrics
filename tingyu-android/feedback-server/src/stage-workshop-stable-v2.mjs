@@ -130,7 +130,8 @@ async function adminScene(req,env,path){
   await entry('https://feedback.20262000.xyz',r,true);
   // Never publish a version lower than a previously published/retired version. Older live
   // immutable bytes remain usable by signed older catalogues until explicitly retired.
-  // Conservative envelope bound (base64 expands again in the signed envelope).
+  // Count UTF-8 bytes, 1 KiB of entry overhead and 2 KiB of envelope metadata.
+  // 280,000 payload bytes expand to <384 KiB, the unchanged Android envelope limit.
   // Count every previously live version, not just the latest, so old signatures
   // and concurrent activation cannot exhaust the response limit.
   const out=await env.DB.batch([env.DB.prepare(`UPDATE workshop_stable_v2_scenes SET status='live' WHERE id=? AND version_code=? AND status='staged' AND sha256=? AND preview_sha=?
@@ -138,10 +139,10 @@ async function adminScene(req,env,path){
    AND (SELECT COUNT(DISTINCT id) FROM workshop_stable_v2_scenes WHERE status IN ('live','retired'))<56
    AND (SELECT COUNT(*) FROM workshop_stable_v2_scenes WHERE status IN ('live','retired'))<508
    AND NOT EXISTS(SELECT 1 FROM workshop_stable_packages WHERE id=?)
-   AND (COALESCE((SELECT SUM(length(manifest_json)+COALESCE(length(q.base64),0)+1024) FROM workshop_stable_packages p LEFT JOIN workshop_stable_previews q ON p.id=q.id AND p.version_code=q.version_code WHERE p.status='live'),0)
-   + COALESCE((SELECT SUM(length(manifest_json)+length(base64)+1024) FROM workshop_stable_v2_packages),0)
-   + COALESCE((SELECT SUM(length(manifest_json)+length(base64)+1024) FROM workshop_stable_v2_scenes WHERE status='live'),0)
-   + length(manifest_json)+length(base64)+1024+65536)<250000`).bind(id,v,b.sha256,r.preview_sha,id,v,id),bump(env)]);
+   AND (COALESCE((SELECT SUM(length(CAST(manifest_json AS BLOB))+COALESCE(length(q.base64),0)+1024) FROM workshop_stable_packages p LEFT JOIN workshop_stable_previews q ON p.id=q.id AND p.version_code=q.version_code WHERE p.status='live'),0)
+   + COALESCE((SELECT SUM(length(CAST(manifest_json AS BLOB))+length(base64)+1024) FROM workshop_stable_v2_packages),0)
+   + COALESCE((SELECT SUM(length(CAST(manifest_json AS BLOB))+length(base64)+1024) FROM workshop_stable_v2_scenes WHERE status='live'),0)
+   + length(CAST(manifest_json AS BLOB))+length(base64)+1024+2048)<280000`).bind(id,v,b.sha256,r.preview_sha,id,v,id),bump(env)]);
   if(out[0].meta?.changes!==1)return fail('activation_conflict',409);
   await audit(env,'scene_activate',{id,versionCode:v,sha256:r.sha256});
   return json({ok:true,status:'live'},200,NO_STORE);
