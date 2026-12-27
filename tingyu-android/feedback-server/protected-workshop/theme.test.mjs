@@ -81,3 +81,10 @@ test('third finite exact version',()=>{assert.equal(themeVersionFor('tingyu-them
 test('second batch finite theme version',()=>{assert.equal(themeVersionFor('tingyu-theme-1.2.29-8ca66410523f-maml',601),'1.2.29');assert.equal(themeVersionFor('tingyu-theme-1.2.29-8ca66410523f-maml',600),null);assert.equal(themeVersionFor('tingyu-theme-1.2.29-123456789abc-maml',601),null);assert.equal(themeVersionFor('tingyu-theme-1.2.30-5fdec92b5375-maml',601),null)});
 
 test('fidelity finite theme binding',()=>{assert.equal(themeVersionFor('tingyu-theme-1.2.30-9dc57dfc6881-maml',602),'1.2.30');assert.equal(themeVersionFor('tingyu-theme-1.2.30-9dc57dfc6881-maml',601),null);assert.equal(themeVersionFor('tingyu-theme-1.2.30-123456789abc-maml',602),null);assert.equal(themeVersionFor('tingyu-theme-1.2.30-c0ef0117234e-maml',602),null)});
+
+test('rear reading theme exact binding',()=>{
+ assert.equal(themeVersionFor('tingyu-theme-1.2.34-97b98439be46-maml',612),'1.2.34');
+ assert.equal(themeVersionFor('tingyu-theme-1.2.34-97b98439be46-maml',611),null);
+ assert.equal(themeVersionFor('tingyu-theme-1.2.34-123456789abc-maml',612),null);
+ assert.equal(themeVersionFor('tingyu-theme-1.2.33-31bd5ac620f6-maml',610),'1.2.33');
+});

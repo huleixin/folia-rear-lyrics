@@ -5,6 +5,31 @@ export function createStage(){
 var ReviewedStage = (function(exports) {
 
 Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toStringTag]: { value: 'Module' } });
+//#region src/components/visualizer/workshop/thirdBatch/readingSurface.mjs
+	function readingBounds(ctx, width, height) {
+		const w = Math.max(1, width), h = Math.max(1, height), r = ctx.getSurface?.().safeArea;
+		const left = Math.max(0, Math.min(w - 1, Number(r?.left) || 0));
+		const top = Math.max(0, Math.min(h - 1, Number(r?.top) || 0));
+		return {
+			left,
+			top,
+			width: Math.max(1, Math.min(w - left, Number(r?.width) || w)),
+			height: Math.max(1, Math.min(h - top, Number(r?.height) || h))
+		};
+	}
+	function placeReadingLayer(node, bounds) {
+		node.dataset.workshopReading = "true";
+		Object.assign(node.style, {
+			inset: "auto",
+			left: bounds.left + "px",
+			top: bounds.top + "px",
+			width: bounds.width + "px",
+			height: bounds.height + "px",
+			boxSizing: "border-box"
+		});
+	}
+
+//#endregion
 //#region src/components/visualizer/workshop/thirdBatch/upstream/wave-light/client.mjs
 	function activate(folium) {
 		const hostMinor = Number(folium?.host?.folium?.minor) || 0;
@@ -110,16 +135,19 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		cv.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;";
 		container.appendChild(cv);
 		const g = cv.getContext("2d");
+		const reading = document.createElement("div");
+		reading.style.cssText = "position:absolute;inset:0;overflow:hidden;";
+		container.appendChild(reading);
 		const keywordEl = document.createElement("div");
 		keywordEl.style.cssText = [
 			"position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);",
 			"font-weight:800;line-height:1;pointer-events:none;user-select:none;",
 			"opacity:0.92;letter-spacing:0.02em;white-space:nowrap;"
 		].join("");
-		container.appendChild(keywordEl);
+		reading.appendChild(keywordEl);
 		const centreCol = document.createElement("div");
 		centreCol.style.cssText = ["position:absolute;inset:0;display:flex;align-items:center;justify-content:center;", "box-sizing:border-box;padding:0 7%;pointer-events:none;"].join("");
-		container.appendChild(centreCol);
+		reading.appendChild(centreCol);
 		const lineEl = document.createElement("div");
 		lineEl.style.cssText = "max-width:100%;text-wrap:balance;line-height:1.3;font-weight:700;text-align:center;";
 		centreCol.appendChild(lineEl);
@@ -129,10 +157,11 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			"max-width:70%;text-align:center;line-height:1.5;font-weight:400;",
 			"pointer-events:none;text-shadow:0 1px 8px rgba(0,0,0,0.35);"
 		].join("");
-		container.appendChild(translationEl);
+		reading.appendChild(translationEl);
 		let disposed = false;
 		let width = 1;
 		let height = 1;
+		let textWidth = 1, textHeight = 1;
 		let dpr = Math.min(window.devicePixelRatio || 1, 1.75, ctx.getSurface().dprLimit);
 		let lastLineIndex = null;
 		let lastTextKey = "";
@@ -321,12 +350,12 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			keywordEl.style.left = "50%";
 			keywordEl.style.top = "50%";
 			centreCol.style.transform = "";
-			const baseTop = Math.round(height * .75 + kFontPx / 4);
+			const baseTop = Math.min(textHeight * .9, Math.round(textHeight * .75 + kFontPx / 4));
 			translationEl.style.left = "50%";
 			translationEl.style.top = `${baseTop}px`;
-			const cr = container.getBoundingClientRect();
+			const cr = reading.getBoundingClientRect();
 			if (!cr.width || !cr.height) return;
-			const scale = cr.width / Math.max(1, container.offsetWidth || cr.width) || 1;
+			const scale = cr.width / Math.max(1, reading.offsetWidth || cr.width) || 1;
 			const cx = cr.left + cr.width / 2;
 			const layerCenter = (el) => {
 				const r = el.getBoundingClientRect();
@@ -351,7 +380,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			const tr = layerCenter(translationEl);
 			if (!tr.empty) {
 				translationEl.style.left = `calc(50% + ${px((cx - tr.x) / scale)})`;
-				translationEl.style.top = `calc(${baseTop}px + ${px((cr.top + cr.height * .75 + kFontPx / 4 - tr.y) / scale)})`;
+				translationEl.style.top = `calc(${baseTop}px + ${px((cr.top + baseTop - tr.y) / scale)})`;
 			}
 		};
 		const applyTypography = () => {
@@ -360,7 +389,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			const display = ctx.getDisplay();
 			const stack = safeFontStack(folium, theme);
 			const weight = safeWeight(folium, theme, 700);
-			const base = Math.round(Math.min(Math.max(height * .085, 18), 110) * s.textScale * display.lyricsFontScale);
+			const base = Math.round(Math.min(Math.max(textHeight * .085, 18), 110) * s.textScale * display.lyricsFontScale);
 			container.style.fontFamily = stack;
 			lineEl.style.fontSize = `${base}px`;
 			lineEl.style.fontWeight = String(weight);
@@ -591,7 +620,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			keywordEl.textContent = keyword;
 			keywordEl.style.display = keyword && showText && s.keyword ? "" : "none";
 			const kLen = keyword.length || 3;
-			kFontPx = Math.max(28, Math.min(height * .42, width * .8 / kLen) * (.55 + .45 * s.textScale)) * .8;
+			kFontPx = Math.max(28, Math.min(textHeight * .42, textWidth * .8 / kLen) * (.55 + .45 * s.textScale)) * .8;
 			if (keyword) {
 				keywordEl.style.fontSize = `${kFontPx}px`;
 				const kwBlur = Math.max(2, Math.round(kFontPx * .025));
@@ -645,6 +674,10 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		const offResize = ctx.onResize((size) => {
 			width = Math.max(1, size.width);
 			height = Math.max(1, size.height);
+			const bounds = readingBounds(ctx, width, height);
+			textWidth = bounds.width;
+			textHeight = bounds.height;
+			placeReadingLayer(reading, bounds);
 			refreshAll(false);
 			if (ctx.staticMode) draw(12e3);
 		});

@@ -3,6 +3,12 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 import org.json.JSONObject;
 public class ThemeWorkshopProjectionTest {
+ @Test public void rearReadingThemeRequiresMatchingTriplet(){
+  assertTrue(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_134,ThemeWorkshopProjection.HTML_134,ThemeWorkshopProjection.JS_134,2,1));
+  assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_134,ThemeWorkshopProjection.HTML_133,ThemeWorkshopProjection.JS_134,2,1));
+  assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_134,ThemeWorkshopProjection.HTML_134,ThemeWorkshopProjection.JS_133,2,1));
+  assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_134,ThemeWorkshopProjection.HTML_134,ThemeWorkshopProjection.JS_134,2,2));
+ }
  @Test public void thirdBatchNeedsMatchingCompiledManifestAndExact133Receipt()throws Exception{
   assertTrue(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_133,ThemeWorkshopProjection.HTML_133,ThemeWorkshopProjection.JS_133,2,1));
   assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_133,ThemeWorkshopProjection.HTML_132,ThemeWorkshopProjection.JS_133,2,1));

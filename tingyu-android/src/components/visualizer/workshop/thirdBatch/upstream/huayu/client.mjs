@@ -221,7 +221,7 @@ const mountHuayu = (folium, container, ctx) => {
     let failed = false;
     let stage = null;
     let visible = read(() => ctx.getDisplay()?.showText, true) !== false;
-    host.style.visibility = visible ? 'visible' : 'hidden';
+    host.style.visibility = 'visible';
 
     const fail = (error) => {
         if (failed || disposed) return;
@@ -334,6 +334,8 @@ const mountHuayu = (folium, container, ctx) => {
             clock: clockMs,
             settings: () => live,
             manual: true,
+            readingBounds: () => ctx.getSurface().safeArea,
+            showText: () => ctx.getDisplay()?.showText !== false,
             text: (text) => translate(text, currentLocale()),
             // 点「待播」标题：只收起本舞台的会话栏（Folia 的舞台上下文没有写设置的接口，面板里的「待播列表」仍可重新打开）。
             onHideContacts: () => {
@@ -383,7 +385,7 @@ const mountHuayu = (folium, container, ctx) => {
     };
 
     const offFrame = ctx.onFrame((timestamp) => {
-        if (disposed || failed || !stage || !visible) {
+        if (disposed || failed || !stage) {
             lastTs = 0;
             return;
         }
@@ -447,7 +449,7 @@ const mountHuayu = (folium, container, ctx) => {
         const nextVisible = read(() => ctx.getDisplay()?.showText, true) !== false;
         if (nextVisible !== visible) {
             visible = nextVisible;
-            host.style.visibility = visible ? 'visible' : 'hidden';
+            force = true;
             if (visible) {
                 force = true;
                 settled = false;

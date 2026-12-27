@@ -9,6 +9,7 @@ const browser=await chromium.launch({headless:true,args:['--use-angle=swiftshade
 const report=[];
 try{
  for(const [id,meta] of Object.entries(THIRD_BATCH_METADATA)){
+  if(process.argv[3]&&meta.slug!==process.argv[3])continue;
   for(const target of ['front','rear','thumbnail']){
    const page=await browser.newPage({viewport:target==='front'?{width:393,height:852}:target==='rear'?{width:765,height:462}:{width:320,height:200},deviceScaleFactor:1});
    console.log('rendering',meta.slug,target);const errors=[];page.on('pageerror',e=>errors.push(e.message));

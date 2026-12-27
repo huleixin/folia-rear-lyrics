@@ -65,10 +65,10 @@ const readBandFontPx = () => {
 export const readBandStageMetrics = (box) => {
     const viewport = typeof window === 'undefined' ? null : window;
     const root = document.documentElement;
-    const width = viewport?.innerWidth || root?.clientWidth || 0;
-    const height = viewport?.innerHeight || root?.clientHeight || 0;
+    const width = box?.clientWidth || viewport?.innerWidth || root?.clientWidth || 0;
+    const height = box?.clientHeight || viewport?.innerHeight || root?.clientHeight || 0;
     return {
-        rootFontPx: readBandFontPx(),
+        rootFontPx: height > 0 ? height / 100 : readBandFontPx(),
         viewportWidthPx: width,
         viewportHeightPx: height,
         boxWidthPx: box?.clientWidth || 0,
@@ -540,7 +540,7 @@ const buildSmallType = ({ plan, style, palette, set, readOptions }) => {
         // 字号见上面的 fontVh：本体是 TUNING.smallType.baseVh，倍率来自面板的「文字样式 · 字号」。
         // 只兜像素下限，不写上界——解算层的 maxFontVh 已经是上界，再写一条 px 上限会在
         // 高屏上抢先接管，把倍率的顶端几档（乃至整条滑块）吃掉。
-        `font-size:max(${smallType.minFontPx}px, ${(fontVh * textStyle.fontScale).toFixed(2)}vh)`,
+        `font-size:max(${smallType.minFontPx}px, ${(fontVh * textStyle.fontScale).toFixed(2)}cqh)`,
         ...skinOf(palette),
     ].join(';'));
 
@@ -618,7 +618,7 @@ const buildHero = ({ plan, style, palette, set, readOptions }) => {
              * HERO_CHUNK_SCALE_POOL）；上限仍受该块自己的安全字号约束，不会出屏。
              * 字号写在容器上、两层继承——两层必须一模一样，差一点就叠不齐。
              */
-            `font-size:max(${CINERAMA_TUNING.hero.minFontPx}px, ${((chunk.fontVh ?? style.heroFontVh) * textStyle.fontScale).toFixed(2)}vh)`,
+            `font-size:max(${CINERAMA_TUNING.hero.minFontPx}px, ${((chunk.fontVh ?? style.heroFontVh) * textStyle.fontScale).toFixed(2)}cqh)`,
             ...(chunk.italic ? ['font-style:italic'] : []),
         ].join(';'));
         /*
@@ -1033,7 +1033,7 @@ const buildMarqueeRing = ({ marquee, palette, readOptions }) => {
 const bandFontDeclarations = (bandFontCq) => {
     const value = (Number.isFinite(bandFontCq) ? bandFontCq : 0).toFixed(2);
     return [
-        `font-size:max(12px, ${value}vh)`,
+        `font-size:max(12px, ${value}cqh)`,
         `font-size:max(12px, min(${value}cqh, ${value}cqw))`,
     ];
 };
@@ -1944,7 +1944,7 @@ const buildRibbon = ({ plan, style, palette, set, readOptions, relay }) => {
             `top:${strip.topPct.toFixed(2)}%`,
             // 厚度是独立的 vh 值，不再由字号撑出来（字号一大整条就跟着变粗）。
             `height:${strip.thicknessVh.toFixed(2)}vh`,
-            `font-size:clamp(10px, ${strip.fontVh.toFixed(2)}vh, ${strip.thicknessVh.toFixed(2)}vh)`,
+            `font-size:clamp(10px, ${strip.fontVh.toFixed(2)}vh, ${strip.thicknessVh.toFixed(2)}cqh)`,
             'line-height:1',
             // 配色一律取自主题（见 ribbonSkin）：实底 accent 带 + 主题背景色反白。
             `background:${skin.fill}`,

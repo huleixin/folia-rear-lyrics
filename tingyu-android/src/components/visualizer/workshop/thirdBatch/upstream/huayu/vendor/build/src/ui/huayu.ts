@@ -269,6 +269,8 @@ export interface HuayuStageOptions {
   text?: (text: string) => string;
   /** Folia：不自己起 requestAnimationFrame，由宿主用 render(now) 驱动（暂停 / 静态预览可完全控住）。 */
   manual?: boolean;
+  readingBounds?: () => {left:number;top:number;width:number;height:number} | undefined;
+  showText?: () => boolean;
   /** Folia：点左上角「待播」标题收起会话栏时回调（宿主没法在这里写 Folia 设置，交给客户端处理）。 */
   onHideContacts?: () => void;
 }
@@ -365,6 +367,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
 
   /* ── 画布尺寸 ─────────────────────────────────────────────── */
 
+  let fullWidth = 1, fullHeight = 1, readingLeft = 0, readingTop = 0;
   let viewWidth = 1;
   let viewHeight = 1;
   let dpr = 1;
@@ -465,13 +468,17 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
 
   const resize = (): void => {
 
-    viewWidth = Math.max(1, Math.round(root.clientWidth || window.innerWidth));
-    viewHeight = Math.max(1, Math.round(root.clientHeight || window.innerHeight));
+    fullWidth = Math.max(1, Math.round(root.clientWidth || window.innerWidth));
+    fullHeight = Math.max(1, Math.round(root.clientHeight || window.innerHeight));
+    const reading = options.readingBounds?.();
+    readingLeft = reading?.left ?? 0; readingTop = reading?.top ?? 0;
+    viewWidth = Math.max(1, reading?.width ?? fullWidth);
+    viewHeight = Math.max(1, reading?.height ?? fullHeight);
     dpr = Math.min(2, Number(root.closest<HTMLElement>("[data-workshop-dpr-limit]")?.dataset.workshopDprLimit)||2, Math.max(1, window.devicePixelRatio || 1));
-    canvas.width = Math.round(viewWidth * dpr);
-    canvas.height = Math.round(viewHeight * dpr);
-    canvas.style.width = `${viewWidth}px`;
-    canvas.style.height = `${viewHeight}px`;
+    canvas.width = Math.round(fullWidth * dpr);
+    canvas.height = Math.round(fullHeight * dpr);
+    canvas.style.width = `${fullWidth}px`;
+    canvas.style.height = `${fullHeight}px`;
     metrics();
     layoutKey = layoutKeyOf();
     layoutCache.clear();
@@ -1478,8 +1485,8 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
 
   /** 封面铺底：缩到 1/3 分辨率画一次模糊，再整块放大 —— 每帧只是一次 drawImage。 */
   const buildBackdrop = (image: HTMLImageElement, key: string): void => {
-    const w = Math.max(2, Math.round(viewWidth / 3));
-    const h = Math.max(2, Math.round(viewHeight / 3));
+    const w = Math.max(2, Math.round(fullWidth / 3));
+    const h = Math.max(2, Math.round(fullHeight / 3));
     const buffer = document.createElement('canvas');
     buffer.width = w;
     buffer.height = h;
@@ -1518,9 +1525,9 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
     const image = src ? avatarImageOf(src) : null;
     // 封面还没解码好：这一帧什么都不画，让舞台自己的浅底兜着，别闪一块纯色。
     if (!image) return;
-    const key = `${src}|${Math.round(viewWidth)}|${Math.round(viewHeight)}|${dpr}`;
+    const key = `${src}|${Math.round(fullWidth)}|${Math.round(fullHeight)}|${dpr}`;
     if (!bgCache || bgCacheKey !== key) buildBackdrop(image, key);
-    if (bgCache) ctx.drawImage(bgCache, 0, 0, viewWidth, viewHeight);
+    if (bgCache) ctx.drawImage(bgCache, 0, 0, fullWidth, fullHeight);
   };
 
   const paintAvatar = (site: Site, top: number, alpha: number): void => {
@@ -2558,8 +2565,6 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
     ctx.stroke();
 
     ctx.restore();
-
-    ctx.restore();
     ctx.textAlign = 'left';
   };
 
@@ -2598,7 +2603,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
     try {
       if (ctx) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, viewWidth, viewHeight);
+        ctx.clearRect(0, 0, fullWidth, fullHeight);
         ctx.shadowBlur = 0;
         ctx.shadowOffsetY = 0;
         ctx.globalAlpha = 1;
@@ -2608,6 +2613,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
 
         // 背景先铺：封面或透明（画在镜头变换之外，镜头推拉时背景不动）。
         paintBackdrop();
+        if (options.showText?.() === false) {markPainted(); return;}
 
         // 整层淡入：切歌 / 跳播 / 刚进页面都从 0 起，避免上一首的句子闪一帧。
         const cfg = config();
@@ -2671,6 +2677,8 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
         // 手动发出的消息也要先落位：它插在当前句后面，镜头得把它算成最新的一条。
         syncLocals(dt);
         ctx.save();
+        ctx.translate(readingLeft,readingTop);
+        ctx.beginPath(); ctx.rect(0,0,viewWidth,viewHeight); ctx.clip();
         if (cfg.chatWindow) drawWindow(ctx, index, songMs);
         // 会话栏固定贴在左侧，不跟镜头走：翻会话是「界面」在动，不是画面在动。
         paintRail(layerAlpha, dt);

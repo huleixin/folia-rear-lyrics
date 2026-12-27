@@ -387,6 +387,9 @@ export class CocteauRenderer {
     this._i(S, 'uTimes', 4);
 
     const sc = frame.scene;
+    const reading=frame.readingRect ?? [0,0,1,1];
+    gl.uniform4fv(this._u(S,'uReadingRect'),reading);
+    this._f(S,'uTextAsp',cw*reading[2]/(ch*reading[3]));
     this._2(S, 'uRes', cw, ch);
     this._2(S, 'uTrailTexel', 1 / this.trailInfo.w, 1 / this.trailInfo.h);
     this._2(S, 'uMaskTexel', this.maskTexel[0], this.maskTexel[1]);

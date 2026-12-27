@@ -1,3 +1,4 @@
+import {readingBounds,placeReadingLayer} from '../../readingSurface.mjs';
 // client.mjs — the whole wave-light mod.
 //
 // A lyric animation *mode* modelled on QQ Music's 「动感波光」: the page is a
@@ -131,6 +132,10 @@ function mountWaveLight(folium, container, ctx) {
     container.appendChild(cv);
     const g = cv.getContext('2d');
 
+    const reading = document.createElement('div');
+    reading.style.cssText = 'position:absolute;inset:0;overflow:hidden;';
+    container.appendChild(reading);
+
     // ---- keyword watermark -------------------------------------------------
     // The line's heaviest word (see keywordOf), huge and dark, floating behind
     // the lyric text — exactly co-centred with it.
@@ -140,7 +145,7 @@ function mountWaveLight(folium, container, ctx) {
         'font-weight:800;line-height:1;pointer-events:none;user-select:none;',
         'opacity:0.92;letter-spacing:0.02em;white-space:nowrap;',
     ].join('');
-    container.appendChild(keywordEl);
+    reading.appendChild(keywordEl);
 
     // ---- current line ------------------------------------------------------
     // A centred flex column holding ONLY the active line, so the lyric is
@@ -151,7 +156,7 @@ function mountWaveLight(folium, container, ctx) {
         'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;',
         'box-sizing:border-box;padding:0 7%;pointer-events:none;',
     ].join('');
-    container.appendChild(centreCol);
+    reading.appendChild(centreCol);
 
     const lineEl = document.createElement('div');
     lineEl.style.cssText = 'max-width:100%;text-wrap:balance;line-height:1.3;font-weight:700;text-align:center;';
@@ -168,12 +173,13 @@ function mountWaveLight(folium, container, ctx) {
         'max-width:70%;text-align:center;line-height:1.5;font-weight:400;',
         'pointer-events:none;text-shadow:0 1px 8px rgba(0,0,0,0.35);',
     ].join('');
-    container.appendChild(translationEl);
+    reading.appendChild(translationEl);
 
     // ---- state -------------------------------------------------------------
     let disposed = false;
     let width = 1;
     let height = 1;
+    let textWidth = 1, textHeight = 1;
     let dpr = Math.min(window.devicePixelRatio || 1, 1.75, ctx.getSurface().dprLimit);
     let lastLineIndex = null;
     let lastTextKey = '';
@@ -414,16 +420,16 @@ function mountWaveLight(folium, container, ctx) {
         keywordEl.style.left = '50%';
         keywordEl.style.top = '50%';
         centreCol.style.transform = '';
-        const baseTop = Math.round(height * 0.75 + kFontPx / 4);
+        const baseTop = Math.min(textHeight * .9, Math.round(textHeight * 0.75 + kFontPx / 4));
         translationEl.style.left = '50%';
         translationEl.style.top = `${baseTop}px`;
 
         // 2. Measure. Without layout there is nothing to correct yet.
-        const cr = container.getBoundingClientRect();
+        const cr = reading.getBoundingClientRect();
         if (!cr.width || !cr.height) return;
         // If the host scales the container, on-screen deltas are in scaled
         // pixels; divide them back out so the correction is exact.
-        const scale = cr.width / Math.max(1, container.offsetWidth || cr.width) || 1;
+        const scale = cr.width / Math.max(1, reading.offsetWidth || cr.width) || 1;
         const cx = cr.left + cr.width / 2;
         const layerCenter = (el) => {
             const r = el.getBoundingClientRect();
@@ -455,7 +461,7 @@ function mountWaveLight(folium, container, ctx) {
         const tr = layerCenter(translationEl);
         if (!tr.empty) {
             translationEl.style.left = `calc(50% + ${px((cx - tr.x) / scale)})`;
-            translationEl.style.top = `calc(${baseTop}px + ${px((cr.top + cr.height * 0.75 + kFontPx / 4 - tr.y) / scale)})`;
+            translationEl.style.top = `calc(${baseTop}px + ${px((cr.top + baseTop - tr.y) / scale)})`;
         }
     };
 
@@ -467,7 +473,7 @@ function mountWaveLight(folium, container, ctx) {
         const weight = safeWeight(folium, theme, 700);
         // The active line is the centrepiece: noticeably larger than a normal
         // lyric layout (the reference runs it at roughly a tenth of the page).
-        const base = Math.round(Math.min(Math.max(height * 0.085, 18), 110) * s.textScale * display.lyricsFontScale);
+        const base = Math.round(Math.min(Math.max(textHeight * 0.085, 18), 110) * s.textScale * display.lyricsFontScale);
 
         container.style.fontFamily = stack;
         lineEl.style.fontSize = `${base}px`;
@@ -772,7 +778,7 @@ function mountWaveLight(folium, container, ctx) {
         const kLen = keyword.length || 3;
         // Overall watermark scale is 80% of the old size — big enough to
         // dominate, small enough to leave the translation room below.
-        kFontPx = Math.max(28, Math.min(height * 0.42, (width * 0.8) / kLen)
+        kFontPx = Math.max(28, Math.min(textHeight * 0.42, (textWidth * 0.8) / kLen)
             * (0.55 + 0.45 * s.textScale)) * 0.8;
         if (keyword) {
             keywordEl.style.fontSize = `${kFontPx}px`;
@@ -840,6 +846,9 @@ function mountWaveLight(folium, container, ctx) {
     const offResize = ctx.onResize((size) => {
         width = Math.max(1, size.width);
         height = Math.max(1, size.height);
+        const bounds = readingBounds(ctx,width,height);
+        textWidth = bounds.width; textHeight = bounds.height;
+        placeReadingLayer(reading,bounds);
         refreshAll(false);
         if (ctx.staticMode) draw(12000);
     });

@@ -1,3 +1,4 @@
+import {readingBounds} from '../../../readingSurface.mjs';
 // Cocteau Dreams mount: owns the canvas, the rAF loop (driven by the host), the cover loading,
 // the lyric-mask build and the settings wiring. Rendering itself lives in gl.mjs, the CPU
 // particle simulation in sim.mjs and the scene direction in director.mjs.
@@ -71,6 +72,7 @@ export function mountCocteau(folium, container, ctx, shared, deps = {}) {
   const mctx = mask.getContext('2d', { willReadFrequently: true });
   let mw = 1280; let mh = 720;
   let cssW = 0; let cssH = 0;
+  let reading = {left:0,top:0,width:1,height:1};
   let current = null; // { index, line, words, times, targets }
   let curIndex = -2;
   let out1 = 0;
@@ -161,8 +163,10 @@ export function mountCocteau(folium, container, ctx, shared, deps = {}) {
     const k = Math.min(dpr * S.renderScale, Math.sqrt(3000000 / Math.max(1, cssW * cssH)));
     renderer.resize(cssW * k, cssH * k, cssW, S.trailScale);
     renderer.clearOutgoing();
-    mw = clamp(Math.round(cssW * dpr * 0.75), 640, 1920);
-    mh = Math.max(2, Math.round((mw * cssH) / cssW));
+    reading = readingBounds(ctx,cssW,cssH);
+    frame.readingRect = [reading.left/cssW, 1-(reading.top+reading.height)/cssH, reading.width/cssW, reading.height/cssH];
+    mw = clamp(Math.round(reading.width * dpr * 0.75), 640, 1920);
+    mh = Math.max(2, Math.round((mw * reading.height) / reading.width));
     mask.width = mw; mask.height = mh;
     rebuildCurrent();
     dirty = true;
@@ -235,6 +239,12 @@ export function mountCocteau(folium, container, ctx, shared, deps = {}) {
       dt, cam: director.cam, hueShift: sceneOut.hue * 0.8, lightGain: S.lightGain, lightSize: S.lightSize,
       decayHalfLife: halfLife, env,
     });
+    for(let i=0;i<frame.particleCount;i++) {
+      const j=i*STRIDE;
+      pbuf[j]=(reading.left+pbuf[j]*reading.width)/cssW;
+      pbuf[j+1]=(reading.top+pbuf[j+1]*reading.height)/cssH;
+      pbuf[j+2]*=reading.width/cssW;
+    }
     frame.dt = dt;
     frame.time = animT;
     frame.lyric = lt;

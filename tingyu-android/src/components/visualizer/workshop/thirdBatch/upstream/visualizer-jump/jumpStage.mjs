@@ -65,8 +65,13 @@ const createPillarNode = () => {
         'overflow:visible', 'transform-origin:0 0', 'will-change:transform',
     ].join(';');
 
-    node.append(svg, label);
-    return { node, svg, front, side, top, disc, left, right, label };
+    // Clip only lettering in the unprojected parent coordinates. The platform artwork
+    // keeps its original full-screen course and painter order.
+    const labelClip = document.createElement('div');
+    labelClip.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;overflow:visible;';
+    labelClip.append(label);
+    node.append(svg, labelClip);
+    return { node, svg, front, side, top, disc, left, right, label, labelClip };
 };
 
 const clamp01 = (value) => Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
@@ -314,6 +319,18 @@ export const createJumpStage = (container) => {
     };
 
     const pillars = [];
+    let reading = null, cameraX = 0, cameraY = 0;
+    const clipLabel = (entry) => {
+        if (!reading || !entry.readingBase) return;
+        const x=reading.left-cameraX-entry.readingBase.x,y=reading.top-cameraY-entry.readingBase.y;
+        const right=x+reading.width,bottom=y+reading.height;
+        const clip=`polygon(${px(x)} ${px(y)},${px(right)} ${px(y)},${px(right)} ${px(bottom)},${px(x)} ${px(bottom)})`;
+        if(entry.readingClip!==clip){entry.readingClip=clip;entry.labelClip.style.clipPath=clip;}
+    };
+    const setReadingBounds = (bounds,width,height) => {
+        reading=bounds;
+        translation.node.style.clipPath=`inset(${px(bounds.top)} ${px(Math.max(0,width-bounds.left-bounds.width))} ${px(Math.max(0,height-bounds.top-bounds.height))} ${px(bounds.left)})`;
+    };
     /** 现在画不画柱顶那块字（宿主的 `getDisplay().showText`）；见 `setTextVisible`。 */
     let textVisible = true;
     let runner = null;
@@ -379,6 +396,8 @@ export const createJumpStage = (container) => {
      */
     const moveCanvas = (offsetX, offsetY) => {
         canvas.style.transform = `translate3d(${px(offsetX)}, ${px(offsetY)}, 0)`;
+        cameraX=offsetX;cameraY=offsetY;
+        pillars.forEach(clipLabel);
     };
 
     /**
@@ -397,6 +416,8 @@ export const createJumpStage = (container) => {
      */
     const paintPillar = (entry, options) => {
         const { base, box, cylinder, colors, opacity, faceAlpha, sideAlpha, edgeAlpha, rowFade, label } = options;
+        entry.readingBase=base;
+        clipLabel(entry);
         // 方料与圆柱共用这一根壳：两套几何自带同一个 `bbox`，画哪一套由 `cylinder` 说。
         const shape = cylinder ?? box;
         const bbox = shape?.bbox ?? { x: 0, y: 0, width: 1, height: 1 };
@@ -927,6 +948,7 @@ export const createJumpStage = (container) => {
 
     return {
         root,
+        setReadingBounds,
         acquirePillar,
         arrange,
         moveCanvas,

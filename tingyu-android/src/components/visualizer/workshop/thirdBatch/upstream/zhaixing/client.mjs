@@ -128,7 +128,7 @@ const mountZhaixing = (folium, container, ctx) => {
         ? window.matchMedia('(prefers-reduced-motion: reduce)')
         : null;
     let reduced = Boolean(reducedQuery?.matches);
-    host.style.visibility = visible ? '' : 'hidden';
+    host.style.visibility = '';
 
     let errorBox = null;
     const fail = (error) => {
@@ -154,7 +154,7 @@ const mountZhaixing = (folium, container, ctx) => {
     const resize = (width, height) => {
         if (!engine || !width || !height) return;
         const dpr = Math.min(2, ctx.getSurface().dprLimit, Number(window.devicePixelRatio) || 1, Math.sqrt(6000000 / Math.max(1, width * height)));
-        engine.resize(width, height, dpr);
+        engine.resize(width, height, dpr, ctx.getSurface().safeArea);
     };
 
     /** 只有「跟随封面」时才取封面色；固定配色不发请求。 */
@@ -184,12 +184,12 @@ const mountZhaixing = (folium, container, ctx) => {
 
     let lastDt = 0;
     const paint = () => {
-        if (disposed || failed || !engine || !visible) return;
+        if (disposed || failed || !engine) return;
         const ms = staticIndex >= 0 ? staticMs : Math.max(0, read(() => ctx.lyricTime.get(), 0) * 1000);
         const paused = staticIndex >= 0 || read(() => ctx.isPaused(), false);
         const quiet = reduced;
         try {
-            engine.draw(song, ms, time, quiet ? 0 : lastDt, options, options.followCover ? cover : null, quiet, paused);
+            engine.draw(visible ? song : null, ms, time, quiet ? 0 : lastDt, options, options.followCover ? cover : null, quiet, paused);
         } catch (error) {
             fail(error);
         }
@@ -203,7 +203,7 @@ const mountZhaixing = (folium, container, ctx) => {
     paint();
 
     const offFrame = ctx.onFrame((timestamp) => {
-        if (disposed || failed || !engine || !visible) return;
+        if (disposed || failed || !engine) return;
         const dt = lastFrame ? Math.min(0.08, Math.max(0, timestamp - lastFrame) / 1000) : 0;
         lastFrame = timestamp;
         lastDt = dt;
@@ -244,7 +244,7 @@ const mountZhaixing = (folium, container, ctx) => {
         const nextVisible = read(() => ctx.getDisplay()?.showText, true) !== false;
         if (nextVisible !== visible) {
             visible = nextVisible;
-            host.style.visibility = visible ? '' : 'hidden';
+            host.style.visibility = '';
             if (visible) {
                 lastFrame = 0;
             }

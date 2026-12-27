@@ -1,3 +1,4 @@
+import {readingBounds,placeReadingLayer} from '../../readingSurface.mjs';
 import { compileCineramaProgram, findCineramaPlanAtTime } from './cineramaProgram.mjs';
 import {
     CINERAMA_IDLE_ANIMATION_FRAME,
@@ -83,6 +84,13 @@ const mountCinerama = (element, ctx) => {
         hostBackground,
     });
 
+    // Keep screen grain/vignette full size; all typographic treatments share a reading container.
+    stage.textHost.style.containerType = 'size';
+    stage.textHost.style.overflow = 'hidden';
+    const offReading = ctx.onResize(({width,height}) => {
+        placeReadingLayer(stage.textHost, readingBounds(ctx,width,height));
+    });
+
     /*
      * 两个来源都可能缺席（导出窗口、设置预览）；resolveKnobs 全部回落缺省。
      * 画面宽高比顺带每帧实测：大字报的横向可用宽度要它（可用框的 vw 折成 vh），
@@ -93,9 +101,9 @@ const mountCinerama = (element, ctx) => {
          * 量 **root**（整个舞台）而不是 textHost（屏面）：大字报的横向预算写的是
          * 「舞台宽度的一个百分比」，要的是舞台宽高比。屏体现在铺满舞台，两者恰好相等。
          */
-        viewportAspect: readViewportAspect(stage.root),
+        viewportAspect: readViewportAspect(stage.textHost),
         // 周期要的环境量：只在字体到位 / 窗口缩放时才变，一次性跟着这份快照下发。
-        stageMetrics: readBandStageMetrics(stage.root),
+        stageMetrics: readBandStageMetrics(stage.textHost),
     });
 
     /*
@@ -545,6 +553,7 @@ const mountCinerama = (element, ctx) => {
         paint(plan ? plan.window.startTime + 0.25 : 0);
         return () => {
             disposeLayers();
+            offReading();
             stage.dispose();
         };
     }
@@ -562,6 +571,7 @@ const mountCinerama = (element, ctx) => {
         offTime();
         offChanges();
         disposeLayers();
+        offReading();
         stage.dispose();
     };
 };

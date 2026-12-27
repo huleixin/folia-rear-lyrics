@@ -5,6 +5,20 @@ export function createStage(){
 var ReviewedStage = (function(exports) {
 
 Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toStringTag]: { value: 'Module' } });
+//#region src/components/visualizer/workshop/thirdBatch/readingSurface.mjs
+	function readingBounds(ctx, width, height) {
+		const w = Math.max(1, width), h = Math.max(1, height), r = ctx.getSurface?.().safeArea;
+		const left = Math.max(0, Math.min(w - 1, Number(r?.left) || 0));
+		const top = Math.max(0, Math.min(h - 1, Number(r?.top) || 0));
+		return {
+			left,
+			top,
+			width: Math.max(1, Math.min(w - left, Number(r?.width) || w)),
+			height: Math.max(1, Math.min(h - top, Number(r?.height) || h))
+		};
+	}
+
+//#endregion
 //#region src/components/visualizer/workshop/thirdBatch/upstream/visualizer-jump/jumpStage.mjs
 	const SVG_NS = "http://www.w3.org/2000/svg";
 	const createPillarNode = () => {
@@ -59,7 +73,10 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			"transform-origin:0 0",
 			"will-change:transform"
 		].join(";");
-		node.append(svg, label);
+		const labelClip = document.createElement("div");
+		labelClip.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;overflow:visible;";
+		labelClip.append(label);
+		node.append(svg, labelClip);
 		return {
 			node,
 			svg,
@@ -69,7 +86,8 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			disc,
 			left,
 			right,
-			label
+			label,
+			labelClip
 		};
 	};
 	const clamp01$2 = (value) => Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
@@ -285,6 +303,21 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			root.append(next === "above" ? translation.node : canvas);
 		};
 		const pillars = [];
+		let reading = null, cameraX = 0, cameraY = 0;
+		const clipLabel = (entry) => {
+			if (!reading || !entry.readingBase) return;
+			const x = reading.left - cameraX - entry.readingBase.x, y = reading.top - cameraY - entry.readingBase.y;
+			const right = x + reading.width, bottom = y + reading.height;
+			const clip = `polygon(${px(x)} ${px(y)},${px(right)} ${px(y)},${px(right)} ${px(bottom)},${px(x)} ${px(bottom)})`;
+			if (entry.readingClip !== clip) {
+				entry.readingClip = clip;
+				entry.labelClip.style.clipPath = clip;
+			}
+		};
+		const setReadingBounds = (bounds, width, height) => {
+			reading = bounds;
+			translation.node.style.clipPath = `inset(${px(bounds.top)} ${px(Math.max(0, width - bounds.left - bounds.width))} ${px(Math.max(0, height - bounds.top - bounds.height))} ${px(bounds.left)})`;
+		};
 		/** 现在画不画柱顶那块字（宿主的 `getDisplay().showText`）；见 `setTextVisible`。 */
 		let textVisible = true;
 		let runner = null;
@@ -332,6 +365,9 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		*/
 		const moveCanvas = (offsetX, offsetY) => {
 			canvas.style.transform = `translate3d(${px(offsetX)}, ${px(offsetY)}, 0)`;
+			cameraX = offsetX;
+			cameraY = offsetY;
+			pillars.forEach(clipLabel);
 		};
 		/**
 		* 写一根柱子。
@@ -349,6 +385,8 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		*/
 		const paintPillar = (entry, options) => {
 			const { base, box, cylinder, colors, opacity, faceAlpha, sideAlpha, edgeAlpha, rowFade, label } = options;
+			entry.readingBase = base;
+			clipLabel(entry);
 			const shape = cylinder ?? box;
 			const bbox = shape?.bbox ?? {
 				x: 0,
@@ -791,6 +829,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		};
 		return {
 			root,
+			setReadingBounds,
 			acquirePillar,
 			arrange,
 			moveCanvas,
@@ -3979,10 +4018,11 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		const measureMetrics = () => {
 			const width = stage.root.clientWidth || container.clientWidth || 0;
 			const height = stage.root.clientHeight || container.clientHeight || 0;
-			if (width > 0 && height > 0) return {
-				width,
-				height
-			};
+			if (width > 0 && height > 0) {
+				const reading = readingBounds(ctx, width, height);
+				stage.setReadingBounds(reading, width, height);
+				return reading;
+			}
 			return { ...FALLBACK_SIZE };
 		};
 		let metrics = { ...FALLBACK_SIZE };
@@ -4685,7 +4725,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				]);
 			}
 			const lookDir = hopping || tailing ? (camFrom?.direction ?? 1) + ((camTo?.direction ?? camFrom?.direction ?? 1) - (camFrom?.direction ?? 1)) * camProgress : current[0]?.direction ?? lastOfPrevious?.direction ?? 1;
-			stage.moveCanvas(size.width / 2 - lookDir * board.projection.half * LOOK_AHEAD_CELLS - focus.x, size.height - board.anchorBelowPx - focus.y);
+			stage.moveCanvas((size.left || 0) + size.width / 2 - lookDir * board.projection.half * LOOK_AHEAD_CELLS - focus.x, (size.top || 0) + size.height - board.anchorBelowPx - focus.y);
 			if (!fromUnit || !toUnit) stage.paintRunner(null);
 			else stage.paintRunner({
 				feet: runnerFeet({
@@ -4758,7 +4798,15 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				color: palette.accent,
 				opacity: .35 + .65 * knobs.trail
 			}));
-			stage.paintTranslation(translationLayoutOf(timeSec, size, ctx.getDisplay?.()));
+			const translation = translationLayoutOf(timeSec, size, ctx.getDisplay?.());
+			stage.paintTranslation(translation && {
+				...translation,
+				anchor: {
+					...translation.anchor,
+					x: (translation.anchor?.x || 0) + (size.left || 0),
+					y: (translation.anchor?.y || 0) + (size.top || 0)
+				}
+			});
 			stage.setTextVisible(ctx.getDisplay()?.showText);
 		};
 		/**
@@ -4963,10 +5011,15 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			paint(nowTime(), true);
 		}) : null;
 		resizeObserver?.observe(container);
+		const offResize = ctx.onResize(() => {
+			metricsDirty = true;
+			paint(nowTime(), true);
+		});
 		paint(nowTime());
 		const offTime = still ? null : ctx.onLyricTime((value) => paint(value));
 		const offChanges = ctx.onChange(repaint);
 		return () => {
+			offResize();
 			offTime?.();
 			offChanges();
 			resizeObserver?.disconnect();

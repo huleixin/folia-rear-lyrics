@@ -970,6 +970,7 @@ function createHuayuStage(options = {}) {
 	const unsubscribe = onPlayer(() => {
 		syncPlayer();
 	});
+	let fullWidth = 1, fullHeight = 1, readingLeft = 0, readingTop = 0;
 	let viewWidth = 1;
 	let viewHeight = 1;
 	let dpr = 1;
@@ -1046,13 +1047,18 @@ function createHuayuStage(options = {}) {
 		return baseY + (spanTops[index] ?? 0) + shift;
 	};
 	const resize = () => {
-		viewWidth = Math.max(1, Math.round(root.clientWidth || window.innerWidth));
-		viewHeight = Math.max(1, Math.round(root.clientHeight || window.innerHeight));
+		fullWidth = Math.max(1, Math.round(root.clientWidth || window.innerWidth));
+		fullHeight = Math.max(1, Math.round(root.clientHeight || window.innerHeight));
+		const reading = options.readingBounds?.();
+		readingLeft = reading?.left ?? 0;
+		readingTop = reading?.top ?? 0;
+		viewWidth = Math.max(1, reading?.width ?? fullWidth);
+		viewHeight = Math.max(1, reading?.height ?? fullHeight);
 		dpr = Math.min(2, Number(root.closest("[data-workshop-dpr-limit]")?.dataset.workshopDprLimit) || 2, Math.max(1, window.devicePixelRatio || 1));
-		canvas.width = Math.round(viewWidth * dpr);
-		canvas.height = Math.round(viewHeight * dpr);
-		canvas.style.width = `${viewWidth}px`;
-		canvas.style.height = `${viewHeight}px`;
+		canvas.width = Math.round(fullWidth * dpr);
+		canvas.height = Math.round(fullHeight * dpr);
+		canvas.style.width = `${fullWidth}px`;
+		canvas.style.height = `${fullHeight}px`;
 		metrics();
 		layoutKey = layoutKeyOf();
 		layoutCache.clear();
@@ -1973,8 +1979,8 @@ function createHuayuStage(options = {}) {
 	let bgOffApplied = null;
 	/** 封面铺底：缩到 1/3 分辨率画一次模糊，再整块放大 —— 每帧只是一次 drawImage。 */
 	const buildBackdrop = (image, key) => {
-		const w = Math.max(2, Math.round(viewWidth / 3));
-		const h = Math.max(2, Math.round(viewHeight / 3));
+		const w = Math.max(2, Math.round(fullWidth / 3));
+		const h = Math.max(2, Math.round(fullHeight / 3));
 		const buffer = document.createElement("canvas");
 		buffer.width = w;
 		buffer.height = h;
@@ -2008,9 +2014,9 @@ function createHuayuStage(options = {}) {
 		const src = trackCover();
 		const image = src ? avatarImageOf(src) : null;
 		if (!image) return;
-		const key = `${src}|${Math.round(viewWidth)}|${Math.round(viewHeight)}|${dpr}`;
+		const key = `${src}|${Math.round(fullWidth)}|${Math.round(fullHeight)}|${dpr}`;
 		if (!bgCache || bgCacheKey !== key) buildBackdrop(image, key);
-		if (bgCache) ctx.drawImage(bgCache, 0, 0, viewWidth, viewHeight);
+		if (bgCache) ctx.drawImage(bgCache, 0, 0, fullWidth, fullHeight);
 	};
 	const paintAvatar = (site, top, alpha) => {
 		if (!ctx || !config().showAvatar || avatarSize <= 0) return;
@@ -2901,7 +2907,6 @@ function createHuayuStage(options = {}) {
 		ctx.lineTo(sendX + arrow * .74, midY - arrow * .2);
 		ctx.stroke();
 		ctx.restore();
-		ctx.restore();
 		ctx.textAlign = "left";
 	};
 	function drawWindow(c, index, time) {
@@ -2937,7 +2942,7 @@ function createHuayuStage(options = {}) {
 		try {
 			if (ctx) {
 				ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-				ctx.clearRect(0, 0, viewWidth, viewHeight);
+				ctx.clearRect(0, 0, fullWidth, fullHeight);
 				ctx.shadowBlur = 0;
 				ctx.shadowOffsetY = 0;
 				ctx.globalAlpha = 1;
@@ -2945,6 +2950,10 @@ function createHuayuStage(options = {}) {
 				ctx.textAlign = "left";
 				ctx.font = fontOf(bodySize);
 				paintBackdrop();
+				if (options.showText?.() === false) {
+					markPainted();
+					return;
+				}
 				const cfg = config();
 				maybeLoadCoverAccent(song, songKey);
 				if (cfg.randomShapes && (cfg !== sequenceSettings || songKey !== sequenceSong)) {
@@ -2990,6 +2999,10 @@ function createHuayuStage(options = {}) {
 				syncEntries(index);
 				syncLocals(dt);
 				ctx.save();
+				ctx.translate(readingLeft, readingTop);
+				ctx.beginPath();
+				ctx.rect(0, 0, viewWidth, viewHeight);
+				ctx.clip();
 				if (cfg.chatWindow) drawWindow(ctx, index, songMs);
 				paintRail(layerAlpha, dt);
 				if (cfg.showComposer) {

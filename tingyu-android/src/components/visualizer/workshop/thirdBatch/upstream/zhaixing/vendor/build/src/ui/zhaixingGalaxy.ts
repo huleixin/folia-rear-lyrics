@@ -296,6 +296,8 @@ export function createGalaxy(canvas: HTMLCanvasElement, compact: boolean) {
     gas: { value: new THREE.Vector3() },
     rim: { value: new THREE.Vector3() },
     heart: { value: new THREE.Vector3() },
+    readingFrame: {value:new THREE.Vector4(0,0,1,1)},
+    surfaceSize: {value:new THREE.Vector2(1,1)},
     aspect: { value: 1 },
     pixel: { value: 1 },
     light: { value: 1 },
@@ -390,9 +392,12 @@ export function createGalaxy(canvas: HTMLCanvasElement, compact: boolean) {
   renderer.autoClear = false;
   return {
     invalidate: lyrics.clear,
-    resize(w: number, h: number, dpr: number) {
+    resize(w: number, h: number, dpr: number, reading?: {left:number;top:number;width:number;height:number}) {
       const scale = Math.min(dpr, Math.sqrt(3400000 / (w * h)));
       renderer.setSize(Math.round(w * scale), Math.round(h * scale), false);
+      const r = reading ?? {left:0,top:0,width:w,height:h};
+      u.readingFrame.value.set(r.left/w,r.top/h,r.width/w,r.height/h);
+      u.surfaceSize.value.set(Math.round(w*scale),Math.round(h*scale));
       camera.aspect = u.aspect.value = w / h;
       camera.setViewOffset(w, h, 0, 0.068 * h, w, h);
       camera.updateProjectionMatrix();
@@ -440,7 +445,7 @@ export function createGalaxy(canvas: HTMLCanvasElement, compact: boolean) {
       // 远星在镜头前方（负 Z），近端字轨在银心的正 Z。由此得到相反的屏幕横移，叠加缓慢反向旋转。
       distant.rotation.set(0, rotation * 0.23, -rotation * 0.32, 'YXZ');
       distant.position.copy(view.position).multiplyScalar(0.88);
-      lyrics.update(song, ms, rotation, s, view, quiet);
+      lyrics.update(song, ms, rotation, s, view, quiet, camera.aspect*u.readingFrame.value.z/u.readingFrame.value.w);
       const transparent = Boolean(s.transparentBackground);
       // 先换清屏 alpha 再 clear：从常规模式运行中切到透明时必须清成透明，不能沿用上一帧的不透明清屏色。
       renderer.setClearColor(0x000000, transparent ? 0 : 1);

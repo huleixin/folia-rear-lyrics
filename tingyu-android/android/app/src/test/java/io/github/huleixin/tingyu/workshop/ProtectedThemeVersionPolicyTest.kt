@@ -14,6 +14,13 @@ import java.security.spec.ECGenParameterSpec
 class ProtectedThemeVersionPolicyTest {
     private val codec=object:WorkshopBase64{override fun encode(bytes:ByteArray)=java.util.Base64.getEncoder().encodeToString(bytes);override fun decode(value:String)=java.util.Base64.getDecoder().decode(value)}
     private val now=100000L
+    @Test fun rearReadingThemeRequiresExactBuildAndNewHost(){
+        assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.34","tingyu-theme-1.2.34-97b98439be46-maml",612,612))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.34","tingyu-theme-1.2.34-97b98439be46-maml",612,611))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.34","tingyu-theme-1.2.34-97b98439be46-maml",610,612))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.34","tingyu-theme-1.2.34-123456789abc-maml",612,612))
+        assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.33","tingyu-theme-1.2.33-31bd5ac620f6-maml",610,612))
+    }
     @Test fun finiteVersionAndMinimumAreExact(){
         assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.26","tingyu-theme-1.2.26-123456789abc-maml",588,588))
         assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.27","tingyu-theme-1.2.27-123456789abc-maml",590,590))

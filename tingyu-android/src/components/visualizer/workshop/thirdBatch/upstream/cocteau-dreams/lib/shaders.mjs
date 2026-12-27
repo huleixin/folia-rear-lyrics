@@ -92,6 +92,8 @@ uniform sampler2D uMask0;
 uniform sampler2D uMask1;
 uniform sampler2D uTimes;
 
+uniform vec4 uReadingRect;
+uniform float uTextAsp;
 uniform vec2 uRes;
 uniform vec2 uTrailTexel;
 uniform vec2 uMaskTexel;
@@ -369,7 +371,7 @@ vec4 textLayer(sampler2D mk, float row, float outAmt, vec2 uvT, float glowGain, 
   float exPx = length(uExtDir * uExtrude * uRes);
   int N = int(clamp(ceil(exPx / 0.75), 1.0, float(K)));
   // ---- shared per-pixel state (computed once, reused by every slice) ----
-  vec2 pa = uvT * vec2(uAsp, 1.0) * 7.0; // from the block position, so every depth slice warps together
+  vec2 pa = uvT * vec2(uTextAsp, 1.0) * 7.0; // from the block position, so every depth slice warps together
   vec2 liq = vec2(vnoise(pa + uTime * 0.4), vnoise(pa + 17.0 - uTime * 0.35)) - 0.5;
   vec3 mP = texture(mk, uvT + liq * 0.022).rgb;
   float idxP = floor(mP.g / max(mP.r, 0.004) * 255.0 + 0.5);
@@ -380,18 +382,18 @@ vec4 textLayer(sampler2D mk, float row, float outAmt, vec2 uvT, float glowGain, 
   vec2 glyphDrift = lyricFlow(uvT) * (0.6 + dis) * uLyricFluid;
   vec2 pw0 = uvT + liq * 0.022 * dis * uAcid + glyphDrift;
   // per-character stagger inside a word (column cell of the glyph): shared by every slice
-  float st = hash12(vec2(floor(pw0.x * uAsp * 46.0), idxP)) * 0.22;
-  vec3 tcol0 = texture(uTrail, uvT).rgb;
+  float st = hash12(vec2(floor(pw0.x * uTextAsp * 46.0), idxP)) * 0.22;
+  vec3 tcol0 = texture(uTrail, uReadingRect.xy + uvT*uReadingRect.zw).rgb;
   float tl0 = clamp(luma(tcol0), 0.0, 1.5);
   vec3 tintShared = tcol0 / (max(max(tcol0.r, tcol0.g), tcol0.b) + 0.02);
   float amtVis0 = clamp(revP * 1.25 + tl0 * 0.25 - outAmt * 1.3, 0.0, 1.0);
-  float emShared = acidMask(pw0 * vec2(uAsp, 1.0) * 1.6, amtVis0, idxP * 1.7);
+  float emShared = acidMask(pw0 * vec2(uTextAsp, 1.0) * 1.6, amtVis0, idxP * 1.7);
   float rimAcid = 0.0;
   if (amtVis0 < 0.97) {
-    float emLo0 = acidMask(pw0 * vec2(uAsp, 1.0) * 1.6, max(amtVis0 - 0.09, 0.0), idxP * 1.7);
+    float emLo0 = acidMask(pw0 * vec2(uTextAsp, 1.0) * 1.6, max(amtVis0 - 0.09, 0.0), idxP * 1.7);
     rimAcid = clamp(emShared - emLo0, 0.0, 1.0);
   }
-  float nzOld = vnoise(uvT * vec2(uAsp, 1.0) * 46.0 + vec2(uTime * 0.35, -uTime * 0.2));
+  float nzOld = vnoise(uvT * vec2(uTextAsp, 1.0) * 46.0 + vec2(uTime * 0.35, -uTime * 0.2));
   float emOld0 = smoothstep(0.0, 1.0, revP * 1.35 + tl0 * 0.9 - nzOld * 0.55 - outAmt * 2.3);
   float emBase = mix(emShared, max(emShared, emOld0), 0.4);
   float revBase = 0.22 + 0.78 * revP;
@@ -417,16 +419,16 @@ vec4 textLayer(sampler2D mk, float row, float outAmt, vec2 uvT, float glowGain, 
     if (i == 0) {
       vec2 wt = texelFetch(uTimes, ivec2(int(clamp(idx, 0.0, 255.0)), int(row)), 0).rg;
       float rev = smoothstep(wt.x - 0.10 + st, wt.x + 0.40 + st + 0.25 * max(wt.y - wt.x, 0.0), uLyric);
-      vec3 tcol = texture(uTrail, pu).rgb;
+      vec3 tcol = texture(uTrail, uReadingRect.xy + pu*uReadingRect.zw).rgb;
       float tl = clamp(luma(tcol), 0.0, 1.5);
       vec3 tint = tcol / (max(max(tcol.r, tcol.g), tcol.b) + 0.02);
       // acid dissolve: letters appear / leave through a ragged brush mask with holes, not a smooth fade
       float amtVis = clamp(rev * 1.25 + tl * 0.25 - outAmt * 1.3, 0.0, 1.0);
-      float em = acidMask(pw * vec2(uAsp, 1.0) * 1.6, amtVis, idx * 1.7);
+      float em = acidMask(pw * vec2(uTextAsp, 1.0) * 1.6, amtVis, idx * 1.7);
       // acid-eaten edge: while a word forms or dissolves, the rim of the ragged mask glows like burning acid
       float rimI = rimAcid;
       if (amtVis < 0.97) {
-        float emLo = acidMask(pw * vec2(uAsp, 1.0) * 1.6, max(amtVis - 0.09, 0.0), idx * 1.7);
+        float emLo = acidMask(pw * vec2(uTextAsp, 1.0) * 1.6, max(amtVis - 0.09, 0.0), idx * 1.7);
         rimI = clamp(em - emLo, 0.0, 1.0);
       }
       // Let a little of the old smooth, noisy dissolve overlap the acid-brush one, so the two appearances merge.
@@ -449,7 +451,7 @@ vec4 textLayer(sampler2D mk, float row, float outAmt, vec2 uvT, float glowGain, 
 
       // Three material states drift through the same glyph: xerox ink, engraved relief,
       // and mycelial / living pigment. They are deliberately blended, never hard presets.
-      vec2 texP = pw * vec2(uAsp, 1.0);
+      vec2 texP = pw * vec2(uTextAsp, 1.0);
       float grain = vnoise(floor(texP * 185.0) * 0.13 + idx * 2.7);
       vec2 cell = fract(texP * 175.0) - 0.5;
       float dotPrint = 1.0 - smoothstep(0.13, 0.24, length(cell));
@@ -503,7 +505,7 @@ vec4 textLayer(sampler2D mk, float row, float outAmt, vec2 uvT, float glowGain, 
 // line. One candidate shard per grid cell; most pixels return before touching a texture, so it is cheap.
 vec4 shardLayer(sampler2D mk, float row, float outAmt, vec2 uvT) {
   const float N = 14.0;
-  vec2 pa = uvT * vec2(uAsp, 1.0);
+  vec2 pa = uvT * vec2(uTextAsp, 1.0);
   vec2 cid = floor(pa * N);
   if (hash12(cid + 3.1) > 0.35 * clamp(uShard, 0.0, 2.0)) return vec4(0.0);
   float h2 = hash12(cid + 7.7);
@@ -512,7 +514,7 @@ vec4 shardLayer(sampler2D mk, float row, float outAmt, vec2 uvT) {
   float ang = h2 * 6.2831853;
   vec2 dir = vec2(cos(ang), sin(ang));
   vec2 bc = (cid + 0.35 + 0.3 * vec2(h3, h4)) / N;
-  vec3 m = texture(mk, bc / vec2(uAsp, 1.0)).rgb;
+  vec3 m = texture(mk, bc / vec2(uTextAsp, 1.0)).rgb;
   if (m.r < 0.5) return vec4(0.0);
   float idx = floor(m.g / max(m.r, 0.004) * 255.0 + 0.5);
   vec2 wt = texelFetch(uTimes, ivec2(int(clamp(idx, 0.0, 255.0)), int(row)), 0).rg;
@@ -606,8 +608,10 @@ void main() {
   }
 
   // ---------------------------------------------------------------- lyric text (3D, from the trails)
-  float pz = 1.0 + dot(uv - 0.5, uTilt);
-  vec2 uvT = (uv - uPivot) / (pz * uTextScale) + uPivot - uTextOff;
+  vec2 readingUv=(uv-uReadingRect.xy)/uReadingRect.zw;
+  float inReading=step(0.,readingUv.x)*step(readingUv.x,1.)*step(0.,readingUv.y)*step(readingUv.y,1.);
+  float pz = 1.0 + dot(readingUv - 0.5, uTilt);
+  vec2 uvT = (readingUv - uPivot) / (pz * uTextScale) + uPivot - uTextOff;
   float g0 = 0.0;
   float g1 = 0.0;
   vec4 t0 = vec4(0.0);
@@ -628,7 +632,8 @@ void main() {
       if (s1.a > sh.a) sh = s1;
     }
   }
-  float glow = clamp(g0 + g1, 0.0, 1.2);
+  t0*=inReading; t1*=inReading; sh*=inReading;
+  float glow = clamp(g0 + g1, 0.0, 1.2)*inReading;
 
   // ---------------------------------------------------------------- lights (the trails)
   vec3 tr = trailBloom(uv);

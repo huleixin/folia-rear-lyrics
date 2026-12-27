@@ -30948,6 +30948,7 @@ attribute vec3 mote;
 attribute vec2 styleSeed;
 attribute vec4 keywordTint;
 uniform float flight,leave,angle,radius,em,time,clock,pixel,tilt;
+uniform vec4 readingFrame;
 uniform bool still;
 uniform float reveal;
 uniform vec3 gas,heart,rim;
@@ -31077,11 +31078,20 @@ void main(){
     if(caption||still) stroke=vec3(1.,0.,0.);
   #endif
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+  // Uniform pixel scaling preserves glyph proportions within the host's reading rectangle.
+  gl_Position.xy = gl_Position.xy*readingFrame.w + vec2(2.*readingFrame.x+readingFrame.z-1.,1.-2.*readingFrame.y-readingFrame.w)*gl_Position.w;
+  #ifdef STARDUST
+    gl_PointSize*=readingFrame.w;
+  #endif
 }`;
 const starFragment$1 = `
+uniform vec4 readingFrame;
+uniform vec2 surfaceSize;
 varying vec3 tint;
 varying float intensity,kind;
 void main(){
+  vec2 pRead=vec2(gl_FragCoord.x/surfaceSize.x,1.-gl_FragCoord.y/surfaceSize.y);
+  if(any(lessThan(pRead,readingFrame.xy))||any(greaterThan(pRead,readingFrame.xy+readingFrame.zw))) discard;
   vec2 p=abs(2.*gl_PointCoord-1.);
   float d=dot(p,p);
   float lum=exp(-3.5*d);
@@ -31091,6 +31101,8 @@ void main(){
   gl_FragColor=vec4(tint*intensity*lum,1.);
 }`;
 const inkFragment = `
+uniform vec4 readingFrame;
+uniform vec2 surfaceSize;
 uniform sampler2D mask;
 uniform float sub;
 varying vec3 stroke;
@@ -31098,6 +31110,8 @@ varying vec2 vUv;
 varying vec3 tint;
 varying float intensity;
 void main(){
+  vec2 pRead=vec2(gl_FragCoord.x/surfaceSize.x,1.-gl_FragCoord.y/surfaceSize.y);
+  if(any(lessThan(pRead,readingFrame.xy))||any(greaterThan(pRead,readingFrame.xy+readingFrame.zw))) discard;
   float a=texture2D(mask,vUv).a*intensity;
   if(a<.012) discard;
   float sparks=fract(sin(dot(floor(vUv*vec2(2800.,340.)),vec2(12.9898,78.233)))*43758.5453);
@@ -31392,7 +31406,7 @@ function createStellarLyrics(scene, light) {
 		for (const v of cache.values()) v.dispose();
 		cache.clear();
 	};
-	function update(song, ms, rotation, s, camera, quiet) {
+	function update(song, ms, rotation, s, camera, quiet, readingAspect = camera.aspect) {
 		if (song !== lastSong) {
 			clear();
 			lastSong = song;
@@ -31433,7 +31447,7 @@ function createStellarLyrics(scene, light) {
 			held.add(i);
 			let entry = cache.get(i);
 			if (!entry) {
-				entry = makeLine(group, light, line, i >= 0 && s.emphasis ? pick : null, s.next && next ? next.text : "", camera.aspect, s.scale);
+				entry = makeLine(group, light, line, i >= 0 && s.emphasis ? pick : null, s.next && next ? next.text : "", readingAspect, s.scale);
 				entry.startAngle = rotation;
 				cache.set(i, entry);
 			}
@@ -31448,7 +31462,7 @@ function createStellarLyrics(scene, light) {
 			while (j + 1 < glyphs.length && glyphs[j + 1].info[2] <= age) j++;
 			const g = glyphs[j]?.info;
 			const drift = .21 * Math.tanh((rotation - entry.startAngle) / .21);
-			u.angle.value = yaw - Math.min(.27, camera.aspect * .16) * Math.sin(yaw) + drift - .075;
+			u.angle.value = yaw - Math.min(.27, readingAspect * .16) * Math.sin(yaw) + drift - .075;
 			u.radius.value = 1.07;
 			u.tilt.value = tilt * .76;
 			if (!quiet && i >= 0) {
@@ -31800,6 +31814,8 @@ function createGalaxy(canvas, compact) {
 		gas: { value: new Vector3() },
 		rim: { value: new Vector3() },
 		heart: { value: new Vector3() },
+		readingFrame: { value: new Vector4(0, 0, 1, 1) },
+		surfaceSize: { value: new Vector2(1, 1) },
 		aspect: { value: 1 },
 		pixel: { value: 1 },
 		light: { value: 1 },
@@ -31885,9 +31901,17 @@ function createGalaxy(canvas, compact) {
 	renderer.autoClear = false;
 	return {
 		invalidate: lyrics.clear,
-		resize(w, h, dpr) {
+		resize(w, h, dpr, reading) {
 			const scale = Math.min(dpr, Math.sqrt(34e5 / (w * h)));
 			renderer.setSize(Math.round(w * scale), Math.round(h * scale), false);
+			const r = reading ?? {
+				left: 0,
+				top: 0,
+				width: w,
+				height: h
+			};
+			u.readingFrame.value.set(r.left / w, r.top / h, r.width / w, r.height / h);
+			u.surfaceSize.value.set(Math.round(w * scale), Math.round(h * scale));
 			camera.aspect = u.aspect.value = w / h;
 			camera.setViewOffset(w, h, 0, .068 * h, w, h);
 			camera.updateProjectionMatrix();
@@ -31921,7 +31945,7 @@ function createGalaxy(canvas, compact) {
 			core.quaternion.copy(camera.quaternion);
 			distant.rotation.set(0, rotation * .23, -rotation * .32, "YXZ");
 			distant.position.copy(view.position).multiplyScalar(.88);
-			lyrics.update(song, ms, rotation, s, view, quiet);
+			lyrics.update(song, ms, rotation, s, view, quiet, camera.aspect * u.readingFrame.value.z / u.readingFrame.value.w);
 			const transparent = Boolean(s.transparentBackground);
 			renderer.setClearColor(0, transparent ? 0 : 1);
 			renderer.clear();
@@ -32049,9 +32073,9 @@ function createZhaixingEngine(host, options = {}) {
 	let disposed = false;
 	return {
 		canvas,
-		resize(width, height, dpr = 1) {
+		resize(width, height, dpr = 1, reading) {
 			if (disposed) return;
-			world.resize(Math.max(1, width), Math.max(1, height), Math.max(1, dpr));
+			world.resize(Math.max(1, width), Math.max(1, height), Math.max(1, dpr), reading);
 		},
 		setFont(stack, weight = 500) {
 			if (disposed) return;

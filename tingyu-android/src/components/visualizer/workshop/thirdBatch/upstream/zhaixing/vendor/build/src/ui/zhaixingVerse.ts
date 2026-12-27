@@ -22,6 +22,8 @@ const random = (i: number) => {
   return a - Math.floor(a);
 };
 type Lighting = {
+  readingFrame: THREE.IUniform<THREE.Vector4>;
+  surfaceSize: THREE.IUniform<THREE.Vector2>;
   gas: THREE.IUniform<THREE.Vector3>;
   heart: THREE.IUniform<THREE.Vector3>;
   time: THREE.IUniform<number>;
@@ -38,6 +40,7 @@ attribute vec3 mote;
 attribute vec2 styleSeed;
 attribute vec4 keywordTint;
 uniform float flight,leave,angle,radius,em,time,clock,pixel,tilt;
+uniform vec4 readingFrame;
 uniform bool still;
 uniform float reveal;
 uniform vec3 gas,heart,rim;
@@ -167,11 +170,20 @@ void main(){
     if(caption||still) stroke=vec3(1.,0.,0.);
   #endif
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+  // Uniform pixel scaling preserves glyph proportions within the host's reading rectangle.
+  gl_Position.xy = gl_Position.xy*readingFrame.w + vec2(2.*readingFrame.x+readingFrame.z-1.,1.-2.*readingFrame.y-readingFrame.w)*gl_Position.w;
+  #ifdef STARDUST
+    gl_PointSize*=readingFrame.w;
+  #endif
 }`;
 const starFragment = `
+uniform vec4 readingFrame;
+uniform vec2 surfaceSize;
 varying vec3 tint;
 varying float intensity,kind;
 void main(){
+  vec2 pRead=vec2(gl_FragCoord.x/surfaceSize.x,1.-gl_FragCoord.y/surfaceSize.y);
+  if(any(lessThan(pRead,readingFrame.xy))||any(greaterThan(pRead,readingFrame.xy+readingFrame.zw))) discard;
   vec2 p=abs(2.*gl_PointCoord-1.);
   float d=dot(p,p);
   float lum=exp(-3.5*d);
@@ -181,6 +193,8 @@ void main(){
   gl_FragColor=vec4(tint*intensity*lum,1.);
 }`;
 const inkFragment = `
+uniform vec4 readingFrame;
+uniform vec2 surfaceSize;
 uniform sampler2D mask;
 uniform float sub;
 varying vec3 stroke;
@@ -188,6 +202,8 @@ varying vec2 vUv;
 varying vec3 tint;
 varying float intensity;
 void main(){
+  vec2 pRead=vec2(gl_FragCoord.x/surfaceSize.x,1.-gl_FragCoord.y/surfaceSize.y);
+  if(any(lessThan(pRead,readingFrame.xy))||any(greaterThan(pRead,readingFrame.xy+readingFrame.zw))) discard;
   float a=texture2D(mask,vUv).a*intensity;
   if(a<.012) discard;
   float sparks=fract(sin(dot(floor(vUv*vec2(2800.,340.)),vec2(12.9898,78.233)))*43758.5453);
@@ -505,6 +521,7 @@ export function createStellarLyrics(scene: THREE.Scene, light: Lighting) {
     s: GalaxySettings,
     camera: THREE.PerspectiveCamera,
     quiet: boolean,
+    readingAspect = camera.aspect,
   ) {
     if (song !== lastSong) {
       clear();
@@ -554,7 +571,7 @@ export function createStellarLyrics(scene: THREE.Scene, light: Lighting) {
           line,
           i >= 0 && s.emphasis ? pick : null,
           s.next && next ? next.text : '',
-          camera.aspect,
+          readingAspect,
           s.scale,
         );
         entry.startAngle = rotation;
@@ -572,7 +589,7 @@ export function createStellarLyrics(scene: THREE.Scene, light: Lighting) {
       const g = glyphs[j]?.info;
       // 每句只向银盘自转方向前进，延长音逐渐放缓，避免长时间停留时转出视野。
       const drift = 0.21 * Math.tanh((rotation - entry.startAngle) / 0.21);
-      u.angle.value = yaw - Math.min(0.27, camera.aspect * 0.16) * Math.sin(yaw) + drift - 0.075;
+      u.angle.value = yaw - Math.min(0.27, readingAspect * 0.16) * Math.sin(yaw) + drift - 0.075;
       u.radius.value = 1.07;
       u.tilt.value = tilt * 0.76;
       if (!quiet && i >= 0) {

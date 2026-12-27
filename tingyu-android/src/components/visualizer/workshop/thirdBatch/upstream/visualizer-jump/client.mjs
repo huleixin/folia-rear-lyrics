@@ -1,3 +1,4 @@
+import {readingBounds} from '../../readingSurface.mjs';
 import { createJumpStage } from './jumpStage.mjs';
 import { IMPACT_SECONDS, resolveHopSquash, resolveLandingBurst, resolvePillarSpring } from './jumpCourse.mjs';
 import {
@@ -539,7 +540,11 @@ const mountJump = (folium, container, ctx) => {
     const measureMetrics = () => {
         const width = stage.root.clientWidth || container.clientWidth || 0;
         const height = stage.root.clientHeight || container.clientHeight || 0;
-        if (width > 0 && height > 0) return { width, height };
+        if (width > 0 && height > 0) {
+            const reading=readingBounds(ctx,width,height);
+            stage.setReadingBounds(reading,width,height);
+            return reading;
+        }
         return { ...FALLBACK_SIZE };
     };
     let metrics = { ...FALLBACK_SIZE };
@@ -1529,8 +1534,8 @@ const mountJump = (folium, container, ctx) => {
             ? (camFrom?.direction ?? 1) + (((camTo?.direction ?? camFrom?.direction ?? 1) - (camFrom?.direction ?? 1)) * camProgress)
             : (current[0]?.direction ?? lastOfPrevious?.direction ?? 1);
         stage.moveCanvas(
-            size.width / 2 - lookDir * board.projection.half * LOOK_AHEAD_CELLS - focus.x,
-            size.height - board.anchorBelowPx - focus.y,
+            (size.left || 0) + size.width / 2 - lookDir * board.projection.half * LOOK_AHEAD_CELLS - focus.x,
+            (size.top || 0) + size.height - board.anchorBelowPx - focus.y,
         );
 
         if (!fromUnit || !toUnit) {
@@ -1660,7 +1665,9 @@ const mountJump = (folium, container, ctx) => {
          * 屏幕正中那块译文：这一句的注解，不跟唱（只换句时淡进来）。它的显示与浓淡
          * 全由时间算出来，所以拖进度、暂停、导出走的是同一帧。
          */
-        stage.paintTranslation(translationLayoutOf(timeSec, size, ctx.getDisplay?.()));
+        const translation = translationLayoutOf(timeSec, size, ctx.getDisplay?.());
+        stage.paintTranslation(translation && {...translation, anchor:{...translation.anchor,
+            x:(translation.anchor?.x || 0)+(size.left || 0), y:(translation.anchor?.y || 0)+(size.top || 0)}});
         // 宿主关掉歌词文字时只藏柱顶那块字，场景照旧跳（见 jumpStage.setTextVisible）。
         stage.setTextVisible(ctx.getDisplay()?.showText);
     };
@@ -1880,12 +1887,14 @@ const mountJump = (folium, container, ctx) => {
         : null;
     resizeObserver?.observe(container);
 
+    const offResize = ctx.onResize(() => {metricsDirty = true; paint(nowTime(),true);});
     paint(nowTime());
     // 静态模式不订阅时间：那一帧画完就收工，换哪一行由宿主重新挂载来说。
     const offTime = still ? null : ctx.onLyricTime((value) => paint(value));
     const offChanges = ctx.onChange(repaint);
 
     return () => {
+        offResize();
         offTime?.();
         offChanges();
         // 观察器不断开的话，它会一直强引用着已经脱离文档的整棵子树（cinerama 踩过同一个坑）。

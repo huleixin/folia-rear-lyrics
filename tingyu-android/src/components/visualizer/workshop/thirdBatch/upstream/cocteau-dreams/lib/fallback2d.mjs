@@ -1,3 +1,4 @@
+import {readingBounds,placeReadingLayer} from '../../../readingSurface.mjs';
 // Cocteau Dreams Canvas2D / DOM fallback, used only when WebGL2 is unavailable, a shader fails to
 // compile or the GPU context is lost. The cover is still the backdrop, soft lights still leave
 // trails and the lyrics still condense word by word, just without the shader effects.
@@ -65,7 +66,7 @@ export function mountFallback2D(folium, container, ctx, shared, reason) {
     const words = line.words?.length ? line.words : [{ text: line.fullText, startTime: line.startTime, endTime: line.endTime }];
     const spaced = spaceTokens(words, line.fullText); // keep visible gaps between words
     const box = doc.createElement('div');
-    box.style.cssText = `font-family:${face.stack};font-weight:${face.weight};font-size:${Math.round(56 * ctx.getDisplay().lyricsFontScale)}px;`;
+    box.style.cssText = `font-family:${face.stack};font-weight:${face.weight};font-size:${Math.round(Math.min(56, readingBounds(ctx,W,H).height*.085) * ctx.getDisplay().lyricsFontScale)}px;`;
     for (const [i, w] of words.entries()) {
       const s = doc.createElement('span');
       s.textContent = spaced[i].text;
@@ -107,7 +108,7 @@ export function mountFallback2D(folium, container, ctx, shared, reason) {
 
   let t = 0; let last = 0;
   const offs = [
-    ctx.onResize(({ width, height }) => { W = cv.width = Math.max(2, Math.floor(width)); H = cv.height = Math.max(2, Math.floor(height)); }),
+    ctx.onResize(({ width, height }) => { W = cv.width = Math.max(2, Math.floor(width)); H = cv.height = Math.max(2, Math.floor(height)); placeReadingLayer(text,readingBounds(ctx,W,H)); renderedIndex=-2; }),
     ctx.onFrame((ts) => {
       const dt = last ? clamp((ts - last) / 1000, 0, 0.05) : 0.016;
       last = ts;

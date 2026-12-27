@@ -55,7 +55,7 @@ export default React.memo(function ThirdBatchStage(props:Props){
    audio:{getPower:()=>frame?.audio.power??0,getBands:()=>frame?.audio.bands??{bass:0,lowMid:0,mid:0,vocal:0,treble:0}},
    every:(ms:number,fn:()=>void)=>{let last=-Infinity;const step=(now:number)=>{if(now<last||now-last>=ms){last=now;fn();}};return subscribe(events.frame,step);},
    onFrame:(fn:(n:number)=>void)=>subscribe(events.frame,fn),onLyricTime:(fn:(n:number)=>void)=>subscribe(events.time,fn),
-   onResize:(fn:(s:any)=>void)=>{const off=subscribe(events.resize,fn);if(size)fn({width:size.safeArea.width,height:size.safeArea.height});return off;},
+   onResize:(fn:(s:any)=>void)=>{const off=subscribe(events.resize,fn);if(size)fn({width:size.width,height:size.height});return off;},
    requestFrame:()=>stage.reconcile(true),onChange:(fn:()=>void)=>subscribe(events.change,fn),
   };
   const mount=()=>{
@@ -95,7 +95,7 @@ export default React.memo(function ThirdBatchStage(props:Props){
      cancelReady=(p.frameDriver?.afterCommit??afterStageDomCommit)(()=>{if(enabled()&&latest.current.onSurfaceReady===notify&&latest.current.surfaceRequest===request&&current.current.context.track.instance===instance&&evidence.isConnected)notify();});
     }
    },
-   onResize(s){size=s;const safe=s.safeArea;const box={left:safe.left+'px',top:safe.top+'px',width:safe.width+'px',height:safe.height+'px'};Object.assign(container.style,box);if(empty.current)Object.assign(empty.current.style,box);container.dataset.workshopDprLimit=String(surfaceInfo().dprLimit);for(const fn of events.resize)fn({width:safe.width,height:safe.height});},
+   onResize(s){size=s;const safe=s.safeArea;const box={left:safe.left+'px',top:safe.top+'px',width:safe.width+'px',height:safe.height+'px'};Object.assign(container.style,{left:'0px',top:'0px',width:s.width+'px',height:s.height+'px'});if(empty.current)Object.assign(empty.current.style,box);container.dataset.workshopDprLimit=String(surfaceInfo().dprLimit);for(const fn of events.resize)fn({width:s.width,height:s.height});},
    onChange(){dirty=true;},onFailure(error){surface.dataset.workshopError=error instanceof Error?error.message:'renderer_failed';latest.current.onSurfaceError?.();drop();},onDispose(){cancelReady?.();drop();},
   });
   runtime.current=stage;

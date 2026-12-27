@@ -37,9 +37,9 @@ export function createZhaixingEngine(host: HTMLElement, options: ZhaixingEngineO
 
   return {
     canvas,
-    resize(width: number, height: number, dpr = 1) {
+    resize(width: number, height: number, dpr = 1, reading?: {left:number;top:number;width:number;height:number}) {
       if (disposed) return;
-      world.resize(Math.max(1, width), Math.max(1, height), Math.max(1, dpr));
+      world.resize(Math.max(1, width), Math.max(1, height), Math.max(1, dpr), reading);
     },
     setFont(stack: string, weight=500) {
       if (disposed) return;

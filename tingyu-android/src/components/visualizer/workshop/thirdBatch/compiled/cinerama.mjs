@@ -5,6 +5,31 @@ export function createStage(){
 var ReviewedStage = (function(exports) {
 
 Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toStringTag]: { value: 'Module' } });
+//#region src/components/visualizer/workshop/thirdBatch/readingSurface.mjs
+	function readingBounds(ctx, width, height) {
+		const w = Math.max(1, width), h = Math.max(1, height), r = ctx.getSurface?.().safeArea;
+		const left = Math.max(0, Math.min(w - 1, Number(r?.left) || 0));
+		const top = Math.max(0, Math.min(h - 1, Number(r?.top) || 0));
+		return {
+			left,
+			top,
+			width: Math.max(1, Math.min(w - left, Number(r?.width) || w)),
+			height: Math.max(1, Math.min(h - top, Number(r?.height) || h))
+		};
+	}
+	function placeReadingLayer(node, bounds) {
+		node.dataset.workshopReading = "true";
+		Object.assign(node.style, {
+			inset: "auto",
+			left: bounds.left + "px",
+			top: bounds.top + "px",
+			width: bounds.width + "px",
+			height: bounds.height + "px",
+			boxSizing: "border-box"
+		});
+	}
+
+//#endregion
 //#region src/components/visualizer/workshop/thirdBatch/upstream/cinerama/cineramaRandom.mjs
 	const hashCineramaSeed = (value) => {
 		let hash = 2166136261;
@@ -1796,10 +1821,10 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 	const readBandStageMetrics = (box) => {
 		const viewport = typeof window === "undefined" ? null : window;
 		const root = document.documentElement;
-		const width = viewport?.innerWidth || root?.clientWidth || 0;
-		const height = viewport?.innerHeight || root?.clientHeight || 0;
+		const width = box?.clientWidth || viewport?.innerWidth || root?.clientWidth || 0;
+		const height = box?.clientHeight || viewport?.innerHeight || root?.clientHeight || 0;
 		return {
-			rootFontPx: readBandFontPx(),
+			rootFontPx: height > 0 ? height / 100 : readBandFontPx(),
 			viewportWidthPx: width,
 			viewportHeightPx: height,
 			boxWidthPx: box?.clientWidth || 0
@@ -1984,7 +2009,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			"text-align:center",
 			`letter-spacing:${scaleEm(layout.tracking, textStyle.letterSpacing)}`,
 			`line-height:${(layout.lineHeight * textStyle.lineHeight).toFixed(3)}`,
-			`font-size:max(${smallType.minFontPx}px, ${(fontVh * textStyle.fontScale).toFixed(2)}vh)`,
+			`font-size:max(${smallType.minFontPx}px, ${(fontVh * textStyle.fontScale).toFixed(2)}cqh)`,
 			...skinOf(palette)
 		].join(";"));
 		const spans = plan.units.map((unit) => {
@@ -2030,7 +2055,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				"opacity:0",
 				`line-height:${(CINERAMA_TUNING.hero.lineHeight * textStyle.lineHeight).toFixed(3)}`,
 				`letter-spacing:${(CINERAMA_TUNING.hero.baseTrackEm * textStyle.letterSpacing).toFixed(4)}em`,
-				`font-size:max(${CINERAMA_TUNING.hero.minFontPx}px, ${((chunk.fontVh ?? style.heroFontVh) * textStyle.fontScale).toFixed(2)}vh)`,
+				`font-size:max(${CINERAMA_TUNING.hero.minFontPx}px, ${((chunk.fontVh ?? style.heroFontVh) * textStyle.fontScale).toFixed(2)}cqh)`,
 				...chunk.italic ? ["font-style:italic"] : []
 			].join(";"));
 			const glow = chunk.fill ? createDiv(layerStyle(["color:transparent", `text-shadow:${textShadowOf(palette)}`])) : null;
@@ -2277,7 +2302,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 	};
 	const bandFontDeclarations = (bandFontCq) => {
 		const value = (Number.isFinite(bandFontCq) ? bandFontCq : 0).toFixed(2);
-		return [`font-size:max(12px, ${value}vh)`, `font-size:max(12px, min(${value}cqh, ${value}cqw))`];
+		return [`font-size:max(12px, ${value}cqh)`, `font-size:max(12px, min(${value}cqh, ${value}cqw))`];
 	};
 	const bandTintDeclarations = ({ fill, fillColor, palette, target }) => {
 		if (fill !== "tint") return [];
@@ -2662,7 +2687,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				"right:-40%",
 				`top:${strip.topPct.toFixed(2)}%`,
 				`height:${strip.thicknessVh.toFixed(2)}vh`,
-				`font-size:clamp(10px, ${strip.fontVh.toFixed(2)}vh, ${strip.thicknessVh.toFixed(2)}vh)`,
+				`font-size:clamp(10px, ${strip.fontVh.toFixed(2)}vh, ${strip.thicknessVh.toFixed(2)}cqh)`,
 				"line-height:1",
 				`background:${skin.fill}`,
 				`color:${skin.ink}`,
@@ -3560,9 +3585,14 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			transparentSurface: Boolean(surface.transparent),
 			hostBackground
 		});
+		stage.textHost.style.containerType = "size";
+		stage.textHost.style.overflow = "hidden";
+		const offReading = ctx.onResize(({ width, height }) => {
+			placeReadingLayer(stage.textHost, readingBounds(ctx, width, height));
+		});
 		const readOptions = () => resolveKnobs(ctx, {
-			viewportAspect: readViewportAspect(stage.root),
-			stageMetrics: readBandStageMetrics(stage.root)
+			viewportAspect: readViewportAspect(stage.textHost),
+			stageMetrics: readBandStageMetrics(stage.textHost)
 		});
 		const compileProgram = () => {
 			const knobs = readOptions();
@@ -3812,6 +3842,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			paint(plan ? plan.window.startTime + .25 : 0);
 			return () => {
 				disposeLayers();
+				offReading();
 				stage.dispose();
 			};
 		}
@@ -3822,6 +3853,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			offTime();
 			offChanges();
 			disposeLayers();
+			offReading();
 			stage.dispose();
 		};
 	};
