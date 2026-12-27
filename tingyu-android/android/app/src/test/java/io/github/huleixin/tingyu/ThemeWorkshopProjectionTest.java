@@ -3,6 +3,10 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 import org.json.JSONObject;
 public class ThemeWorkshopProjectionTest {
+ @Test public void exact137TripletRejectsMixedProfiles(){
+  assertTrue(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_137,ThemeWorkshopProjection.HTML_137,ThemeWorkshopProjection.JS_137,2,1));
+  assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_137,ThemeWorkshopProjection.HTML_136,ThemeWorkshopProjection.JS_137,2,1));
+ }
  @Test public void contrastThemeRequiresMatchingTriplet(){
   assertTrue(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_136,ThemeWorkshopProjection.HTML_136,ThemeWorkshopProjection.JS_136,2,1));
   assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_136,ThemeWorkshopProjection.HTML_135,ThemeWorkshopProjection.JS_136,2,1));

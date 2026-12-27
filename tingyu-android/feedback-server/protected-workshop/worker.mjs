@@ -154,10 +154,10 @@ async function source(req,env,url){const c=await verified(auth(req),env.WORKSHOP
 
 const THEME_MAX=40*1024*1024;
 
-const THEME_MIN=Object.freeze({'1.2.26':588,'1.2.27':590,'1.2.28':595,'1.2.29':601,'1.2.30':602,'1.2.31':603,'1.2.33':610,'1.2.34':612,'1.2.35':613,'1.2.36':614});
+const THEME_MIN=Object.freeze({'1.2.26':588,'1.2.27':590,'1.2.28':595,'1.2.29':601,'1.2.30':602,'1.2.31':603,'1.2.33':610,'1.2.34':612,'1.2.35':613,'1.2.36':614,'1.2.37':615});
 const THEME_131_BUILD='tingyu-theme-1.2.31-f696ae8cb83f-maml';
 
-export function themeVersionFor(build,minimum){if(typeof build!=='string'||build.length>100)return null;const m=/^tingyu-theme-(1\.2\.26|1\.2\.27|1\.2\.28|1\.2\.29|1\.2\.30|1\.2\.31|1\.2\.33|1\.2\.34|1\.2\.35|1\.2\.36)-[0-9a-f]{12}-maml$/.exec(build);return m&&THEME_MIN[m[1]]===minimum&&(m[1]!=='1.2.29'||build==='tingyu-theme-1.2.29-8ca66410523f-maml')&&(m[1]!=='1.2.30'||build==='tingyu-theme-1.2.30-9dc57dfc6881-maml')&&(m[1]!=='1.2.31'||build===THEME_131_BUILD)&&(m[1]!=='1.2.33'||build==='tingyu-theme-1.2.33-31bd5ac620f6-maml')&&(m[1]!=='1.2.34'||build==='tingyu-theme-1.2.34-97b98439be46-maml')&&(m[1]!=='1.2.35'||build==='tingyu-theme-1.2.35-b7ce731fa811-maml')&&(m[1]!=='1.2.36'||build==='tingyu-theme-1.2.36-ff90de9468c3-maml')?m[1]:null;}
+export function themeVersionFor(build,minimum){if(typeof build!=='string'||build.length>100)return null;const m=/^tingyu-theme-(1\.2\.26|1\.2\.27|1\.2\.28|1\.2\.29|1\.2\.30|1\.2\.31|1\.2\.33|1\.2\.34|1\.2\.35|1\.2\.36|1\.2\.37)-[0-9a-f]{12}-maml$/.exec(build);return m&&THEME_MIN[m[1]]===minimum&&(m[1]!=='1.2.29'||build==='tingyu-theme-1.2.29-8ca66410523f-maml')&&(m[1]!=='1.2.30'||build==='tingyu-theme-1.2.30-9dc57dfc6881-maml')&&(m[1]!=='1.2.31'||build===THEME_131_BUILD)&&(m[1]!=='1.2.33'||build==='tingyu-theme-1.2.33-31bd5ac620f6-maml')&&(m[1]!=='1.2.34'||build==='tingyu-theme-1.2.34-97b98439be46-maml')&&(m[1]!=='1.2.35'||build==='tingyu-theme-1.2.35-b7ce731fa811-maml')&&(m[1]!=='1.2.36'||build==='tingyu-theme-1.2.36-ff90de9468c3-maml')&&(m[1]!=='1.2.37'||build==='tingyu-theme-1.2.37-08ea821bdc20-maml')?m[1]:null;}
 
 // The signed native text contract rejects every ASCII C0/DEL control. Keep existing
 
@@ -230,6 +230,7 @@ export default {async fetch(req,env){try{if(!boundEnv(env))return fail('service_
  if(p===PREFIX+'/theme/package/1.2.34')return themePackage(req,env,c,'1.2.34');
  if(p===PREFIX+'/theme/package/1.2.35')return themePackage(req,env,c,'1.2.35');
  if(p===PREFIX+'/theme/package/1.2.36')return themePackage(req,env,c,'1.2.36');
+ if(p===PREFIX+'/theme/package/1.2.37')return themePackage(req,env,c,'1.2.37');
 
  if(!await activeFor(env,c))return fail('catalogue_not_active',403);
 

@@ -2269,10 +2269,11 @@ export const cineramaOutgoingKeepsMoving = (layer) => layer?.kind === 'ribbon-co
  *
  * 组合顺序：样式（正片）→ 叠加的跑马灯带。
  */
-export const buildCineramaLayer = ({ plan, palette, options, getOptions, relay = null }) => {
+export const buildCineramaLayer = ({ plan, palette, options, getOptions, getBandOptions, contentBounds = null, relay = null }) => {
     const set = createStyleWriter();
     const readOptions = getOptions ?? (() => options ?? resolveCineramaOptions());
     const resolved = options ?? readOptions();
+    const readBandOptions = getBandOptions ?? readOptions;
 
     // 样式是编译期按权重抽好的（plan.style），跑马灯带是面板档位。
     const kind = resolveCineramaStyleKind(plan);
@@ -2281,7 +2282,7 @@ export const buildCineramaLayer = ({ plan, palette, options, getOptions, relay =
      * 见 resolveCineramaStyle 里的 inset / heroTuningWithinBand）。
      * 它同时决定「这一行有没有带」——斜切丝带不与带组合，所以丝带那一档 inset 恒为 0。
      */
-    const marquee = resolveCineramaMarquee(resolved.marquee, plan, kind, resolved);
+    const marquee = resolveCineramaMarquee(resolved.marquee, plan, kind, readBandOptions());
     let style = resolveCineramaStyle(kind, plan, resolved, marquee);
     // 退场划分只作用在丝带上：进入 relay.exit 的一定是丝带层（配对判定在 visualizer），
     // 这里再兜一道 Array.isArray。
@@ -2292,6 +2293,7 @@ export const buildCineramaLayer = ({ plan, palette, options, getOptions, relay =
         };
     }
     const root = createDiv('position:absolute;inset:0;');
+    root.dataset.cineramaLayer = kind;
 
     /*
      * 内容与**屏级家具**分成两层，转场包络只作用在内容那一层（`envelope`）。
@@ -2312,10 +2314,25 @@ export const buildCineramaLayer = ({ plan, palette, options, getOptions, relay =
     // 四边走 SVG textPath 环（自带 ResizeObserver，随层销毁），双带保持整条字带平移。
     const bands = marquee
         ? (marquee.kind === 'marquee-frame'
-            ? buildMarqueeRing({ marquee, palette, readOptions })
-            : buildMarqueeBands({ marquee, palette, set, readOptions }))
+            ? buildMarqueeRing({ marquee, palette, readOptions: readBandOptions })
+            : buildMarqueeBands({ marquee, palette, set, readOptions: readBandOptions }))
         : null;
-    root.append(envelope);
+    // Rear furniture spans the physical panel. Only the main subtitle is
+    // clipped/contained by the camera-safe reading rectangle; its cqh units and
+    // transition envelope continue to resolve against that smaller viewport.
+    const contentViewport = contentBounds && bands
+        ? createDiv('position:absolute;overflow:hidden;container-type:size;box-sizing:border-box;')
+        : null;
+    if (contentViewport) {
+        contentViewport.dataset.cineramaContent = 'true';
+        Object.assign(contentViewport.style, {
+            left: contentBounds.left+'px', top: contentBounds.top+'px',
+            width: contentBounds.width+'px', height: contentBounds.height+'px',
+        });
+        contentViewport.append(envelope);
+        root.append(contentViewport);
+    } else root.append(envelope);
+    if (bands) bands.root.dataset.cineramaBands = marquee.kind;
     if (bands) root.append(bands.root);
 
     const update = (time) => {
@@ -2326,6 +2343,7 @@ export const buildCineramaLayer = ({ plan, palette, options, getOptions, relay =
 
     return {
         root,
+        contentViewport,
         // 转场包络的写入目标：内容层（不含跑马灯带）。visualizer 拿它写 opacity / transform。
         envelope,
         /*

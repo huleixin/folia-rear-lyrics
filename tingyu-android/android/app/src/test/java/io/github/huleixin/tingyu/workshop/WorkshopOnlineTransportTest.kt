@@ -13,6 +13,13 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 class WorkshopOnlineTransportTest {
+    @Test fun exact137ThemeNeedsMatchingBuildAndHostFloor(){
+        val build="tingyu-theme-1.2.37-08ea821bdc20-maml"
+        assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.37",build,615,615))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.37",build,615,614))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.37",build,614,615))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.37","tingyu-theme-1.2.37-000000000000-maml",615,615))
+    }
     private val f=WorkshopAbi2Fixtures
     private val token="eyJ0ZXN0IjoidjEifQ==."+"a".repeat(64)
     private fun proof(now:Long,revision:Long=2)=WorkshopBetaProof("""{"appId":"fixture","channel":"private_beta"}""",revision,now+500_000)

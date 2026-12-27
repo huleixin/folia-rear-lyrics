@@ -11,6 +11,7 @@ const query=new URLSearchParams(location.search),slug=query.get('stage')??'ciner
 const schema=THIRD_BATCH_SCHEMAS[id];if(!schema)throw Error('unknown fixture');
 const lsp=query.get('host')==='lsp',rear=lsp||query.get('target')==='rear',target=rear?'rear':'front';
 const settings=Object.fromEntries(schema.settings.map(s=>[s.id,s.default]));
+if(slug==='cinerama'&&['bands','frame'].includes(query.get('marquee')??''))Object.assign(settings,{marquee:query.get('marquee'),heroWeight:1,smallWeight:0,ribbonWeight:0});
 const descriptor=projectWorkshopActive({manifest:{id,versionCode:1,schemaVersion:2,hostApi:2,minAppVersionCode:610,access:'pro',entryType:'declarative-v2',entryPath:'stage.json',targets:['front','rear'],backends:['web'],license:'AGPL-3.0'},stage:{renderer:schema.renderer},parameters:settings,generation:1,scope:'manual'},target);
 if(!descriptor||!isThirdBatchDescriptor(descriptor))throw Error('fixture projection rejected');
 const clock=motionValue(2.25),zero=motionValue(0),spectrum=motionValue(new Uint8Array(0));

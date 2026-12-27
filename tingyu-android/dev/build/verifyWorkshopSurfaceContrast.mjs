@@ -39,7 +39,7 @@ try{
    if(target==='front'&&collage.children)throw Error('front ribbon was moved into rear full-panel host');
    await page.screenshot({path:resolve(out,key+'-collage.png')});
    await page.evaluate(()=>window.workshopFixture.seek(7));await page.waitForFunction(()=>document.querySelector('[data-workshop-stage]')?.getAttribute('data-workshop-line')==='1');
-   const other=await page.evaluate(()=>{const full=document.querySelector('[data-cinerama-full-ribbon]'),reading=document.querySelector('[data-workshop-reading]');return{fullChildren:full.children.length,readingChildren:reading.children.length,box:reading.getBoundingClientRect().toJSON()};});
+   const other=await page.evaluate(()=>{const full=document.querySelector('[data-cinerama-full-ribbon]'),reading=document.querySelector('[data-cinerama-content]')??document.querySelector('[data-workshop-reading]');return{fullChildren:full.children.length,readingChildren:reading.children.length,box:reading.getBoundingClientRect().toJSON()};});
    if(other.fullChildren||!other.readingChildren||target==='lsp'&&(other.box.width>=width||other.box.left<=0))throw Error('other treatment lost its reading viewport');
    await page.screenshot({path:resolve(out,key+'-other.png')});rows.push({key,ok:true,collage,other});
   }catch(error){rows.push({key,ok:false,error:String(error)});}

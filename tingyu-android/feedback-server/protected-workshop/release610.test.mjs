@@ -9,3 +9,11 @@ test('610 theme accepts only the reviewed 1.2.33 receipt',()=>{
  assert.equal(themeVersionFor('tingyu-theme-1.2.33-31bd5ac620f6-html',610),null);
  assert.equal(themeVersionFor('tingyu-theme-1.2.31-f696ae8cb83f-maml',603),'1.2.31');
 });
+
+test('615 theme accepts only the exact 1.2.37 build and floor',()=>{
+ const build='tingyu-theme-1.2.37-08ea821bdc20-maml';
+ assert.equal(themeVersionFor(build,615),'1.2.37');
+ assert.equal(themeVersionFor(build,614),null);
+ assert.equal(themeVersionFor('tingyu-theme-1.2.37-000000000000-maml',615),null);
+ assert.equal(themeVersionFor(build.replace('-maml','-html'),615),null);
+});

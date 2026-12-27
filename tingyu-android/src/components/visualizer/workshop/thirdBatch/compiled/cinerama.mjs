@@ -2831,18 +2831,20 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		});
 	};
 	const cineramaOutgoingKeepsMoving = (layer) => layer?.kind === "ribbon-collage";
-	const buildCineramaLayer = ({ plan, palette, options, getOptions, relay = null }) => {
+	const buildCineramaLayer = ({ plan, palette, options, getOptions, getBandOptions, contentBounds = null, relay = null }) => {
 		const set = createStyleWriter();
 		const readOptions = getOptions ?? (() => options ?? resolveCineramaOptions());
 		const resolved = options ?? readOptions();
+		const readBandOptions = getBandOptions ?? readOptions;
 		const kind = resolveCineramaStyleKind(plan);
-		const marquee = resolveCineramaMarquee(resolved.marquee, plan, kind, resolved);
+		const marquee = resolveCineramaMarquee(resolved.marquee, plan, kind, readBandOptions());
 		let style = resolveCineramaStyle(kind, plan, resolved, marquee);
 		if (relay?.exit && Array.isArray(style.strips)) style = {
 			...style,
 			strips: markRibbonRelayExitStrips(style.strips, ribbonRelaySeed(plan, relay.exit.nextPlan))
 		};
 		const root = createDiv("position:absolute;inset:0;");
+		root.dataset.cineramaLayer = kind;
 		const envelope = createDiv("position:absolute;inset:0;");
 		const main = buildStyleLayer({
 			kind,
@@ -2857,14 +2859,26 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		const bands = marquee ? marquee.kind === "marquee-frame" ? buildMarqueeRing({
 			marquee,
 			palette,
-			readOptions
+			readOptions: readBandOptions
 		}) : buildMarqueeBands({
 			marquee,
 			palette,
 			set,
-			readOptions
+			readOptions: readBandOptions
 		}) : null;
-		root.append(envelope);
+		const contentViewport = contentBounds && bands ? createDiv("position:absolute;overflow:hidden;container-type:size;box-sizing:border-box;") : null;
+		if (contentViewport) {
+			contentViewport.dataset.cineramaContent = "true";
+			Object.assign(contentViewport.style, {
+				left: contentBounds.left + "px",
+				top: contentBounds.top + "px",
+				width: contentBounds.width + "px",
+				height: contentBounds.height + "px"
+			});
+			contentViewport.append(envelope);
+			root.append(contentViewport);
+		} else root.append(envelope);
+		if (bands) bands.root.dataset.cineramaBands = marquee.kind;
 		if (bands) root.append(bands.root);
 		const update = (time) => {
 			main.update(time);
@@ -2873,6 +2887,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		update(plan.window.startTime);
 		return {
 			root,
+			contentViewport,
 			envelope,
 			bands: bands ? bands.root : null,
 			update,
@@ -3587,16 +3602,24 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		});
 		stage.textHost.style.containerType = "size";
 		stage.textHost.style.overflow = "hidden";
+		let contentBounds = null;
+		let placeContent = () => {};
 		const offReading = ctx.onResize(({ width, height }) => {
-			placeReadingLayer(stage.textHost, readingBounds(ctx, width, height));
+			contentBounds = readingBounds(ctx, width, height);
+			placeReadingLayer(stage.textHost, contentBounds);
+			placeContent(contentBounds);
 		});
 		const fullRibbonHost = document.createElement("div");
 		fullRibbonHost.dataset.cineramaFullRibbon = "true";
 		fullRibbonHost.style.cssText = "position:absolute;inset:0;overflow:hidden;container-type:size;pointer-events:none;";
 		stage.textHost.parentElement.append(fullRibbonHost);
+		const fullFrameHost = document.createElement("div");
+		fullFrameHost.dataset.cineramaFullFrame = "true";
+		fullFrameHost.style.cssText = fullRibbonHost.style.cssText;
+		stage.textHost.parentElement.append(fullFrameHost);
 		const fullRibbon = (plan) => ctx.getSurface().target === "rear" && plan?.style === "ribbon-collage";
 		const appendLayer = (layer, plan) => {
-			const host = fullRibbon(plan) && layer.kind === "ribbon-collage" ? fullRibbonHost : stage.textHost;
+			const host = fullRibbon(plan) && layer.kind === "ribbon-collage" ? fullRibbonHost : layer.contentViewport ? fullFrameHost : stage.textHost;
 			host.append(layer.root);
 			host.parentElement.append(host);
 		};
@@ -3670,6 +3693,9 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		let paintFailed = false;
 		let outgoing = null;
 		let updateFailed = false;
+		placeContent = (bounds) => {
+			for (const slot of [outgoing, current]) if (slot?.layer.contentViewport) placeReadingLayer(slot.layer.contentViewport, bounds);
+		};
 		const disposeSlot = (slot) => {
 			if (!slot) return;
 			slot.layer.dispose?.();
@@ -3709,12 +3735,15 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			} : null;
 			try {
 				const read = fullRibbon(plan) ? fullOptionsForFrame : optionsForFrame;
+				const rear = ctx.getSurface().target === "rear";
 				layer = buildCineramaLayer({
 					plan,
 					palette,
 					options: read(),
 					getOptions: read,
-					relay
+					relay,
+					getBandOptions: rear ? fullOptionsForFrame : read,
+					contentBounds: rear && !fullRibbon(plan) ? contentBounds : null
 				});
 			} catch (error) {
 				console.warn("[cinerama] layer build failed, falling back to plain line", error);

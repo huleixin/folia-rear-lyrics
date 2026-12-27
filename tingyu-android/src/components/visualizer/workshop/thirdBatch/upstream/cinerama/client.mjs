@@ -84,22 +84,31 @@ const mountCinerama = (element, ctx) => {
         hostBackground,
     });
 
-    // Keep screen grain/vignette full size; all typographic treatments share a reading container.
+    // Main subtitles keep the camera/clock-safe reading container.
     stage.textHost.style.containerType = 'size';
     stage.textHost.style.overflow = 'hidden';
+    let contentBounds = null;
+    let placeContent = () => {};
     const offReading = ctx.onResize(({width,height}) => {
-        placeReadingLayer(stage.textHost, readingBounds(ctx,width,height));
+        contentBounds = readingBounds(ctx,width,height);
+        placeReadingLayer(stage.textHost, contentBounds);
+        placeContent(contentBounds);
     });
-    // Only the crossed-ribbon collage is a full-panel rear composition. Other
-    // treatments keep their camera/clock-safe reading container, including while
-    // an outgoing ribbon and incoming text treatment overlap.
+    // The approved crossed collage remains full-panel. Rear marquee furniture
+    // also uses physical screen edges, while its main subtitle has a separate
+    // reading viewport inside the same layer (and the same transition slots).
     const fullRibbonHost = document.createElement('div');
     fullRibbonHost.dataset.cineramaFullRibbon = 'true';
     fullRibbonHost.style.cssText = 'position:absolute;inset:0;overflow:hidden;container-type:size;pointer-events:none;';
     stage.textHost.parentElement.append(fullRibbonHost);
+    const fullFrameHost = document.createElement('div');
+    fullFrameHost.dataset.cineramaFullFrame = 'true';
+    fullFrameHost.style.cssText = fullRibbonHost.style.cssText;
+    stage.textHost.parentElement.append(fullFrameHost);
     const fullRibbon = (plan) => ctx.getSurface().target==='rear'&&plan?.style==='ribbon-collage';
     const appendLayer = (layer,plan) => {
-        const host=fullRibbon(plan)&&layer.kind==='ribbon-collage'?fullRibbonHost:stage.textHost;
+        const host=fullRibbon(plan)&&layer.kind==='ribbon-collage'?fullRibbonHost:
+            layer.contentViewport?fullFrameHost:stage.textHost;
         host.append(layer.root);
         host.parentElement.append(host);
     };
@@ -238,6 +247,11 @@ const mountCinerama = (element, ctx) => {
     let paintFailed = false;
     let outgoing = null;
     let updateFailed = false;
+    placeContent = (bounds) => {
+        for (const slot of [outgoing, current]) {
+            if (slot?.layer.contentViewport) placeReadingLayer(slot.layer.contentViewport, bounds);
+        }
+    };
 
     const disposeSlot = (slot) => {
         if (!slot) return;
@@ -303,7 +317,10 @@ const mountCinerama = (element, ctx) => {
         try {
             // 层内 update 每帧都要读旋钮：走本帧快照，别再去量一次 clientWidth。
             const read=fullRibbon(plan)?fullOptionsForFrame:optionsForFrame;
-            layer = buildCineramaLayer({ plan, palette, options:read(), getOptions:read, relay });
+            const rear = ctx.getSurface().target === 'rear';
+            layer = buildCineramaLayer({ plan, palette, options:read(), getOptions:read, relay,
+                getBandOptions: rear ? fullOptionsForFrame : read,
+                contentBounds: rear && !fullRibbon(plan) ? contentBounds : null });
         } catch (error) {
             console.warn('[cinerama] layer build failed, falling back to plain line', error);
             layer = buildFallbackLayer(plan);

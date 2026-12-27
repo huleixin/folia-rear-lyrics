@@ -47,7 +47,7 @@ try{
      const surface=document.querySelector('[data-workshop-third]'),reading=surface.querySelector('[data-workshop-reading]');
      const chat=surface.querySelector('.lyrics-stage');
      return {sameMount:window.mountPoint.isConnected,added:window.added,opacity:chat?Number(getComputedStyle(chat).opacity):1,
-      textLayers:(reading?.children.length??0)+(surface.querySelector('[data-cinerama-full-ribbon]')?.children.length??0),failed:!!surface.querySelector('.is-failed')||!!surface.dataset.workshopError,
+      textLayers:(reading?.children.length??0)+(surface.querySelector('[data-cinerama-full-ribbon]')?.children.length??0)+(surface.querySelector('[data-cinerama-full-frame]')?.children.length??0),failed:!!surface.querySelector('.is-failed')||!!surface.dataset.workshopError,
       glyph:window.glyphs.at(-1),text:slug==='visualizer-jump'?surface.textContent.includes('布局'):undefined};
     },slug);
     frames.push({n,time,...frame});
