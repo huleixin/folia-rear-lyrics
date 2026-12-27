@@ -408,6 +408,8 @@ export class CocteauRenderer {
     this._f(S, 'uTime', frame.time);
     this._f(S, 'uLyric', frame.lyric);
     this._f(S, 'uTransparent', frame.transparent ? 1 : 0);
+    this._f(S,'uHostLight',frame.hostLight?1:0);
+    gl.uniform3fv(this._u(S,'uHostInk'),frame.hostInk??[.14,.11,.19]);
     this._f(S, 'uBright', frame.brightness);
     this._f(S, 'uBass', frame.bass);
     this._f(S, 'uMid', frame.mid);

@@ -12,6 +12,7 @@ import { loadCover, paletteFromImage } from './cover.mjs';
 import { readSettings } from './settings.mjs';
 import { mountFallback2D } from './fallback2d.mjs';
 import { loadLyricFont, lyricFontStack, lyricFontWeight } from './font.mjs';
+import {hostSurfaceInk} from './surface.mjs';
 
 export const VERSION = '1.0.2'; // keep equal to mod.json (tested)
 const LOG = 'cocteau-dreams:';
@@ -275,6 +276,8 @@ export function mountCocteau(folium, container, ctx, shared, deps = {}) {
     frame.fit = S.fit === 'cover' ? 1 : 0;
     // opaque unless the cover is switched off (or is shown by CSS behind the canvas)
     frame.transparent = !S.showCover || cssCover;
+    const host=hostSurfaceInk(theme(),ctx.getSurface());
+    frame.hostLight=host.light;frame.hostInk=host.ink;
     frame.brightness = S.brightness;
     frame.halfCell = 7;
     frame.grain = S.grain;

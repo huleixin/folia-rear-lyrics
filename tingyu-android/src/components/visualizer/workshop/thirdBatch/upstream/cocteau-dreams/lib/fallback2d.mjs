@@ -6,6 +6,7 @@ import { clamp, smoothstep } from './util.mjs';
 import { fallbackPalette } from './palette.mjs';
 import { spaceTokens } from './layout.mjs';
 import { loadLyricFont, lyricFontStack, lyricFontWeight } from './font.mjs';
+import {hostSurfaceInk} from './surface.mjs';
 
 export function mountFallback2D(folium, container, ctx, shared, reason) {
   const doc = container.ownerDocument || document;
@@ -19,6 +20,7 @@ export function mountFallback2D(folium, container, ctx, shared, reason) {
   loadLyricFont(doc, initialFont.stack, initialFont.weight);
   folium.log?.warn?.(`cocteau-dreams: using the Canvas2D fallback (${reason})`);
   const root = doc.createElement('div');
+  root.dataset.workshopCocteauFallback='true';
   root.style.cssText = 'position:absolute;inset:0;overflow:hidden;background:#0b0714;';
   const blur = doc.createElement('div');
   blur.style.cssText = 'position:absolute;inset:-6%;background-size:cover;background-position:center;filter:blur(28px) brightness(.8) saturate(1.1);';
@@ -77,6 +79,8 @@ export function mountFallback2D(folium, container, ctx, shared, reason) {
     text.appendChild(box);
   };
   const paintText = (t) => {
+    const host=hostSurfaceInk(ctx.getTheme?.(),ctx.getSurface?.());
+    text.style.color=!coverOn()&&host.light?`rgb(${host.ink.map(v=>Math.round(v*255)).join(' ')})`:'#fff3ec';
     const idx = ctx.staticMode && ctx.staticLineIndex != null ? ctx.staticLineIndex : ctx.getLineIndex();
     if (idx !== renderedIndex) buildLine(idx);
     const showText = ctx.getDisplay().showText;

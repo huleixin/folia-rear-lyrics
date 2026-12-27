@@ -95,3 +95,10 @@ test('motion theme exact binding',()=>{
  assert.equal(themeVersionFor('tingyu-theme-1.2.35-123456789abc-maml',613),null);
  assert.equal(themeVersionFor('tingyu-theme-1.2.34-97b98439be46-maml',612),'1.2.34');
 });
+
+test('contrast theme exact binding',()=>{
+ assert.equal(themeVersionFor('tingyu-theme-1.2.36-ff90de9468c3-maml',614),'1.2.36');
+ assert.equal(themeVersionFor('tingyu-theme-1.2.36-ff90de9468c3-maml',613),null);
+ assert.equal(themeVersionFor('tingyu-theme-1.2.36-123456789abc-maml',614),null);
+ assert.equal(themeVersionFor('tingyu-theme-1.2.35-b7ce731fa811-maml',613),'1.2.35');
+});

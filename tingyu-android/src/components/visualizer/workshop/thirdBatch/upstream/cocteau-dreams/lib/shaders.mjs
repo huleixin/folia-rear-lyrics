@@ -112,6 +112,8 @@ uniform float uHasCover;
 uniform float uTime;
 uniform float uLyric;
 uniform float uTransparent;
+uniform float uHostLight;
+uniform vec3 uHostInk;
 uniform float uBright;
 uniform float uBass;
 uniform float uMid;
@@ -668,12 +670,26 @@ void main() {
       lights = mix(lights, htL * max(max(lights.r, lights.g), lights.b) * 1.1, amtL * 0.8);
     }
     lights *= 1.0 + (grainN(fc, floor(uTime * 24.0)) / 3.0 - 0.5) * uGrain * 0.6;
+    if(uHostLight>0.5){
+      // Premultiplied dark pigment on a bright transparent host. Coverage comes
+      // from the glyph mask, not RGB brightness: dark ink must remain opaque.
+      float bgAlpha=clamp(max(max(lights.r,lights.g),lights.b),0.,1.);
+      vec3 ink1=mix(uHostInk*.65,uHostInk,clamp(luma(t1.rgb)/max(t1.a,.001),0.,1.))*t1.a;
+      vec3 ink0=mix(uHostInk*.65,uHostInk,clamp(luma(t0.rgb)/max(t0.a,.001),0.,1.))*t0.a;
+      vec3 inks=mix(uHostInk*.65,uHostInk,clamp(luma(sh.rgb)/max(sh.a,.001),0.,1.))*sh.a;
+      vec3 result=ink1+clamp(lights,0.,1.)*(1.-t1.a);
+      result=ink0+result*(1.-t0.a);
+      result=inks+result*(1.-sh.a);
+      outA=1.-(1.-bgAlpha)*(1.-t1.a)*(1.-t0.a)*(1.-sh.a);
+      outRgb=result;
+    }else{
     lights = t1.rgb + lights * (1.0 - t1.a);
     lights = t0.rgb + lights * (1.0 - t0.a);
     lights = sh.rgb + lights * (1.0 - sh.a);
     lights = clamp(lights, 0.0, 1.0);
     outA = max(max(lights.r, lights.g), lights.b);
     outRgb = lights;
+    }
   } else {
     col *= 1.0 - glow * 0.5 * (1.0 - 0.8 * uLyricBlend);
     col += glowCol;

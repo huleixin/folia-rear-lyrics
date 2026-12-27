@@ -22,6 +22,7 @@ public final class ThemeWorkshopProjection {
  static final String MAML_133="tingyu-theme-1.2.33-31bd5ac620f6-maml", HTML_133="tingyu-theme-1.2.33-31bd5ac620f6-html", JS_133="tingyu-theme-1.2.33-04499520df0d-js";
  static final String MAML_134="tingyu-theme-1.2.34-97b98439be46-maml", HTML_134="tingyu-theme-1.2.34-97b98439be46-html", JS_134="tingyu-theme-1.2.34-472cacbc3a10-js";
  static final String MAML_135="tingyu-theme-1.2.35-b7ce731fa811-maml", HTML_135="tingyu-theme-1.2.35-b7ce731fa811-html", JS_135="tingyu-theme-1.2.35-3707c1bb05f7-js";
+ static final String MAML_136="tingyu-theme-1.2.36-ff90de9468c3-maml", HTML_136="tingyu-theme-1.2.36-ff90de9468c3-html", JS_136="tingyu-theme-1.2.36-83d4c3b6a29c-js";
  static String exactProfile(String build,String html,String renderer,int protocol,int abi){
   if(protocol!=ThemeRearBuild.PROTOCOL||abi!=ABI)return null;
   if(MAML.equals(build)&&HTML.equals(html)&&JS.equals(renderer))return MAML;
@@ -34,6 +35,7 @@ public final class ThemeWorkshopProjection {
   if(MAML_133.equals(build)&&HTML_133.equals(html)&&JS_133.equals(renderer))return MAML_133;
   if(MAML_134.equals(build)&&HTML_134.equals(html)&&JS_134.equals(renderer))return MAML_134;
   if(MAML_135.equals(build)&&HTML_135.equals(html)&&JS_135.equals(renderer))return MAML_135;
+  if(MAML_136.equals(build)&&HTML_136.equals(html)&&JS_136.equals(renderer))return MAML_136;
   return null;
  }
  static final String MAML_130="tingyu-theme-1.2.30-9dc57dfc6881-maml", HTML_130="tingyu-theme-1.2.30-9dc57dfc6881-html", JS_130="tingyu-theme-1.2.30-9716582c254b-js";
@@ -41,7 +43,7 @@ public final class ThemeWorkshopProjection {
  // Fill only from the real 1.2.32 build receipt. Empty values cannot authorize a profile.
  static final String MAML_132="tingyu-theme-1.2.32-bd3394e8211d-maml", HTML_132="tingyu-theme-1.2.32-bd3394e8211d-html", JS_132="tingyu-theme-1.2.32-f7845c9f80e7-js";
  public static boolean exactTheme132Build(String build){return !MAML_132.isEmpty()&&!HTML_132.isEmpty()&&!JS_132.isEmpty()&&MAML_132.equals(build);}
- static String nativeProfile(String build,int protocol){return protocol==ThemeRearBuild.PROTOCOL&&(MAML.equals(build)||MAML_127.equals(build)||MAML_128.equals(build)||MAML_129.equals(build)||MAML_130.equals(build)||MAML_131.equals(build)||exactTheme132Build(build)||MAML_133.equals(build)||MAML_134.equals(build)||MAML_135.equals(build))?build:null;}
+ static String nativeProfile(String build,int protocol){return protocol==ThemeRearBuild.PROTOCOL&&(MAML.equals(build)||MAML_127.equals(build)||MAML_128.equals(build)||MAML_129.equals(build)||MAML_130.equals(build)||MAML_131.equals(build)||exactTheme132Build(build)||MAML_133.equals(build)||MAML_134.equals(build)||MAML_135.equals(build)||MAML_136.equals(build))?build:null;}
  private static final ThemeWorkshopLease lease=new ThemeWorkshopLease(LEASE_MS);
  private static JSONObject binding;
  private static long fontWindowAt; private static int fontRequests;
@@ -121,8 +123,9 @@ public final class ThemeWorkshopProjection {
  public static boolean exactTheme133Build(String build){return MAML_133.equals(build);}
  public static boolean exactTheme134Build(String build){return MAML_134.equals(build);}
  public static boolean exactTheme135Build(String build){return MAML_135.equals(build);}
+ public static boolean exactTheme136Build(String build){return MAML_136.equals(build);}
  private static boolean thirdId(String id){return id!=null&&io.github.huleixin.tingyu.workshop.WorkshopThirdBatch.renderer(id)!=null;}
- private static boolean thirdLive(long now){return lease.matchesProfile(MAML_133,now)||lease.matchesProfile(MAML_134,now)||lease.matchesProfile(MAML_135,now);}
+ private static boolean thirdLive(long now){return lease.matchesProfile(MAML_133,now)||lease.matchesProfile(MAML_134,now)||lease.matchesProfile(MAML_135,now)||lease.matchesProfile(MAML_136,now);}
  private static boolean genericLive(long now){return exactTheme132Build(MAML_132)&&lease.matchesProfile(MAML_132,now)||thirdLive(now);}
  static boolean genericId(String id){return id!=null&&id.length()<=96&&!allowedId(id)&&!thirdId(id)&&id.matches("ext:[a-z][a-z0-9]*(?:[.][a-z][a-z0-9-]*){1,5}");}
  public static synchronized boolean supportedId(Context c,String id){long now=SystemClock.elapsedRealtime();if(thirdId(id))return supported(c)&&thirdLive(now);return supported(c)&&((allowedId(id)&&(!secondId(id)||lease.matchesProfile(MAML_129,now)||lease.matchesProfile(MAML_130,now)||lease.matchesProfile(MAML_131,now)||genericLive(now)))||(genericId(id)&&genericLive(now)));}

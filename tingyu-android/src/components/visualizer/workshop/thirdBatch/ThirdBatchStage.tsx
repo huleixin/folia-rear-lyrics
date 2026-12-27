@@ -43,7 +43,7 @@ export default React.memo(function ThirdBatchStage(props:Props){
   const surfaceInfo=()=>{
    const w=size?.width??surface.clientWidth,h=size?.height??surface.clientHeight;
    const dpr=Math.min(2,(window.devicePixelRatio||1)*getStageRenderScale(latest.current.descriptor.id),Math.sqrt(3_000_000/Math.max(1,w*h)),2048/Math.max(1,w,h));
-   return {transparent:transparent(latest.current),hostBackground:true,dprLimit:Math.max(.5,dpr),safeArea:size?.safeArea,backdropColor:latest.current.theme.backgroundColor};
+   return {target:latest.current.descriptor.target,transparent:transparent(latest.current),hostBackground:true,dprLimit:Math.max(.5,dpr),safeArea:size?.safeArea,backdropColor:latest.current.theme.backgroundColor};
   };
   // Cinerama uses theme identity to invalidate its compiled layers. Repeated getter calls
   // and equal native snapshots must keep the same object, including throughout a crossfade.
@@ -106,13 +106,14 @@ export default React.memo(function ThirdBatchStage(props:Props){
     // DOM engines also paint backgrounds when lyrics are absent or text is disabled.
     // Require an actual engine root with layout, rather than the adapter's mount point.
     const domPainted=Array.from(container.firstElementChild?.children??[]).some(node=>{const box=node.getBoundingClientRect();return box.width>0&&box.height>0;});
-    let valid=painted?painted.width>0&&painted.height>0&&(p.descriptor.id!=='ext:tingyu.cocteau-dreams'||painted.dataset.rendererPainted==='true'):domPainted;
+    const fallback=p.descriptor.id==='ext:tingyu.cocteau-dreams'?container.querySelector<HTMLElement>('[data-workshop-cocteau-fallback]'):null;
+    let valid=painted?painted.width>0&&painted.height>0&&(p.descriptor.id!=='ext:tingyu.cocteau-dreams'||painted.dataset.rendererPainted==='true'||!!fallback&&domPainted):domPainted;
     if(valid&&painted&&p.descriptor.id==='ext:tingyu.huayu'&&p.showText!==false&&readyCallback!==p.onSurfaceReady){
      const pixels=painted.getContext('2d')?.getImageData(0,0,painted.width,painted.height).data;
      valid=!!pixels?.some((alpha,index)=>index%16===3&&alpha>0);
     }
     if(!valid)return;
-    const evidence=painted??container;evidence.dataset.workshopStage=p.descriptor.id;evidence.dataset.workshopVersion=String(p.descriptor.versionCode);evidence.dataset.workshopLine=String(f.lineIndex);evidence.dataset.workshopWord=String(f.wordIndex);evidence.dataset.workshopLyricTime=f.lyricTime.toFixed(3);
+    const evidence=fallback??painted??container;evidence.dataset.workshopStage=p.descriptor.id;evidence.dataset.workshopVersion=String(p.descriptor.versionCode);evidence.dataset.workshopLine=String(f.lineIndex);evidence.dataset.workshopWord=String(f.wordIndex);evidence.dataset.workshopLyricTime=f.lyricTime.toFixed(3);
     if(p.fixedMode){evidence.dataset.fixedStage=p.fixedMode;evidence.dataset.fixedLine=String(f.lineIndex);evidence.dataset.fixedWord=String(f.wordIndex);evidence.dataset.fixedLyricTime=f.lyricTime.toFixed(3);}
     if(p.onSurfaceReady&&(readyCallback!==p.onSurfaceReady||readyRequest!==p.surfaceRequest)){
      readyCallback=p.onSurfaceReady;readyRequest=p.surfaceRequest;cancelReady?.();const notify=p.onSurfaceReady,request=p.surfaceRequest,instance=c.track.instance;

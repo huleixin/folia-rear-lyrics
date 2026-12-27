@@ -7,6 +7,7 @@ const out=resolve(process.argv[2]);await mkdir(out,{recursive:true});
 const browser=await chromium.launch({headless:true}),report=[];
 try{
  for(const slug of ['cinerama','huayu','visualizer-jump'])for(const [target,width,height]of [['front',393,852],['lsp',306,185],['lsp',765,462]]){
+  if(process.argv[3]&&slug!==process.argv[3])continue;
   const key=`${slug}-${target}-${width}`,directory=resolve(out,key);await mkdir(directory,{recursive:true});
   const page=await browser.newPage({viewport:{width,height}}),errors=[],frames=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -46,7 +47,7 @@ try{
      const surface=document.querySelector('[data-workshop-third]'),reading=surface.querySelector('[data-workshop-reading]');
      const chat=surface.querySelector('.lyrics-stage');
      return {sameMount:window.mountPoint.isConnected,added:window.added,opacity:chat?Number(getComputedStyle(chat).opacity):1,
-      textLayers:reading?.children.length??0,failed:!!surface.querySelector('.is-failed')||!!surface.dataset.workshopError,
+      textLayers:(reading?.children.length??0)+(surface.querySelector('[data-cinerama-full-ribbon]')?.children.length??0),failed:!!surface.querySelector('.is-failed')||!!surface.dataset.workshopError,
       glyph:window.glyphs.at(-1),text:slug==='visualizer-jump'?surface.textContent.includes('布局'):undefined};
     },slug);
     frames.push({n,time,...frame});

@@ -161,6 +161,8 @@ uniform float uHasCover;
 uniform float uTime;
 uniform float uLyric;
 uniform float uTransparent;
+uniform float uHostLight;
+uniform vec3 uHostInk;
 uniform float uBright;
 uniform float uBass;
 uniform float uMid;
@@ -717,12 +719,26 @@ void main() {
       lights = mix(lights, htL * max(max(lights.r, lights.g), lights.b) * 1.1, amtL * 0.8);
     }
     lights *= 1.0 + (grainN(fc, floor(uTime * 24.0)) / 3.0 - 0.5) * uGrain * 0.6;
+    if(uHostLight>0.5){
+      // Premultiplied dark pigment on a bright transparent host. Coverage comes
+      // from the glyph mask, not RGB brightness: dark ink must remain opaque.
+      float bgAlpha=clamp(max(max(lights.r,lights.g),lights.b),0.,1.);
+      vec3 ink1=mix(uHostInk*.65,uHostInk,clamp(luma(t1.rgb)/max(t1.a,.001),0.,1.))*t1.a;
+      vec3 ink0=mix(uHostInk*.65,uHostInk,clamp(luma(t0.rgb)/max(t0.a,.001),0.,1.))*t0.a;
+      vec3 inks=mix(uHostInk*.65,uHostInk,clamp(luma(sh.rgb)/max(sh.a,.001),0.,1.))*sh.a;
+      vec3 result=ink1+clamp(lights,0.,1.)*(1.-t1.a);
+      result=ink0+result*(1.-t0.a);
+      result=inks+result*(1.-sh.a);
+      outA=1.-(1.-bgAlpha)*(1.-t1.a)*(1.-t0.a)*(1.-sh.a);
+      outRgb=result;
+    }else{
     lights = t1.rgb + lights * (1.0 - t1.a);
     lights = t0.rgb + lights * (1.0 - t0.a);
     lights = sh.rgb + lights * (1.0 - sh.a);
     lights = clamp(lights, 0.0, 1.0);
     outA = max(max(lights.r, lights.g), lights.b);
     outRgb = lights;
+    }
   } else {
     col *= 1.0 - glow * 0.5 * (1.0 - 0.8 * uLyricBlend);
     col += glowCol;
@@ -1493,6 +1509,12 @@ void main() {
 			this._f(S, "uTime", frame.time);
 			this._f(S, "uLyric", frame.lyric);
 			this._f(S, "uTransparent", frame.transparent ? 1 : 0);
+			this._f(S, "uHostLight", frame.hostLight ? 1 : 0);
+			gl.uniform3fv(this._u(S, "uHostInk"), frame.hostInk ?? [
+				.14,
+				.11,
+				.19
+			]);
 			this._f(S, "uBright", frame.brightness);
 			this._f(S, "uBass", frame.bass);
 			this._f(S, "uMid", frame.mid);
@@ -2536,6 +2558,49 @@ void main() {
 	}
 
 //#endregion
+//#region src/components/visualizer/workshop/thirdBatch/upstream/cocteau-dreams/lib/surface.mjs
+	const color = (value) => {
+		const text = String(value ?? "").trim(), hex = /^#([\da-f]{3}|[\da-f]{6})(?:[\da-f]{2})?$/i.exec(text);
+		if (hex) {
+			const h = hex[1].length === 3 ? [...hex[1]].map((x) => x + x).join("") : hex[1];
+			return [
+				0,
+				2,
+				4
+			].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+		}
+		const rgb = /^rgba?\(([^)]+)\)$/i.exec(text);
+		if (!rgb) return null;
+		const channels = rgb[1].trim().split(/[,\s/]+/).slice(0, 3).map((v) => parseFloat(v) / (v.endsWith("%") ? 100 : 255));
+		return channels.length === 3 && channels.every(Number.isFinite) ? channels.map((v) => Math.max(0, Math.min(1, v))) : null;
+	};
+	const luminance = (rgb) => rgb.reduce((sum, v, i) => sum + (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4) * [
+		.2126,
+		.7152,
+		.0722
+	][i], 0);
+	function hostSurfaceInk(theme = {}, surface = {}) {
+		const background = color(surface.backdropColor ?? theme.backgroundColor) ?? [
+			.04,
+			.03,
+			.08
+		], bg = luminance(background);
+		const light = bg > .18, preferred = color(theme.primaryColor);
+		return {
+			light,
+			ink: preferred && (Math.max(bg, luminance(preferred)) + .05) / (Math.min(bg, luminance(preferred)) + .05) >= 4.5 ? preferred : light ? [
+				.14,
+				.11,
+				.19
+			] : [
+				.96,
+				.95,
+				.98
+			]
+		};
+	}
+
+//#endregion
 //#region src/components/visualizer/workshop/thirdBatch/upstream/cocteau-dreams/lib/fallback2d.mjs
 	function mountFallback2D(folium, container, ctx, shared, reason) {
 		const doc = container.ownerDocument || document;
@@ -2550,6 +2615,7 @@ void main() {
 		loadLyricFont(doc, initialFont.stack, initialFont.weight);
 		folium.log?.warn?.(`cocteau-dreams: using the Canvas2D fallback (${reason})`);
 		const root = doc.createElement("div");
+		root.dataset.workshopCocteauFallback = "true";
 		root.style.cssText = "position:absolute;inset:0;overflow:hidden;background:#0b0714;";
 		const blur = doc.createElement("div");
 		blur.style.cssText = "position:absolute;inset:-6%;background-size:cover;background-position:center;filter:blur(28px) brightness(.8) saturate(1.1);";
@@ -2634,6 +2700,8 @@ void main() {
 			text.appendChild(box);
 		};
 		const paintText = (t) => {
+			const host = hostSurfaceInk(ctx.getTheme?.(), ctx.getSurface?.());
+			text.style.color = !coverOn() && host.light ? `rgb(${host.ink.map((v) => Math.round(v * 255)).join(" ")})` : "#fff3ec";
 			const idx = ctx.staticMode && ctx.staticLineIndex != null ? ctx.staticLineIndex : ctx.getLineIndex();
 			if (idx !== renderedIndex) buildLine(idx);
 			const showText = ctx.getDisplay().showText;
@@ -3055,6 +3123,9 @@ void main() {
 			frame.depthLayers = S.depthLayers;
 			frame.fit = S.fit === "cover" ? 1 : 0;
 			frame.transparent = !S.showCover || cssCover;
+			const host = hostSurfaceInk(theme(), ctx.getSurface());
+			frame.hostLight = host.light;
+			frame.hostInk = host.ink;
 			frame.brightness = S.brightness;
 			frame.halfCell = 7;
 			frame.grain = S.grain;

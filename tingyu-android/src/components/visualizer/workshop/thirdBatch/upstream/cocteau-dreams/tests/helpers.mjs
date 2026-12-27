@@ -29,7 +29,7 @@ export function makeDoc(opts = {}) {
   const texts = [];
   const el = (tag) => {
     const e = {
-      tag, style: {}, children: [], width: 300, height: 150, ownerDocument: null,
+      tag, style: {}, dataset:{}, children: [], width: 300, height: 150, ownerDocument: null,
       appendChild(c) { this.children.push(c); return c; },
       replaceChildren() { this.children = []; }, remove() { this.removed = true; },
       addEventListener() {}, removeEventListener() {},
@@ -75,7 +75,7 @@ export function makeCtx(doc, over = {}) {
     getDuration: () => 200, getLineIndex: () => ctx._idx, isPaused: () => ctx._paused,
     getTheme: () => ({ name: 't', isDaylight: false }), getSubtitleTheme: () => ({}),
     getCoverUrl: () => ctx._cover, getDisplay: () => ({ showText: true, lyricsFontScale: 1 }),
-    getSettings: () => ({}), getSurface: () => ({ transparent: false, hostBackground: false }),
+    getSettings: () => ({}), getSurface: () => ({ transparent: false, hostBackground: false, dprLimit:1 }),
     audio: { getPower: () => 0.3, getBands: () => ({ bass: 0.4, lowMid: 0.3, mid: 0.3, vocal: 0.3, treble: 0.2 }), getSpectrum: () => null },
     onChange: (f) => { changeFns.push(f); return () => {}; },
     onFrame: (f) => { frameFns.push(f); return () => {}; },

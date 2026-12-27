@@ -90,6 +90,19 @@ const mountCinerama = (element, ctx) => {
     const offReading = ctx.onResize(({width,height}) => {
         placeReadingLayer(stage.textHost, readingBounds(ctx,width,height));
     });
+    // Only the crossed-ribbon collage is a full-panel rear composition. Other
+    // treatments keep their camera/clock-safe reading container, including while
+    // an outgoing ribbon and incoming text treatment overlap.
+    const fullRibbonHost = document.createElement('div');
+    fullRibbonHost.dataset.cineramaFullRibbon = 'true';
+    fullRibbonHost.style.cssText = 'position:absolute;inset:0;overflow:hidden;container-type:size;pointer-events:none;';
+    stage.textHost.parentElement.append(fullRibbonHost);
+    const fullRibbon = (plan) => ctx.getSurface().target==='rear'&&plan?.style==='ribbon-collage';
+    const appendLayer = (layer,plan) => {
+        const host=fullRibbon(plan)&&layer.kind==='ribbon-collage'?fullRibbonHost:stage.textHost;
+        host.append(layer.root);
+        host.parentElement.append(host);
+    };
 
     /*
      * 两个来源都可能缺席（导出窗口、设置预览）；resolveKnobs 全部回落缺省。
@@ -289,12 +302,13 @@ const mountCinerama = (element, ctx) => {
         const relay = relayEnter || relayExit ? { enter: relayEnter, exit: relayExit } : null;
         try {
             // 层内 update 每帧都要读旋钮：走本帧快照，别再去量一次 clientWidth。
-            layer = buildCineramaLayer({ plan, palette, options, getOptions: optionsForFrame, relay });
+            const read=fullRibbon(plan)?fullOptionsForFrame:optionsForFrame;
+            layer = buildCineramaLayer({ plan, palette, options:read(), getOptions:read, relay });
         } catch (error) {
             console.warn('[cinerama] layer build failed, falling back to plain line', error);
             layer = buildFallbackLayer(plan);
         }
-        stage.textHost.append(layer.root);
+        appendLayer(layer,plan);
         /*
          * 入场 / 退场的形态一律由转场层给（`plan.transition`），不再分「有没有旧层」：
          * 有旧层时它与退出方交叉，没有旧层时只是自己淡进来，同一条 enter 帧都成立。
@@ -322,6 +336,11 @@ const mountCinerama = (element, ctx) => {
      * 层内因此不必再读布局。这里按「帧计数」缓存，同一帧内所有人共用一份。
      */
     let frameOptions = null;
+    let fullFrameOptions = null;
+    const fullOptionsForFrame = () => {
+        if(!fullFrameOptions)fullFrameOptions=resolveKnobs(ctx,{viewportAspect:readViewportAspect(fullRibbonHost),stageMetrics:readBandStageMetrics(fullRibbonHost)});
+        return fullFrameOptions;
+    };
     const optionsForFrame = () => {
         if (!frameOptions) frameOptions = readOptions();
         return frameOptions;
@@ -334,6 +353,7 @@ const mountCinerama = (element, ctx) => {
         // 下面的比较全是 false，最终会把两层都拆掉、整屏空白。
         if (!Number.isFinite(timeSec)) return;
         frameOptions = null;
+        fullFrameOptions = null;
         /*
          * 换主题（亮 ↔ 暗）宿主不会重跑 mount（mount 的依赖只跟歌词走），
          * 而屏面、文字色都从主题派生——所以这里每帧比对一次
@@ -499,7 +519,7 @@ const mountCinerama = (element, ctx) => {
             }
             disposeSlot(current);
             const layer = buildFallbackLayer(current.plan);
-            stage.textHost.append(layer.root);
+            appendLayer(layer,current.plan);
             // 兜底层不带槽位形态信息：它只顶住可读性，入场照常走转场那条淡入。
             current = {
                 plan: current.plan,

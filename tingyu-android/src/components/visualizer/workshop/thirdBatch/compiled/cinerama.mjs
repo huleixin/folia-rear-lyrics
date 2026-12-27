@@ -3590,6 +3590,16 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		const offReading = ctx.onResize(({ width, height }) => {
 			placeReadingLayer(stage.textHost, readingBounds(ctx, width, height));
 		});
+		const fullRibbonHost = document.createElement("div");
+		fullRibbonHost.dataset.cineramaFullRibbon = "true";
+		fullRibbonHost.style.cssText = "position:absolute;inset:0;overflow:hidden;container-type:size;pointer-events:none;";
+		stage.textHost.parentElement.append(fullRibbonHost);
+		const fullRibbon = (plan) => ctx.getSurface().target === "rear" && plan?.style === "ribbon-collage";
+		const appendLayer = (layer, plan) => {
+			const host = fullRibbon(plan) && layer.kind === "ribbon-collage" ? fullRibbonHost : stage.textHost;
+			host.append(layer.root);
+			host.parentElement.append(host);
+		};
 		const readOptions = () => resolveKnobs(ctx, {
 			viewportAspect: readViewportAspect(stage.textHost),
 			stageMetrics: readBandStageMetrics(stage.textHost)
@@ -3698,18 +3708,19 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				exit: relayExit
 			} : null;
 			try {
+				const read = fullRibbon(plan) ? fullOptionsForFrame : optionsForFrame;
 				layer = buildCineramaLayer({
 					plan,
 					palette,
-					options,
-					getOptions: optionsForFrame,
+					options: read(),
+					getOptions: read,
 					relay
 				});
 			} catch (error) {
 				console.warn("[cinerama] layer build failed, falling back to plain line", error);
 				layer = buildFallbackLayer(plan);
 			}
-			stage.textHost.append(layer.root);
+			appendLayer(layer, plan);
 			current = {
 				plan,
 				layer,
@@ -3722,6 +3733,14 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			paintFailed = false;
 		};
 		let frameOptions = null;
+		let fullFrameOptions = null;
+		const fullOptionsForFrame = () => {
+			if (!fullFrameOptions) fullFrameOptions = resolveKnobs(ctx, {
+				viewportAspect: readViewportAspect(fullRibbonHost),
+				stageMetrics: readBandStageMetrics(fullRibbonHost)
+			});
+			return fullFrameOptions;
+		};
 		const optionsForFrame = () => {
 			if (!frameOptions) frameOptions = readOptions();
 			return frameOptions;
@@ -3730,6 +3749,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		const paintFrame = (timeSec) => {
 			if (!Number.isFinite(timeSec)) return;
 			frameOptions = null;
+			fullFrameOptions = null;
 			const theme = ctx.getTheme();
 			if (theme !== lastTheme) {
 				lastTheme = theme;
@@ -3810,7 +3830,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				}
 				disposeSlot(current);
 				const layer = buildFallbackLayer(current.plan);
-				stage.textHost.append(layer.root);
+				appendLayer(layer, current.plan);
 				current = {
 					plan: current.plan,
 					layer,
