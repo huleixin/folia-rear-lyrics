@@ -63,8 +63,8 @@ const readChannels = (color) => {
     }
     const match = text.match(/^rgba?\(([^)]+)\)$/i);
     if (!match) return null;
-    const parts = match[1].split(',').slice(0, 3).map((part) => Number.parseFloat(part.trim()));
-    if (parts.some((part) => !Number.isFinite(part))) return null;
+    const parts = match[1].trim().split(/[,\s/]+/).slice(0, 3).map((part) => Number.parseFloat(part.trim()));
+    if (parts.length!==3||parts.some((part) => !Number.isFinite(part))) return null;
     return { r: parts[0], g: parts[1], b: parts[2] };
 };
 
@@ -146,6 +146,12 @@ export const resolveJumpPalette = (theme, folium) => {
     const paper = typeof theme?.backgroundColor === 'string' && theme.backgroundColor.trim()
         ? theme.backgroundColor.trim()
         : (dark ? '#101014' : '#ffffff');
+    const luma = (color) => {
+        const c=readChannels(color);if(!c)return null;
+        return [c.r,c.g,c.b].reduce((sum,v,i)=>{const s=v/255;return sum+(s<=.04045?s/12.92:((s+.055)/1.055)**2.4)*[.2126,.7152,.0722][i];},0);
+    };
+    const pL=luma(paper),iL=luma(ink);
+    const translationInk=pL!==null&&iL!==null&&(Math.max(pL,iL)+.05)/(Math.min(pL,iL)+.05)<4.5?(dark?'#f5f3fa':'#292333'):ink;
     const translationFontFamily = typeof folium?.theme?.resolveTranslationFontStack === 'function'
         ? folium.theme.resolveTranslationFontStack(theme)
         : (typeof theme?.fontFamily === 'string' && theme.fontFamily.trim()
@@ -165,7 +171,7 @@ export const resolveJumpPalette = (theme, folium) => {
          * 阴影不做成「厚厚一层底色」：那等于给字加了个描边壳，笔画一密就成了空心字。
          * 一到两像素的软影只负责把字从柱面上抬起来，周围那圈光才是「译文辉光」那一档。
          */
-        translationText: ink,
+        translationText: translationInk,
         /*
          * 描边只在「垫底」调低时才是主角：底色浅、柱子也是浅的，细一圈亮线反而像镂空。
          * 深色主题下纸是黑的，白字本来就有对比，描边留得更细。

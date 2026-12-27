@@ -249,9 +249,15 @@ const mountHuayu = (folium, container, ctx) => {
     const clockMs = () => (ctx.staticMode ? staticMs : Math.max(0, Number(read(() => ctx.lyricTime.get(), 0)) * 1000));
 
     /* ── 设置（活的 HuayuSettings 对象，舞台每帧直接读） ─────── */
+    const hostSettingsKey = (values) => settingsKeyOf(values)+'|'+(ctx.getDisplay()?.lyricsFontScale || 1);
+    const hostOptions = (values) => {
+        const result=optionsOf(values);
+        result.fontScale*=Math.max(.5,Math.min(3,Number(ctx.getDisplay()?.lyricsFontScale)||1));
+        return result;
+    };
     let values = settingsOf(ctx);
-    let settingsKey = settingsKeyOf(values);
-    let live = optionsOf(values);
+    let settingsKey = hostSettingsKey(values);
+    let live = hostOptions(values);
 
     /* ── 主题、封面、播放队列 ─────────────────────────────────── */
     let theme = stageThemeOf(folium, ctx);
@@ -474,13 +480,13 @@ const mountHuayu = (folium, container, ctx) => {
         }
 
         const nextValues = settingsOf(ctx);
-        const nextSettingsKey = settingsKeyOf(nextValues);
+        const nextSettingsKey = hostSettingsKey(nextValues);
         if (nextSettingsKey !== settingsKey) {
             const resettle = ['splitWords', 'splitChars', 'splitChance'].some((key) =>
                 String(values?.[key] ?? DEFAULTS[key]) !== String(nextValues?.[key] ?? DEFAULTS[key]));
             settingsKey = nextSettingsKey;
             values = nextValues;
-            live = optionsOf(values);
+            live = hostOptions(values);
             if (resettle) settled = false;
             force = true;
             lastTs = 0;
@@ -536,6 +542,7 @@ const mountHuayu = (folium, container, ctx) => {
 
     const offResize = ctx.onResize((size) => {
         if (disposed || !stage) return;
+        stage.resize();
         force = true;
         lastTs = 0;
         void size;

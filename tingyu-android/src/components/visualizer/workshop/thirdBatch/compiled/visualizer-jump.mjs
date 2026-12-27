@@ -2678,13 +2678,6 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 	const LANE_WIDTH_SHARE = .82;
 	/** 一屏之中允许被路占掉的高度份额（剩下的留给边框、柱子与小人）。 */
 	const FIT_SHARE = .92;
-	/**
-	* 一格最小这么多像素：可视区再矮，格子也不会缩到看不见，
-	* 小人的落点也不会跑出画面底边（跑出去就只剩半个身子）。
-	*
-	* 它会跟着「镜头距离」一起缩：拉远时允许格子真的变小，否则拉到尽头也没反应。
-	*/
-	const CELL_FLOOR_PX = 26;
 	/** 柱顶的字与边框之间留多少空（占柱宽的比例）：算进最坏情况，画面才不会一屏一屏地变。 */
 	const FRAME_PAD_CELLS = .7;
 	/**
@@ -2787,7 +2780,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			pitch: 34
 		});
 		const fit = Math.min(resolveFitCell(size, budget), resolveFitCell(size, reference));
-		const referenceCellPx = Math.max(26, fit);
+		const referenceCellPx = Math.max(.25, fit);
 		const cellPx = referenceCellPx / distance;
 		const projection = createProjection({
 			pitch,
@@ -3634,8 +3627,8 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		}
 		const match = text.match(/^rgba?\(([^)]+)\)$/i);
 		if (!match) return null;
-		const parts = match[1].split(",").slice(0, 3).map((part) => Number.parseFloat(part.trim()));
-		if (parts.some((part) => !Number.isFinite(part))) return null;
+		const parts = match[1].trim().split(/[,\s/]+/).slice(0, 3).map((part) => Number.parseFloat(part.trim()));
+		if (parts.length !== 3 || parts.some((part) => !Number.isFinite(part))) return null;
 		return {
 			r: parts[0],
 			g: parts[1],
@@ -3703,6 +3696,24 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		const face = resolveSecondary(theme, accent);
 		const edge = mixColors(ink, accent, EDGE_ACCENT_MIX);
 		const paper = typeof theme?.backgroundColor === "string" && theme.backgroundColor.trim() ? theme.backgroundColor.trim() : dark ? "#101014" : "#ffffff";
+		const luma = (color) => {
+			const c = readChannels(color);
+			if (!c) return null;
+			return [
+				c.r,
+				c.g,
+				c.b
+			].reduce((sum, v, i) => {
+				const s = v / 255;
+				return sum + (s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4) * [
+					.2126,
+					.7152,
+					.0722
+				][i];
+			}, 0);
+		};
+		const pL = luma(paper), iL = luma(ink);
+		const translationInk = pL !== null && iL !== null && (Math.max(pL, iL) + .05) / (Math.min(pL, iL) + .05) < 4.5 ? dark ? "#f5f3fa" : "#292333" : ink;
 		const translationFontFamily = typeof folium?.theme?.resolveTranslationFontStack === "function" ? folium.theme.resolveTranslationFontStack(theme) : typeof theme?.fontFamily === "string" && theme.fontFamily.trim() ? `"${theme.fontFamily.trim()}", ${typeof folium?.theme?.resolveFontStack === "function" ? folium.theme.resolveFontStack(theme) : "sans-serif"}` : typeof folium?.theme?.resolveFontStack === "function" ? folium.theme.resolveFontStack(theme) : "sans-serif";
 		return {
 			dark,
@@ -3713,7 +3724,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			side: colorWithAlpha(face, .08),
 			fontFamily: folium?.theme?.resolveFontStack(theme),
 			fontWeight: folium?.theme?.resolveFontWeight(theme, 600),
-			translationText: ink,
+			translationText: translationInk,
 			translationStroke: colorWithAlpha(paper, dark ? .45 : .3),
 			translationShadow: `0 1px 8px ${colorWithAlpha(paper, dark ? .55 : .6)}, 0 2px 3px ${colorWithAlpha(paper, .4)}`,
 			translationGlowColor: colorWithAlpha(accent, 1),

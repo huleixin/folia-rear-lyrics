@@ -200,7 +200,9 @@ export const resolveJumpFrame = (options = {}) => {
      */
     const fit = Math.min(resolveFitCell(size, budget), resolveFitCell(size, reference));
     // 参照取景（距离 = 1）的格子：地板也算在它前面，所以它只由俯角与屏幕决定。
-    const referenceCellPx = Math.max(CELL_FLOOR_PX, fit);
+    // The original desktop floor (26px) can exceed the entire native-card budget.
+    // Keep the same geometry and camera calculation, with the solved fit as its ceiling.
+    const referenceCellPx = Math.max(0.25, fit);
     const cellPx = referenceCellPx / distance;
     const projection = createProjection({ pitch, cell: cellPx });
     return {

@@ -62,6 +62,7 @@ export interface HuayuStage {
   deactivate(): void;
   /** Folia：手动驱动模式（manual: true）下由宿主每帧调用，传入自己的单调时钟毫秒。 */
   render(now?: number): void;
+  resize(): void;
   dispose(): void;
 }
 
@@ -367,7 +368,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
 
   /* ── 画布尺寸 ─────────────────────────────────────────────── */
 
-  let fullWidth = 1, fullHeight = 1, readingLeft = 0, readingTop = 0;
+  let fullWidth = 1, fullHeight = 1, readingLeft = 0, readingTop = 0, readingScale = 1;
   let viewWidth = 1;
   let viewHeight = 1;
   let dpr = 1;
@@ -466,15 +467,23 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
     return baseY + (spanTops[index] ?? 0) + shift;
   };
 
+  let resizeKey='';
   const resize = (): void => {
 
     fullWidth = Math.max(1, Math.round(root.clientWidth || window.innerWidth));
     fullHeight = Math.max(1, Math.round(root.clientHeight || window.innerHeight));
     const reading = options.readingBounds?.();
     readingLeft = reading?.left ?? 0; readingTop = reading?.top ?? 0;
-    viewWidth = Math.max(1, reading?.width ?? fullWidth);
-    viewHeight = Math.max(1, reading?.height ?? fullHeight);
+    const readingWidth=Math.max(1,reading?.width ?? fullWidth),readingHeight=Math.max(1,reading?.height ?? fullHeight);
+    // Lay out the complete conversation UI in a compact design space, then map only
+    // that foreground into the physical reading rectangle. The cover stays full size.
+    readingScale=Math.min(1,readingWidth/320,readingHeight/240);
+    viewWidth = readingWidth/readingScale;
+    viewHeight = readingHeight/readingScale;
     dpr = Math.min(2, Number(root.closest<HTMLElement>("[data-workshop-dpr-limit]")?.dataset.workshopDprLimit)||2, Math.max(1, window.devicePixelRatio || 1));
+    const key=[fullWidth,fullHeight,readingLeft,readingTop,viewWidth,viewHeight,dpr].join('|');
+    if(key===resizeKey)return;
+    resizeKey=key;
     canvas.width = Math.round(fullWidth * dpr);
     canvas.height = Math.round(fullHeight * dpr);
     canvas.style.width = `${fullWidth}px`;
@@ -506,8 +515,11 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
     const deepAccent = mixHex(accent, '#5a3a10', 0.22);
     // 白色界面：主色往墨色压一档当正文色，白底上才立得住。
     const background = source?.backgroundColor ?? '#f7f5f2';
-    const dark = /^#[0-9a-f]{6}$/i.test(background) && (parseInt(background.slice(1,3),16)*.2126+parseInt(background.slice(3,5),16)*.7152+parseInt(background.slice(5,7),16)*.0722)<128;
-    const ink = dark ? primary : mixHex(primary, '#2b2530', 0.66);
+    const rgb=parseColor(background) ?? [16,16,24,1];
+    const luminance=(c:number[])=>c.slice(0,3).reduce((sum,v,i)=>{const s=v/255;return sum+(s<=.04045?s/12.92:((s+.055)/1.055)**2.4)*[.2126,.7152,.0722][i]!;},0);
+    const bgL=luminance(rgb),dark=bgL<.18;
+    const readable=(color:string)=>{const c=parseColor(color),l=c?luminance(c):bgL;return (Math.max(l,bgL)+.05)/(Math.min(l,bgL)+.05)>=4.5?color:dark?'#f5f3fa':'#292333';};
+    const ink = readable(dark ? primary : mixHex(primary, '#2b2530', 0.66));
     return {
       leftFill: dark ? mixHex(background,primary,.08) : 'rgb(255 255 255 / 0.96)',
       leftText: ink,
@@ -516,7 +528,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
       rightFillEdge: deepAccent,
       rightText: '#2a1c08',
       rightMuted: 'rgb(58 40 14 / 0.66)',
-      hotOnLeft: mixHex(accent, ink, 0.45),
+      hotOnLeft: readable(blendColor(accent, ink, 0.45)),
       hotOnRight: '#3b2708',
       avatarLeft: ink,
       avatarLeftText: dark ? background : '#fdfaf6',
@@ -2458,7 +2470,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
     ctx.arc(plusX, midY, h * 0.29, 0, Math.PI * 2);
     ctx.fillStyle = 'rgb(43 37 48 / 0.045)';
     ctx.fill();
-    ctx.strokeStyle = withAlpha(palette.leftText, 0.55);
+    ctx.strokeStyle = withAlpha('#2b2530', 0.55);
     ctx.lineWidth = Math.max(1, h * 0.036);
     const arm = h * 0.1;
     ctx.beginPath();
@@ -2489,13 +2501,13 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
     const placeholderIn = draftChars.length === 0 ? alpha : alpha * clamp01(1 - draftAlpha * 1.15);
     if (placeholderIn > 0.01) {
       ctx.globalAlpha = placeholderIn;
-      ctx.fillStyle = withAlpha(palette.leftMuted, 0.72);
+      ctx.fillStyle = withAlpha('rgb(43 37 48 / .72)', 0.72);
       ctx.fillText(T('发消息…'), textX, midY, textMax);
       ctx.globalAlpha = alpha;
     }
     let caretX = textX;
     if (draftAlpha > 0.01 && draftChars.length > 0) {
-      ctx.fillStyle = withAlpha(palette.leftText, 0.82);
+      ctx.fillStyle = withAlpha('#2b2530', 0.82);
       ctx.globalAlpha = alpha * draftAlpha;
       // 草稿也会爆框：量出来的宽度超了就整体左移，光标始终贴在最末尾那个字后面。
       const used = ctx.measureText(draftText).width;
@@ -2519,7 +2531,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
         ctx.fillRect(textX - shift + before, midY - fs * 0.78, Math.max(1.5, span), fs * 0.98);
         ctx.restore();
         ctx.globalAlpha = alpha * draftAlpha;
-        ctx.fillStyle = withAlpha(palette.leftText, 0.82);
+        ctx.fillStyle = withAlpha('#2b2530', 0.82);
       }
       ctx.fillText(draftText, textX - shift, midY);
       ctx.restore();
@@ -2678,6 +2690,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
         syncLocals(dt);
         ctx.save();
         ctx.translate(readingLeft,readingTop);
+        ctx.scale(readingScale,readingScale);
         ctx.beginPath(); ctx.rect(0,0,viewWidth,viewHeight); ctx.clip();
         if (cfg.chatWindow) drawWindow(ctx, index, songMs);
         // 会话栏固定贴在左侧，不跟镜头走：翻会话是「界面」在动，不是画面在动。
@@ -2941,6 +2954,7 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
       if (disposed || !active) return;
       renderFrame(now);
     },
+    resize,
 
     activate(): void {
       if (disposed) return;

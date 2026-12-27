@@ -21,6 +21,12 @@ class ProtectedThemeVersionPolicyTest {
         assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.34","tingyu-theme-1.2.34-123456789abc-maml",612,612))
         assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.33","tingyu-theme-1.2.33-31bd5ac620f6-maml",610,612))
     }
+    @Test fun motionThemeRequiresExactBuildAndNewHost(){
+        assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.35","tingyu-theme-1.2.35-8b4468edf075-maml",613,613))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.35","tingyu-theme-1.2.35-8b4468edf075-maml",613,612))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.35","tingyu-theme-1.2.35-8b4468edf075-maml",612,613))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.35","tingyu-theme-1.2.35-123456789abc-maml",613,613))
+    }
     @Test fun finiteVersionAndMinimumAreExact(){
         assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.26","tingyu-theme-1.2.26-123456789abc-maml",588,588))
         assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.27","tingyu-theme-1.2.27-123456789abc-maml",590,590))
