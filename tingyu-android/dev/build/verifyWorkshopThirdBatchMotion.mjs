@@ -15,7 +15,7 @@ try{
    window.glyphs=[];const original=CanvasRenderingContext2D.prototype.fillText;
    CanvasRenderingContext2D.prototype.fillText=function(text,x,y,...args){
     if(this.canvas.isConnected&&['静默','布局','校验'].includes(text)){
-     const m=this.getTransform();window.glyphs.push({text,color:this.fillStyle,font:this.font,x:m.a*x+m.c*y+m.e,y:m.b*x+m.d*y+m.f});
+     const m=this.getTransform();window.glyphs.push({text,color:this.fillStyle,font:this.font,x:m.a*x+m.c*y+m.e,y:m.b*x+m.d*y+m.f,width:this.measureText(text).width*m.a});
      if(window.glyphs.length>60)window.glyphs.splice(0,30);
     }
     return original.call(this,text,x,y,...args);
@@ -56,9 +56,16 @@ try{
     await page.screenshot({path:resolve(directory,`${String(n).padStart(3,'0')}.png`)});
    }
    // A real palette change and a host font adjustment must still reach the same painter.
-   await page.evaluate(()=>{window.workshopFixture.pause(true);window.workshopFixture.colors('light');window.workshopFixture.font(1.35);});
-   await step(2.75);await step(2.75);
-   await page.screenshot({path:resolve(directory,'light-and-font.png')});
+   for(const scale of [1.35,3])for(const colors of ['light','rgbDark']){
+    await page.evaluate(({scale,colors})=>{window.glyphs=[];window.workshopFixture.pause(true);window.workshopFixture.colors(colors);window.workshopFixture.font(scale);},{scale,colors});
+    await step(2.75);await step(2.75);
+    if(slug==='huayu'){
+     const glyph=await page.evaluate(()=>window.glyphs.at(-1)),side=Math.min(width*.7*.06,height*.95*.08);
+     const rect=target==='front'?{left:0,top:0,right:width,bottom:height}:{left:width*.28+side,top:height*.2055,right:width*.98-side,bottom:height*.7755};
+     if(!glyph||glyph.x<rect.left-1||glyph.y<=rect.top||glyph.x+glyph.width>rect.right+1||glyph.y>=rect.bottom)throw Error('large font pushed the current message outside the reading viewport');
+    }
+    await page.screenshot({path:resolve(directory,`${colors}-font-${scale}.png`)});
+   }
    if(errors.length)throw Error(errors.join(';'));
    report.push({key,ok:true,hydration,frames,errors});
   }catch(error){report.push({key,ok:false,error:String(error),frames,errors});await page.screenshot({path:resolve(directory,'failed.png')});}

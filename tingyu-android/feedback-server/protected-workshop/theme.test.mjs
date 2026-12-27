@@ -90,8 +90,8 @@ test('rear reading theme exact binding',()=>{
 });
 
 test('motion theme exact binding',()=>{
- assert.equal(themeVersionFor('tingyu-theme-1.2.35-8b4468edf075-maml',613),'1.2.35');
- assert.equal(themeVersionFor('tingyu-theme-1.2.35-8b4468edf075-maml',612),null);
+ assert.equal(themeVersionFor('tingyu-theme-1.2.35-b7ce731fa811-maml',613),'1.2.35');
+ assert.equal(themeVersionFor('tingyu-theme-1.2.35-b7ce731fa811-maml',612),null);
  assert.equal(themeVersionFor('tingyu-theme-1.2.35-123456789abc-maml',613),null);
  assert.equal(themeVersionFor('tingyu-theme-1.2.34-97b98439be46-maml',612),'1.2.34');
 });

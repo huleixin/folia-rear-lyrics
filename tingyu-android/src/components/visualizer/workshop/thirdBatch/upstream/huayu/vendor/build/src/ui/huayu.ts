@@ -404,7 +404,9 @@ export function createHuayuStage(options: HuayuStageOptions = {}): HuayuStage {
     const cfg = config();
     // 字号整体抬一档：原来 19px 封顶，在 1080p 上像备注；现在按视高 2.8% 取，封顶 28。
     const chatFont = Math.max(17, Math.min(28, Math.min(viewWidth, viewHeight) * .028));
-    bodySize = Math.max(12, Math.round(chatFont * cfg.fontScale));
+    // Keep room for title/composer and a multi-line message. A desktop font floor
+    // or multiplied host scale must never consume the complete native-card height.
+    bodySize = Math.max(1, Math.min(Math.max(12,Math.round(chatFont * cfg.fontScale)),Math.floor(viewWidth/12),Math.floor(viewHeight/14)));
     padX = Math.round(bodySize * .73);
     padY = Math.round(bodySize * .4);
     gap = Math.round(bodySize * .6);

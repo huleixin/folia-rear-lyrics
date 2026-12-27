@@ -1003,7 +1003,7 @@ function createHuayuStage(options = {}) {
 	const metrics = () => {
 		const cfg = config();
 		const chatFont = Math.max(17, Math.min(28, Math.min(viewWidth, viewHeight) * .028));
-		bodySize = Math.max(12, Math.round(chatFont * cfg.fontScale));
+		bodySize = Math.max(1, Math.min(Math.max(12, Math.round(chatFont * cfg.fontScale)), Math.floor(viewWidth / 12), Math.floor(viewHeight / 14)));
 		padX = Math.round(bodySize * .73);
 		padY = Math.round(bodySize * .4);
 		gap = Math.round(bodySize * .6);
