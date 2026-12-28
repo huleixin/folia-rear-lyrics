@@ -19,7 +19,7 @@ class WorkshopOnlineTransportTest {
         assertTrue(t.approvedV4Url(root+"ext%3Atingyu.letterpress/1"))
         assertTrue(t.approvedV4Url(root+"ext:tingyu.sandglint/1"))
         for(url in listOf(root+"ext%3Atingyu.cinerama/1",root+"ext%3Atingyu.letterpress/2",root+"ext%3Atingyu.letterpress/1?token=x",root+"ext%2Ftingyu.letterpress/1",root+"ext%3Atingyu.letterpress/1/",root.replace("stage-fixture.invalid","other.invalid")+"ext:tingyu.letterpress/1"))assertFalse(url,t.approvedV4Url(url))
-        val build="tingyu-theme-1.2.39-8021a34ed513-maml"
+        val build="tingyu-theme-1.2.39-1421dc95d3ce-maml"
         assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.39",build,618,618))
         assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.39",build,618,617))
         assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.39",build,617,618))

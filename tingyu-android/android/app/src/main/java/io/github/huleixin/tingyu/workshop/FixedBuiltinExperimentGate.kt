@@ -17,13 +17,13 @@ internal object FixedBuiltinReviewed {
         "ext:tingyu.visualizer-jump" to Pin("workshop-visualizer-jump-fixed",1,"61f7889338273fd1eb72a6791cd6917eea2fcc8a5f0c55a3a8bc76c2f2050518"),
         "ext:tingyu.zhaixing" to Pin("workshop-zhaixing-fixed",1,"bee2d10efa1ab3aa7bade1ab9653fc9ea27ca6b185d16444378ab3abff6eee45"),
         "ext:tingyu.cocteau-dreams" to Pin("workshop-cocteau-dreams-fixed",1,"e0a2174fb690b1991a4ad39cdef1e50bef021f9a980c682336790b03864acbf2"),
-    // Exact private-beta v4 data ZIPs from frozen reviewed source e66fc47ca404e752291cdc89ae00e98411107d70.
-        "ext:tingyu.letterpress" to Pin("workshop-letterpress-fixed",1,"175462bc341c597fb7dbcb42471f5f54482fa6b65cf823aaed1d2743ef34f02f"),
-        "ext:tingyu.stellar-stub" to Pin("workshop-stellar-stub-fixed",1,"b4fddd635d7b36c5ef7aeeb28ee3209aa9d517a2d9ad48c02b034019f9004734"),
-        "ext:tingyu.sandglint" to Pin("workshop-sandglint-fixed",1,"48a263c249277ad4993780490f133c27508900a6a5c8b99ba70f54296e822c18"),
-        "ext:tingyu.lizi-665-color-gazette" to Pin("workshop-lizi-665-color-gazette-fixed",1,"1184dd49cd1deb990df856bf55c1402c483369dccecb3b63f96b6058e1d88ffd"),
-        "ext:tingyu.lizi-663-spring-verse" to Pin("workshop-lizi-663-spring-verse-fixed",1,"03761c70f763ac54e20a361038ac3910667d9f04b1ce67f4269976f5bfd416db"),
-        "ext:tingyu.lizi-664-deep-specimen" to Pin("workshop-lizi-664-deep-specimen-fixed",1,"42b05ac1db6d1f27abe1aa39559a0f455429e56b24d1bcdf46ddcc2c36fcddfc"))
+    // Exact private-beta v4 data ZIPs from frozen reviewed source 287b74647207a938ab072a28085c936e1557e61b.
+        "ext:tingyu.letterpress" to Pin("workshop-letterpress-fixed",1,"c21ade7ba57bf45ea09c1cce963db90d6cb10ea4ae46195e0d293d2fb737c230"),
+        "ext:tingyu.stellar-stub" to Pin("workshop-stellar-stub-fixed",1,"19bef5b0ed646c9e2662e9384669d84f86ef90cc50e99acc2967e5d3d3ed1c0f"),
+        "ext:tingyu.sandglint" to Pin("workshop-sandglint-fixed",1,"01d40df6100439dfdd462da4b2a5efdefe1ee1b45e54160a50003e54f9332866"),
+        "ext:tingyu.lizi-665-color-gazette" to Pin("workshop-lizi-665-color-gazette-fixed",1,"18df831403e193cf67e2c131c141325c12a0fc6169ab5c04eca973eb0accbd7a"),
+        "ext:tingyu.lizi-663-spring-verse" to Pin("workshop-lizi-663-spring-verse-fixed",1,"64bdfa50fa721a8694c3ffc61bbb5ef2feae1dd7965d4005933bf810c56c3c58"),
+        "ext:tingyu.lizi-664-deep-specimen" to Pin("workshop-lizi-664-deep-specimen-fixed",1,"c827eae59ea4cc00170a1e88e07192b513a6bfea0e54ae324b94a3dd3d2fc3bc"))
     internal val fidelityPins:Map<String,Pin> = mapOf(
         "ext:tingyu.hz52" to Pin("workshop-hz52-v2-fixed",2,"30b4bf1f0fad79940d7aa7fbbc1745f9199c91387261723acffb6c9f47fd8643"),
         "ext:tingyu.iron-time" to Pin("workshop-iron-time-v2-fixed",2,"950090f5017d2fd0e3b5bf28a47b709d03be328a6035a1e52f007b22d21fc45d"),
