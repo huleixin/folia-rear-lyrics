@@ -80,7 +80,7 @@ object StageProRuntime {
     @Volatile private var latest: MediaInput? = null
     private val screens = listOf("front", "rear")
     internal val styles = listOf("cadenza","cappella","claddagh","classic","diorama","fume","hanabi","nebbia",
-        "machi","metaphor","lumiere","monet","partita","pendolo","sonnet","still","tempera","tilt","tune")
+        "machi","metaphor","miro","lumiere","monet","partita","pendolo","sonnet","still","tempera","tilt","tune")
     private val allStyles = styles.toSet()
     private var rearAllowed = allStyles
     private var rearNativeModulation = true
@@ -157,7 +157,7 @@ object StageProRuntime {
         app = local
         // Avoid an optimistic Tune/rhythm UI before the installed theme proves its capability.
         if (!rearCapabilityInitialized && local.getSharedPreferences("rear_lyrics",0).getString("backend","shizuku")=="theme") {
-            rearAllowed = allStyles - "tune"
+            rearAllowed = allStyles - setOf("tune","miro")
             rearNativeModulation = false
         }
         WorkshopDirector.prepare(local){scope.launch{synchronized(lock){if(app!=null)publish()}}}
@@ -234,7 +234,10 @@ object StageProRuntime {
     private fun refreshRules() {
         tags = if (!ProAuthManager.stageProEntitled()) emptyMap() else {
             val raw = pack?.rulesForRuntime()?.optJSONObject("styles")
-            raw?.keys()?.asSequence()?.filter { it in allStyles }?.associateWith { raw.strings(it).toSet() }.orEmpty()
+            val signed = raw?.keys()?.asSequence()?.filter { it in allStyles }?.associateWith { raw.strings(it).toSet() }.orEmpty()
+            // New built-in's locally audited style tags are available to users of a valid existing
+            // rule pack. Existing signed entries take precedence; absent/invalid/unauthorized packs stay empty.
+            if(signed.isNotEmpty() && "miro" !in signed) signed + ("miro" to setOf("calm","lyrical","atmospheric","minimal")) else signed
         }
         publish()
     }

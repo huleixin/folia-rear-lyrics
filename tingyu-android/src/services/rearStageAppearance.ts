@@ -2,6 +2,7 @@ import type {DualTheme} from '../types';
 import type {ObsBrowserSourceConfig} from '../types/obsBrowserSource';
 import type {RearUploadedFont} from './rearLyricsFont';
 import { normalizeRearRandomPolicy } from './rearRandomVisualizer';
+import { normalizeMiroTuning } from '../components/visualizer/miro/types';
 import { normalizeTuneTuning } from '../components/visualizer/tune/types';
 import { normalizeMachiTuning,resolveMachiSceneId } from '../components/visualizer/machi/machiTuning';
 import { MACHI_SCENE_IDS,MACHI_VIEW_LIMITS,type MachiTuning,type MachiCameraView,type MachiQuality } from '../components/visualizer/machi/types';
@@ -14,6 +15,7 @@ export type RearAppearanceData={version:1;mode:'follow'|'independent';profile:{v
 export function captureRearVisual(config:ObsBrowserSourceConfig):RearVisualConfig{
     const visual = Object.fromEntries(rearVisualKeys.filter(key=>config[key]!==undefined).map(key=>[key,config[key]])) as RearVisualConfig;
     if (visual.randomVisualizer) visual.randomVisualizer = normalizeRearRandomPolicy(visual.randomVisualizer);
+    if (visual.visualizerTunings?.miro) visual.visualizerTunings={...visual.visualizerTunings,miro:normalizeMiroTuning(visual.visualizerTunings.miro)};
     if (visual.visualizerTunings?.tune) visual.visualizerTunings = {...visual.visualizerTunings,tune:normalizeTuneTuning(visual.visualizerTunings.tune)};
     if (visual.visualizerTunings?.machi) visual.visualizerTunings = {...visual.visualizerTunings,machi:normalizeMachiTuning(visual.visualizerTunings.machi)};
     return visual;
@@ -23,7 +25,7 @@ export function resolveRearStageConfig(front:ObsBrowserSourceConfig,data:RearApp
     const visual=captureRearVisual(data.profile.visual as ObsBrowserSourceConfig);
     const policy=visual.randomVisualizer;
     return {...front,...visual,
-        visualizerTunings:{...(visual.visualizerTunings??front.visualizerTunings),tune:normalizeTuneTuning(visual.visualizerTunings?.tune),machi:normalizeMachiTuning(visual.visualizerTunings?.machi)},
+        visualizerTunings:{...(visual.visualizerTunings??front.visualizerTunings),tune:normalizeTuneTuning(visual.visualizerTunings?.tune),machi:normalizeMachiTuning(visual.visualizerTunings?.machi),miro:normalizeMiroTuning(visual.visualizerTunings?.miro)},
         randomVisualizer:policy?{...policy,seed:policy.seed+':rear'}:undefined,
         randomVisualizerSongKey:undefined,randomVisualizerSelectedMode:undefined};
 }

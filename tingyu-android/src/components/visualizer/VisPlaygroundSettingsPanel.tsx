@@ -3,6 +3,7 @@ import type { NebbiaTuning } from './nebbia/types';
 import type { MachiTuning,MachiSceneId } from './machi/types';
 import type { MetaphorTuning } from './metaphor/types';
 import type { TuneTuning } from './tune/types';
+import type { MiroTuning } from './miro/types';
 import React, { useEffect, useMemo, useState } from 'react';
 import { selectWorkshopStage, useWorkshopSnapshot } from '../../services/stageWorkshopBridge';
 import {canUseWorkshopTarget} from '../../utils/workshopRandomPool';
@@ -103,6 +104,7 @@ interface VisPlaygroundSettingsPanelProps {
     visualizerMode: VisualizerMode;
     visualizerEntry: VisualizerRegistryEntry;
     blockedStageMode?: VisualizerMode;
+    additionalBlockedStageMode?: VisualizerMode;
     blockedStageHint?: string;
     stageModePicker?: React.ReactNode;
     workshopScreen?: 'front' | 'rear';
@@ -155,10 +157,12 @@ interface VisPlaygroundSettingsPanelProps {
     machiTuning?: MachiTuning;
     metaphorTuning?: MetaphorTuning;
     tuneTuning?: TuneTuning;
+    miroTuning?: MiroTuning;
     onNebbiaTuningChange?: (patch: Partial<NebbiaTuning>) => void;
     onMachiTuningChange?: (patch: Partial<MachiTuning>) => void;
     onMetaphorTuningChange?: (patch: Partial<MetaphorTuning>) => void;
     onTuneTuningChange?: (patch: Partial<TuneTuning>) => void;
+    onMiroTuningChange?: (patch: Partial<MiroTuning>) => void;
     lumiereTuning?: LumiereTuning;
     onLumiereTuningChange?: (patch: Partial<LumiereTuning>) => void;
     cappellaTuning: CappellaTuning;
@@ -396,6 +400,7 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
         stageAppearanceTools, hanabiTuning, onHanabiTuningChange,
         onVisualizerModeChange,
         blockedStageMode,
+        additionalBlockedStageMode,
         blockedStageHint,
         onResetVisualizerTuning,
         controlCardBg,
@@ -456,10 +461,12 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
         machiTuning,
         metaphorTuning,
         tuneTuning,
+        miroTuning,
         onNebbiaTuningChange,
         onMachiTuningChange,
         onMetaphorTuningChange,
         onTuneTuningChange,
+        onMiroTuningChange,
         lumiereTuning,
         onLumiereTuningChange,
         monetPortraitImage,
@@ -519,10 +526,10 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
         VISUALIZER_REGISTRY.map(entry => ({
             label: getVisualizerModeLabel(entry.mode, t),
             value: entry.mode,
-            disabled: entry.mode===blockedStageMode,
+            disabled: entry.mode===blockedStageMode||entry.mode===additionalBlockedStageMode,
         }))
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    ), [t, foliumVisualizerEntries, blockedStageMode]);
+    ), [t, foliumVisualizerEntries, blockedStageMode, additionalBlockedStageMode]);
     const workshop = useWorkshopSnapshot(Boolean(workshopScreen));
     const workshopSupported = !!workshopScreen && (workshop.supportedTargets?.includes(workshopScreen) ?? workshopScreen === 'front');
     const fixedRearWorkshop = workshopScreen==='rear' && workshop.rearFixedDefaultOnly===true;
@@ -878,10 +885,12 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                             machiTuning,
                             metaphorTuning,
                             tuneTuning,
+        miroTuning,
         onNebbiaTuningChange,
         onMachiTuningChange,
         onMetaphorTuningChange,
         onTuneTuningChange,
+        onMiroTuningChange,
         lumiereTuning,
                             onLumiereTuningChange,
                             monetPortraitImage,

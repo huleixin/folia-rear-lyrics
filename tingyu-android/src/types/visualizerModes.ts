@@ -23,6 +23,7 @@ export const BUILTIN_VISUALIZER_MODES = [
     'nebbia',
     'machi',
     'metaphor',
+    'miro',
     'lumiere',
     'monet',
     'partita',

@@ -59,6 +59,25 @@ const TTML_AGENT_OVERLAP_FIXTURE = [
 ].join('');
 
 describe('parserCore', () => {
+    it('normalizes whole-second and double-bracket line timestamps for all lyric lanes', () => {
+        const result = parseLRC('[ [00:00] ]ignored\n[00:01]Alpha\n[[00:04.25]]Beta', '[00:01.00]A\n[[00:04]]B', {}, '[[00:01]]a\n[00:04.25]b');
+        expect(result.lines.map(line => line.fullText)).toEqual(['Alpha', 'Beta']);
+        expect(result.lines.map(line => line.startTime)).toEqual([1, 4.25]);
+        expect(result.lines.map(line => line.translation)).toEqual(['A', 'B']);
+        expect(result.lines.map(line => line.romanization)).toEqual(['a', 'b']);
+    });
+    it('detects inline precise lyrics with a double-bracket line head without modifying literal inline clocks', () => {
+        const raw = '[[00:01]]Alpha[00:02.00]Beta';
+        expect(detectTimedLyricFormat(raw)).toBe('enhanced-lrc');
+        expect(parseEnhancedLRC(raw).lines[0].fullText).toBe('AlphaBeta');
+        expect(parseLRC('[00:01]Clock [00:05] stays text').lines[0].fullText).toBe('Clock [00:05] stays text');
+    });
+    it('splits lanes with equivalent normalized head times while retaining their original strings', () => {
+        const raw = '[00:01]正文\n[[00:01.00]]translation\n[00:04]下一行\n[[00:04.00]]next';
+        const split = splitCombinedTimeline(raw);
+        expect(split.main).toBe('[00:01]正文\n[00:04]下一行');
+        expect(split.trans + split.romanization).toContain('[[00:01.00]]translation');
+    });
     it('resolves explicit lyric formats from supported file names', () => {
         expect(resolveExplicitFileTimedLyricFormat('song.vtt')).toBe('vtt');
         expect(resolveExplicitFileTimedLyricFormat('song.ttml')).toBe('ttml');

@@ -8,6 +8,7 @@ import {DEFAULT_NEBBIA_TUNING} from '../../visualizer/nebbia/types';
 import {DEFAULT_MACHI_TUNING,type MachiTuning} from '../../visualizer/machi/types';
 import {normalizeMachiTuning} from '../../visualizer/machi/machiTuning';
 import {DEFAULT_METAPHOR_TUNING} from '../../visualizer/metaphor/types';
+import {DEFAULT_MIRO_TUNING,mergeMiroTuning,type MiroTuning} from '../../visualizer/miro/types';
 import {DEFAULT_TUNE_TUNING,normalizeTuneTuning,type TuneTuning} from '../../visualizer/tune/types';
 
 // src/components/modal/settings/rearStageEditorProps.ts
@@ -72,6 +73,14 @@ export function rearStageEditorProps(visual:RearVisualConfig,onClose:()=>void):C
         if(profile.visual.visualizerMode!=='machi'||!normalizeMachiTuning(profile.visual.visualizerTunings?.machi).parallaxEnabled)return;
         useRearStageAppearanceStore.setState({machiCalibrationRequest:Math.max(Date.now(),(state.machiCalibrationRequest??0)+1)});
     };
+    result.miroTuning=visual.visualizerTunings?.miro??DEFAULT_MIRO_TUNING;
+    const updateMiro=(value:Partial<MiroTuning>,reset=false)=>{
+        const profile=activeMachiProfile();if(!profile)return;
+        const bundle=profile.visual.visualizerTunings;
+        patch({visualizerTunings:{...bundle,miro:reset?DEFAULT_MIRO_TUNING:mergeMiroTuning(bundle?.miro,value)}});
+    };
+    result.onMiroTuningChange=updateMiro;
+    result.onResetMiroTuning=()=>updateMiro({},true);
     result.tuneTuning=visual.visualizerTunings?.tune??DEFAULT_TUNE_TUNING;
     const updateTune=(value:Partial<TuneTuning>,reset=false)=>{
         const {mode,profile}=useRearStageAppearanceStore.getState();

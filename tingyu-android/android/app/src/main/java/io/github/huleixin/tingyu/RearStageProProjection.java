@@ -11,17 +11,24 @@ import io.github.huleixin.tingyu.stagepro.StageProRuntime;
 /** Stage Pro consumes the existing rear renderer demand, never controls the rear host or display. */
 final class RearStageProProjection {
     static final Set<String> APP_STYLES = styles("cadenza","cappella","claddagh","classic","diorama",
-        "fume","hanabi","nebbia","machi","metaphor","lumiere","monet","partita","pendolo","sonnet","still","tempera","tilt","tune");
+        "fume","hanabi","nebbia","machi","metaphor","lumiere","monet","partita","pendolo","sonnet","still","tempera","tilt","tune","miro");
     static final Set<String> THEME_STYLES = styles("cadenza","cappella","claddagh","classic","diorama",
         "fume","hanabi","nebbia","machi","metaphor","lumiere","monet","partita","pendolo","sonnet","still","tempera","tilt");
     /** Tune capability is independent of native music modulation in theme mode. */
     static Set<String> allowedStyles(boolean theme, boolean tuneCapable) {
-        return theme && !tuneCapable ? THEME_STYLES : APP_STYLES;
+        return allowedStyles(theme,tuneCapable,false);
+    }
+    static Set<String> allowedStyles(boolean theme,boolean tuneCapable,boolean miroCapable){
+        if(!theme)return APP_STYLES;
+        java.util.HashSet<String> supported=new java.util.HashSet<>(THEME_STYLES);
+        if(tuneCapable)supported.add("tune");
+        if(miroCapable)supported.add("miro");
+        return java.util.Collections.unmodifiableSet(supported);
     }
     static boolean supportsNativeModulation(boolean theme) { return !theme; }
     static void modeCapabilitiesChanged(Context context) {
         boolean theme = ThemeRearRuntime.selected(context);
-        StageProRuntime.setRearAllowedStyles(allowedStyles(theme, ThemeRearRuntime.tuneSupported()), supportsNativeModulation(theme));
+        StageProRuntime.setRearAllowedStyles(allowedStyles(theme, ThemeRearRuntime.tuneSupported(), ThemeRearRuntime.miroSupported()), supportsNativeModulation(theme));
     }
     private static Set<String> styles(String... ids) {
         return java.util.Collections.unmodifiableSet(new java.util.HashSet<>(java.util.Arrays.asList(ids)));
@@ -187,7 +194,7 @@ final class RearStageProProjection {
         if (track == null || !"media3".equals(track.optString("engine"))) return null;
         final String key = track.optString("songKey");
         if (key.isEmpty() || track.optString("epoch").isEmpty() || track.optString("outputSessionId").isEmpty()) return null;
-        final JSONObject result = validated(StageProRuntime.rearSelection(key, track.optString("epoch"), track.optString("outputSessionId")), track, theme, ThemeRearRuntime.tuneSupported());
+        final JSONObject result = validated(StageProRuntime.rearSelection(key, track.optString("epoch"), track.optString("outputSessionId")), track, theme, ThemeRearRuntime.tuneSupported(), ThemeRearRuntime.miroSupported());
         if (result != null) {
             // No beat payloads reach static/AOD fallback or legacy theme documents. A visible
             // application-owned AOD stage (not staticMode) retains a bounded live stream.
@@ -218,11 +225,14 @@ final class RearStageProProjection {
         return validated(selection, track, theme, false);
     }
     static JSONObject validated(JSONObject selection, JSONObject track, boolean theme, boolean tuneCapable) {
+        return validated(selection,track,theme,tuneCapable,false);
+    }
+    static JSONObject validated(JSONObject selection, JSONObject track, boolean theme, boolean tuneCapable, boolean miroCapable) {
         if (selection == null || track == null || !"media3".equals(track.optString("engine"))) return null;
         final String key = track.optString("songKey"), epoch = track.optString("epoch"), session = track.optString("outputSessionId");
         final String mode = selection.optString("stage");
         if (key.isEmpty() || epoch.isEmpty() || session.isEmpty() || !key.equals(selection.optString("trackId"))
-                || !allowedStyles(theme, tuneCapable).contains(mode)) return null;
+                || !allowedStyles(theme, tuneCapable, miroCapable).contains(mode)) return null;
         if (!epoch.equals(selection.optString("epoch"))) return null;
         if (!session.equals(selection.optString("outputSessionId"))) return null;
         return selection;

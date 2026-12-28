@@ -26,4 +26,5 @@ export const useVisualizerTunings = () => useVisualizerSettingsStore(useShallow(
     machi: state.machiTuning,
     metaphor: state.metaphorTuning,
     tune: state.tuneTuning,
+    miro: state.miroTuning,
 })));

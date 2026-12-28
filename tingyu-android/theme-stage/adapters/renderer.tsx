@@ -54,7 +54,7 @@ export default function VisualizerRenderer({mode,transactionId,...props}:Visuali
    const el=slot.current;if(disposed||!el)return;
    const rect=el.getBoundingClientRect(),canvases=[...el.querySelectorAll('canvas')];
    const pixi=['hanabi','lumiere','sonnet','tempera','tune'].includes(selected);
-   const runtimeReady=!pixi||!!el.querySelector('[data-theme-runtime="ready"]');
+   const runtimeReady=String(selected)==='miro'?!!el.querySelector('[data-miro-ready="true"]'):!pixi||!!el.querySelector('[data-theme-runtime="ready"]');
    const fits=[...el.querySelectorAll('[data-rear-fitted-content] > div')].map(e=>getComputedStyle(e).transform);
    const signature=JSON.stringify([rect.width,rect.height,canvases.map(c=>[c.width,c.height]),fits]);
    stable=signature===last?stable+1:0;last=signature;
@@ -78,5 +78,5 @@ export default function VisualizerRenderer({mode,transactionId,...props}:Visuali
   };frame=requestAnimationFrame(check);return()=>{disposed=true;cancelAnimationFrame(frame);};
  },[selected,mode,props.seed,transactionId]);
  const Component=selected?stages[selected]:null;const resolved=lowPowerProps(rearStagePresentation(mode,applyVisualizerTuning(mode as any,{...props,background:{...props.background,mode:props.background?.mode??'common'}},props.visualizerTunings),quality,effectScale));const rearSafe=resolved.rearSafeArea??getRearSafeInset();const stageContent=Component?<><Component {...resolved}/><VisualizerHarmonyOverlay {...resolved} showText={resolved.showText??true}/></>:null;
- return <><div ref={frozen} className="theme-frozen"/><div ref={slot} className="theme-slot" style={{visibility:ready?'visible':'hidden'}}><React.Suspense fallback={null}>{Component&&<StageBoundary key={selected} mode={selected!}>{rearSafe&&['nebbia','machi','metaphor'].includes(mode)?<RearStageReadingProvider area={rearSafe}>{stageContent}</RearStageReadingProvider>:stageContent}</StageBoundary>}</React.Suspense></div></>;
+ return <><div ref={frozen} className="theme-frozen"/><div ref={slot} className="theme-slot" style={{visibility:ready?'visible':'hidden'}}><React.Suspense fallback={null}>{Component&&<StageBoundary key={selected} mode={selected!}>{rearSafe&&['nebbia','machi','metaphor','miro'].includes(mode)?<RearStageReadingProvider area={rearSafe}>{stageContent}</RearStageReadingProvider>:stageContent}</StageBoundary>}</React.Suspense></div></>;
 }

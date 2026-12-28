@@ -31,6 +31,13 @@ public class RearStageProProjectionTest {
         assertNotNull(RearStageProProjection.validated(selection("A", "epoch", "lease", "monet"), track, true));
         assertFalse(RearStageProProjection.allowedStyles(true,false).contains("tune"));
         assertTrue(RearStageProProjection.allowedStyles(true,true).contains("tune"));
+        assertTrue(RearStageProProjection.allowedStyles(false,false,false).contains("miro"));
+        assertFalse(RearStageProProjection.allowedStyles(true,true,false).contains("miro"));
+        assertTrue(RearStageProProjection.allowedStyles(true,true,true).contains("miro"));
+        JSONObject miro=selection("A","epoch","lease","miro");
+        assertNotNull(RearStageProProjection.validated(miro,track,false,false,false));
+        assertNull(RearStageProProjection.validated(miro,track,true,true,false));
+        assertNotNull(RearStageProProjection.validated(miro,track,true,true,true));
         assertFalse(RearStageProProjection.supportsNativeModulation(true));
         assertTrue(RearStageProProjection.supportsNativeModulation(false));
         assertNotNull(RearStageProProjection.validated(tune, track, true, true));

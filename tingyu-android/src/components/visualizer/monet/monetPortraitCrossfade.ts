@@ -18,10 +18,8 @@ export interface MonetPortraitLayer {
 export const MONET_PORTRAIT_FADE_MS = 900;
 
 /**
- * How deep the stack may get before the bottom is dropped.
- *
- * Only reached by holding skip down, and by then the bottom layers are completely covered by the
- * ones above; the cap is there so a stuck fade cannot grow the stack without bound.
+ * The bottom layer can be the only opaque layer during rapid cache hits.
+ * Cap the transitioning layers without evicting that base.
  */
 export const MONET_PORTRAIT_MAX_LAYERS = 4;
 
@@ -44,7 +42,7 @@ export const pushMonetPortraitLayer = (
     }
     const next = [...layers, { key, src }];
     return next.length > MONET_PORTRAIT_MAX_LAYERS
-        ? next.slice(next.length - MONET_PORTRAIT_MAX_LAYERS)
+        ? [next[0], ...next.slice(next.length - MONET_PORTRAIT_MAX_LAYERS + 1)]
         : next;
 };
 

@@ -11,7 +11,7 @@ import {
 import { resolveVisualizerBackgroundMode } from '../../../stores/visualizerSettingsPersistence';
 import { useVisualizerModeStepper } from '../../../hooks/useVisualizerModeStepper';
 import { QuickControlChip, QuickControlToggle } from '../../shared/QuickControlChip';
-import { WholeWord } from 'lucide-react';
+import { WholeWord, ArrowUpDown, Blend, Snowflake } from 'lucide-react';
 import { openCommandPaletteCommand } from '../../../stores/useAppViewStore';
 import { useLyricSegmentationStore } from '../../../stores/useLyricSegmentationStore';
 import { LYRIC_SEGMENTATION_COMMAND_ID } from '../../command-palette/commands/lyricSegmentationCommand';
@@ -79,6 +79,8 @@ const AppearanceSection: React.FC<AppearanceSectionProps> = ({
     const setSoraBackgroundTuning = useVisualizerSettingsStore(state => state.handleSetSoraBackgroundTuning);
     const tuneTuning = useVisualizerSettingsStore(state => state.tuneTuning);
     const setTuneTuning = useVisualizerSettingsStore(state => state.handleSetTuneTuning);
+    const miroTuning=useVisualizerSettingsStore(state=>state.miroTuning);
+    const setMiroTuning=useVisualizerSettingsStore(state=>state.handleSetMiroTuning);
 
     const visualizerOptions = useMemo(
         () => VISUALIZER_REGISTRY.map(entry => ({
@@ -164,6 +166,11 @@ const AppearanceSection: React.FC<AppearanceSectionProps> = ({
                     primaryColor={theme.primaryColor}
                     trailing={(
                         <>
+                            {visualizerMode === 'miro' && <>
+                                <QuickControlToggle active={miroTuning.snowNight} theme={theme} label={t('options.miroSnowNight')} onToggle={()=>setMiroTuning({snowNight:!miroTuning.snowNight})}><Snowflake size={14}/></QuickControlToggle>
+                                <QuickControlToggle active={miroTuning.swapTranslation} theme={theme} label={t('options.miroSwapTranslation')} onToggle={()=>setMiroTuning({swapTranslation:!miroTuning.swapTranslation})}><ArrowUpDown size={14}/></QuickControlToggle>
+                                <QuickControlToggle active={miroTuning.transparent} theme={theme} label={t('options.miroTransparent')} onToggle={()=>setMiroTuning({transparent:!miroTuning.transparent})}><Blend size={14}/></QuickControlToggle>
+                            </>}
                             {visualizerMode === 'tune' && (
                                 <>
                                     <QuickControlChip

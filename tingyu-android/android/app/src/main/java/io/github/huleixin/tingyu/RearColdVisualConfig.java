@@ -53,7 +53,7 @@ final class RearColdVisualConfig {
     // receipt/initialSongKey, owner, selection generation, descriptor or entitlement.
     private static final java.util.Set<String> BUILTINS=new LinkedHashSet<>(Arrays.asList(
         "classic","cadenza","partita","fume","claddagh","cappella","tilt","diorama","monet","pendolo",
-        "sonnet","tempera","lumiere","hanabi","nebbia","machi","metaphor","tune","still"));
+        "sonnet","tempera","lumiere","hanabi","nebbia","machi","metaphor","tune","miro","still"));
     static JSONObject randomPreference(JSONObject raw)throws Exception{
         if(raw==null||!Boolean.TRUE.equals(raw.opt("enabled")))return null;
         JSONArray modes=raw.optJSONArray("modes");
@@ -123,7 +123,7 @@ final class RearColdVisualConfig {
     }
     static JSONObject appearance(JSONObject raw)throws Exception{
         JSONObject out=new JSONObject();
-        choice(raw,out,"visualizerMode","classic","classic","cadenza","partita","fume","claddagh","cappella","tilt","diorama","monet","pendolo","sonnet","tempera","lumiere","hanabi","nebbia","machi","metaphor","tune","still");
+        choice(raw,out,"visualizerMode","classic","classic","cadenza","partita","fume","claddagh","cappella","tilt","diorama","monet","pendolo","sonnet","tempera","lumiere","hanabi","nebbia","machi","metaphor","tune","miro","still");
         out.put("theme",theme(raw.optJSONObject("theme"))).put("subtitleTheme",theme(raw.optJSONObject("subtitleTheme")));
         flag(raw,out,"isDaylight",false);flag(raw,out,"staticMode",false);flag(raw,out,"rearTapControls",false);
         flag(raw,out,"hideTranslationSubtitle",false);flag(raw,out,"showSubtitleTranslation",true);
@@ -139,6 +139,17 @@ final class RearColdVisualConfig {
         if(bg==null)bg=new JSONObject();
         JSONObject cleanBg=new JSONObject().put("mode","latent");flag(bg,cleanBg,"transparent",false);
         out.put("background",cleanBg);
+        // Miro settings contain only booleans and a bounded color mix. Preserve its cold-start
+        // appearance without storing any media, artwork, user content or entitlement data.
+        JSONObject tunings=raw.optJSONObject("visualizerTunings"),miro=tunings==null?null:tunings.optJSONObject("miro");
+        if(miro!=null){
+            JSONObject cleanMiro=new JSONObject();
+            flag(miro,cleanMiro,"snowNight",false);flag(miro,cleanMiro,"swapTranslation",false);
+            flag(miro,cleanMiro,"transparent",false);flag(miro,cleanMiro,"keywordColors",true);
+            num(miro,cleanMiro,"themeColorMix",0,1,1);
+            if(cleanMiro.optBoolean("transparent"))cleanMiro.put("snowNight",false);
+            out.put("visualizerTunings",new JSONObject().put("miro",cleanMiro));
+        }
         JSONObject random=randomPreference(raw.optJSONObject("randomVisualizer"));
         if(random!=null)out.put("randomVisualizer",random);
         return out;

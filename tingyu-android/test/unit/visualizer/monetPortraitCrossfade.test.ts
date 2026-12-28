@@ -50,6 +50,7 @@ describe('Monet portrait crossfade stack', () => {
         const sources = Array.from({ length: MONET_PORTRAIT_MAX_LAYERS + 3 }, (_, index) => `${index}.jpg`);
         const layers = stack(...sources);
         expect(layers).toHaveLength(MONET_PORTRAIT_MAX_LAYERS);
+        expect(layers[0].src).toBe(sources[0]);
         expect(monetPortraitTargetSource(layers)).toBe(sources[sources.length - 1]);
     });
 

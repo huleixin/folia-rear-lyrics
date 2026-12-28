@@ -1,4 +1,5 @@
 export const themeRearZh={
+  "miroUnavailable": "当前主题包暂未确认支持米偌，请更新背屏主题包并重新应用后刷新连接状态。",
   "tuneUnavailable": "\u5f53\u524d\u80cc\u5c4f\u6e32\u67d3\u5668\u5c1a\u672a\u786e\u8ba4\u652f\u6301\u8c03\u8c10\u3002\u8bf7\u5c06\u5df2\u517c\u5bb9\u7684\u4e3b\u9898\u5e94\u7528\u540e\u5237\u65b0\u8fde\u63a5\u72b6\u6001\u3002",
   "mode": "主题模式",
   "waiting": "等待主题读取",

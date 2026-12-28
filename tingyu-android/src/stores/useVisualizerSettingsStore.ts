@@ -13,6 +13,7 @@ import { normalizeHanabiTuning } from '../components/visualizer/hanabi/hanabiTun
 import { DEFAULT_HANABI_TUNING, type HanabiTuning } from '../components/visualizer/hanabi/types';
 import { readStoredHanabiTuning, readStoredTuneTuning } from './visualizerSettingsPersistence';
 import { DEFAULT_TUNE_TUNING, normalizeTuneTuning, type TuneTuning } from '../components/visualizer/tune/types';
+import { DEFAULT_MIRO_TUNING, normalizeMiroTuning, mergeMiroTuning, type MiroTuning } from '../components/visualizer/miro/types';
 // src/stores/useVisualizerSettingsStore.ts
 // Visualizer and background settings: the active mode, the background mode and URL background
 // list, opacity/frame-rate, and the fifteen per-mode tuning objects.
@@ -86,6 +87,9 @@ export type VisualizerSettingsState = {
     handleSetMetaphorTuning: (patch: Partial<MetaphorTuning>) => void;
     handleResetMetaphorTuning: () => void;
     tuneTuning: TuneTuning;
+    miroTuning: MiroTuning;
+    handleSetMiroTuning: (patch: Partial<MiroTuning>) => void;
+    handleResetMiroTuning: () => void;
     handleSetTuneTuning: (patch: Partial<TuneTuning>) => void;
     handleResetTuneTuning: () => void;
     handleToggleDisableVisualizerVignette: (disable: boolean) => void;
@@ -229,6 +233,16 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
         if (typeof localStorage !== 'undefined') localStorage.setItem('metaphor_tuning', JSON.stringify(next));
         set({ metaphorTuning: next });
         setStatusMessage({ type: 'info', text: i18n.t('notifications.metaphorReset') });
+    },
+    miroTuning: (()=>{try{return normalizeMiroTuning(JSON.parse(localStorage.getItem('miro_tuning')??'null'));}catch{return DEFAULT_MIRO_TUNING;}})(),
+    handleSetMiroTuning: patch => {
+        const next=mergeMiroTuning(get().miroTuning,patch);
+        if(typeof localStorage!=='undefined')localStorage.setItem('miro_tuning',JSON.stringify(next));
+        set({miroTuning:next});
+    },
+    handleResetMiroTuning: ()=>{
+        if(typeof localStorage!=='undefined')localStorage.setItem('miro_tuning',JSON.stringify(DEFAULT_MIRO_TUNING));
+        set({miroTuning:DEFAULT_MIRO_TUNING});
     },
     tuneTuning: readStoredTuneTuning(),
     handleSetTuneTuning: patch => {
@@ -1092,6 +1106,9 @@ export const selectVisualizerSettingsSnapshot = (state: VisualizerSettingsState)
     machiTuning: state.machiTuning,
     metaphorTuning: state.metaphorTuning,
     tuneTuning: state.tuneTuning,
+    miroTuning: state.miroTuning,
+    handleSetMiroTuning: state.handleSetMiroTuning,
+    handleResetMiroTuning: state.handleResetMiroTuning,
     monetBackgroundTuning: state.monetBackgroundTuning,
     monetTuning: state.monetTuning,
     nomandBackgroundTuning: state.nomandBackgroundTuning,

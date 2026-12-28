@@ -87,7 +87,7 @@ class StageProShowSceneTest {
 
     @Test fun traverseAllRegisteredDirectedPairsOnBothProjectedScreenPools() {
         val universe = StageProStyleProfile.styles.keys.toList()
-        assertEquals(19, universe.size)
+        assertEquals(20, universe.size)
         for (screen in listOf("front", "rear")) {
             var pairs = 0
             var eligibleUnderSomeTestedEvidence = 0
@@ -127,7 +127,7 @@ class StageProShowSceneTest {
                     seenReturning += start
                 }
             }
-            assertEquals(342, pairs)
+            assertEquals(380, pairs)
             assertEquals(universe.toSet(), seenEntering + seenReturning)
             println("Directed pairs $screen: $pairs; evidence-selected $eligibleUnderSomeTestedEvidence; " +
                 "no improvement under tested signals ${pairs - eligibleUnderSomeTestedEvidence}; " +

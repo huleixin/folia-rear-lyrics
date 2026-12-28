@@ -167,6 +167,29 @@ describe('qqProvider', () => {
         resetQqProviderRuntimeCache();
     });
 
+    it('normalizes public playlist descriptions and enriches search-result metadata even when play count exists', async () => {
+        const collection = normalizeQqCollection({ dissid: 71, dissname: 'Demo', play_cnt: 12 });
+        requestMock.mockResolvedValueOnce({
+            response: { cdlist: [{ dissname: 'Demo', desc: 'First<br>Second &amp; &#x1F3A7;', visitnum: 17 }] },
+        });
+        const detail = await qqProvider.catalog!.getPlaylistDetail!(collection.id, collection);
+        expect(detail).toMatchObject({ description: 'First\nSecond & 🎧', playCount: 17 });
+        expect(requestMock).toHaveBeenCalledWith('song_list_detail', { disstid: '71', limit: 1, offset: 0 });
+        expect(normalizeQqCollection({ dissid: 72, desc: 'A<br/>B&nbsp;&amp;lt; &#55296;' }).description)
+            .toBe('A\nB &lt; &#55296;');
+    });
+
+    it('does not refetch complete or private metadata and preserves search data when optional detail fails', async () => {
+        const complete = normalizeQqCollection({ dissid: 71, dissname: 'Demo', play_cnt: 12, desc: 'Ready' });
+        expect(await qqProvider.catalog!.getPlaylistDetail!(complete.id, complete)).toEqual(complete);
+        const privateList = normalizeQqCollection({ tid: 73, dirId: 5, dirName: 'Private', dirShow: 2 }, 'playlist');
+        expect(await qqProvider.catalog!.getPlaylistDetail!(privateList.id, privateList)).toEqual(privateList);
+        expect(requestMock).not.toHaveBeenCalled();
+        const partial = normalizeQqCollection({ dissid: 74, dissname: 'Partial', play_cnt: 0 });
+        requestMock.mockRejectedValueOnce(new Error('failed'));
+        expect(await qqProvider.catalog!.getPlaylistDetail!(partial.id, partial)).toEqual(partial);
+    });
+
     // 3.3.0 开放了推荐、歌单增删与收藏歌单，3.3.1 补上红心与收藏专辑；不喜欢与历史日推后端还没有，不能冒出来。
     it('declares the 3.3.1 recommendations and mutations without the ones the backend lacks', () => {
         expect(qqProvider.capabilities).toMatchObject({

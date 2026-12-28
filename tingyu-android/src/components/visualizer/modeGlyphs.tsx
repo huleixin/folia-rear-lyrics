@@ -23,6 +23,7 @@ const FALLBACK_GLYPH = (
 );
 
 const VISUALIZER_MODE_GLYPHS: Record<string, React.ReactNode> = {
+    miro: <><path d="M3 15Q8 11 12 14T21 10M3 18Q8 14 12 17T21 13"/><path d="M6 10l1-3 5-5 2 2-5 5z"/></>,
     // 静止：三行静态歌词
     still: (
         <>

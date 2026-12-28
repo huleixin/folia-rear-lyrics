@@ -22,6 +22,7 @@ import { toSafePlaybackUrl } from '../../utils/appPlaybackHelpers';
 import { fetchQQLyrics, searchQQLyrics } from '../../utils/lyrics/providers/qqLyricProvider';
 import { writeProviderSessionValue } from './providerStorage';
 import { normalizeQqCollection, normalizeQqSong, normalizeQqUser } from './qqNormalize';
+import { normalizeQqDescription, withNormalizedQqDescription } from './qqDescription';
 import { clearQqSession, getQqRemoteApiBase, getQqTransportAvailability, hasQqExtensionSession, hasQqSession, requestQq } from './qqTransport';
 import { attemptChainDecision, attemptFromError, emptyAttempt, summarizePlaybackAttempts } from './playbackAttempts';
 import { collectLoginBackendDiagnostics } from './loginBackendDiagnostics';
@@ -291,6 +292,38 @@ const loadRawLikedTracks = async (
         ...(Number.isFinite(total) && total >= 0 ? { total } : {}),
         more: response?.more === true,
     };
+};
+
+// Optional public metadata must not block tracks or probe private/self-owned collections.
+const getPlaylistDetail = async (
+    id: MediaId,
+    cached?: ProviderCollection,
+): Promise<ProviderCollection | null> => {
+    if (!cached) return null;
+    const collection = withNormalizedQqDescription(cached);
+    const dirId = Number(collection.providerData?.dirId);
+    const dirShow = Number(collection.providerData?.dirShow);
+    if (parseQqChartId(id) || collection.isLiked || dirId === 201
+        || collection.providerData?.owned === true || collection.isOwned
+        || (Number.isFinite(dirShow) && dirShow !== 1)
+        || (collection.description && collection.playCount !== undefined)) {
+        return collection;
+    }
+    try {
+        const response = await requestQq<any>('song_list_detail', { disstid: String(id), limit: 1, offset: 0 });
+        const detail = Array.isArray(response?.response?.cdlist) ? response.response.cdlist[0] : undefined;
+        if (!detail || typeof detail !== 'object' || !String(detail.dissname ?? '').trim()) return collection;
+        const description = normalizeQqDescription(detail.desc);
+        const count = detail.visitnum == null || detail.visitnum === '' ? NaN : Number(detail.visitnum);
+        return {
+            ...collection,
+            ...(description ? { description } : {}),
+            ...(Number.isFinite(count) && count >= 0 ? { playCount: count } : {}),
+        };
+    } catch {
+        // This optional metadata must not affect the independently loaded song list.
+        return collection;
+    }
 };
 
 const getPlaylistTracks = async (
@@ -1244,6 +1277,7 @@ export const qqProvider: OnlineMusicProvider = {
         // 只要拿得到 songmid 就补得回 mid，所以能否导航等同于这首歌是不是 QQ 的歌。
         canResolveSongCatalogRefs: song => Boolean(getQqSongMid(song)),
         resolveSongCatalogRefs: resolveQqSongCatalogRefs,
+        getPlaylistDetail,
         getPlaylistTracks,
         getAlbumDetail,
         getAlbumTracks,

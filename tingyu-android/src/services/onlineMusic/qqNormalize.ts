@@ -8,6 +8,7 @@ import type {
 } from '../../types/onlineMusic';
 import { getOriginalCoverUrl } from '../../utils/coverUrl';
 import { normalizeCatalogFileSize, qqCatalogAudioFields } from './catalogAudioSpecs';
+import { normalizeQqDescription } from './qqDescription';
 
 // src/services/onlineMusic/qqNormalize.ts
 
@@ -269,7 +270,7 @@ const normalizeQqAlbum = (item: any, existing: any): ProviderCollection => {
     const name = text(pick(item, 'albumName', 'albumname', 'name', 'title'));
     // `pic` 是收藏专辑那条 CGI 给的完整 URL；拿得到就不必再按 mid 拼一个。
     const coverUrl = normalizeQqCoverUrl(pick(item, 'coverUrl', 'picUrl', 'albumPic', 'pic')) || getQqAlbumCoverUrl(albumMid);
-    const description = text(pick(item, 'desc', 'description'));
+    const description = normalizeQqDescription(pick(item, 'desc', 'description'));
     const publisher = text(pick(item, 'company', 'publisher'));
     // `ordertime` 是收藏时间不是发行时间，刻意不列入候选。
     const publishedAt = timestamp(pick(item, 'publishDate', 'publictime', 'publish_time', 'aDate', 'publishedAt'))
@@ -297,7 +298,7 @@ const normalizeQqArtist = (item: any, existing: any): ProviderCollection => {
     const singerMid = text(pick(item, 'singerMID', 'singermid', 'singerMid', 'mid') ?? pick(existing, 'singerMid'));
     const name = text(pick(item, 'singerName', 'singername', 'singer_name', 'name', 'title'));
     const coverUrl = normalizeQqCoverUrl(pick(item, 'coverUrl', 'singerPic', 'singerpic', 'picUrl')) || getQqSingerAvatarUrl(singerMid);
-    const description = text(pick(item, 'singer_brief', 'singerBrief', 'desc', 'description'));
+    const description = normalizeQqDescription(pick(item, 'singer_brief', 'singerBrief', 'desc', 'description'));
     const trackCount = Number(pick(item, 'total_song', 'totalSong', 'song_num', 'songNum', 'trackCount'));
     const albumCount = Number(pick(item, 'total_album', 'totalAlbum', 'album_num', 'albumNum', 'albumCount'));
 
@@ -357,7 +358,7 @@ export const normalizeQqCollection = (raw: unknown, type = 'playlist'): Provider
     const coverUrl = normalizeQqCoverUrl(pick(item, 'bigpicUrl', 'picUrl', 'picurl', 'coverUrl'));
     const trackCount = Number(pick(item, 'songNum', 'songnum', 'trackCount'));
     // `/recommend/playlists` 的条目带 `desc`、`play_cnt` 与 `creator.nick`；上游没给的数字不出现，不补 0。
-    const description = text(pick(item, 'desc', 'description'));
+    const description = normalizeQqDescription(pick(item, 'desc', 'description'));
     const playCount = Number(pick(item, 'play_cnt', 'listennum', 'playCount'));
     const creator = record(item.creator);
     const creatorName = text(pick(creator, 'nick', 'nickname', 'name'));

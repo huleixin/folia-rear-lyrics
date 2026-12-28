@@ -22,6 +22,7 @@ internal object StageProStyleProfile {
         "machi" to Visual(.81,.71,.70,.87,.76,.50,.97), // City camera, environmental weather and traffic
         "metaphor" to Visual(.85,.85,.87,.62,.88,.51,.81), // Glyph/shape deformation, camera and beat cues
         "lumiere" to Visual(.85,.77,.88,.62,.92,.62,.82), // Animated light, audio traits and bloom scenes
+        "miro" to Visual(.23,.32,.24,.89,.52,.94,.28), // Flowing paper and progressive lyric ink
         "monet" to Visual(.23,.26,.24,.96,.42,.74,.54), // Portrait crossfade, soft floating decorations
         "partita" to Visual(.56,.58,.59,.48,.67,.85,.45), // Musical chunks reveal on line layout
         "pendolo" to Visual(.61,.72,.82,.64,.57,.72,.71), // Clock sweep, gear geometry, circular lyric

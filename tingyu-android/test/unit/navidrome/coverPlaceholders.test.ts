@@ -6,6 +6,11 @@ import {
 } from '@/utils/coverPlaceholders';
 
 describe('coverPlaceholders', () => {
+    it.each(['🎧 Focus', 'Focus 🎧', '𠮷 田'])('keeps complete Unicode code points in placeholder initials: %s', (label) => {
+        const decoded = decodeURIComponent(createCoverPlaceholder(label));
+        const initials = label.split(' ').map(word => Array.from(word)[0].toUpperCase()).join('');
+        expect(decoded).toContain(`>${initials}</text>`);
+    });
     it('creates a light-blue svg placeholder data url', () => {
         const placeholder = createCoverPlaceholder('Artist Name', 'artist');
         const decoded = decodeURIComponent(placeholder);

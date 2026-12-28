@@ -1,6 +1,7 @@
 import { OnlineProviderError, type MediaId, type ProviderCollection } from '../../types/onlineMusic';
 import { requestQq } from './qqTransport';
 import { normalizeQqSong } from './qqNormalize';
+import { normalizeQqDescription } from './qqDescription';
 
 // src/services/onlineMusic/qqCharts.ts
 const PREFIX = 'new-chart:';
@@ -57,7 +58,7 @@ export async function getQqChartCatalog(): Promise<QqChartCatalogItem[]> {
             name: title,
             ...(coverUrl ? { coverUrl } : {}),
             ...(Number(chart.totalNum || chart.songNum) > 0 ? { trackCount: Number(chart.totalNum || chart.songNum) } : {}),
-            description: String(chart.intro || '').trim(),
+            description: normalizeQqDescription(chart.intro),
             isOwned: false,
             providerData: {
                 topId,
@@ -79,7 +80,7 @@ export async function getQqNewReleaseCollection(): Promise<ProviderCollection> {
     return { providerId: 'qq', type: 'playlist', id: `${PREFIX}${topId}:${encodeURIComponent(period)}`,
         name: String(chart.title || chart.topTitle), ...(coverUrl ? { coverUrl } : {}),
         trackCount: Number(chart.totalNum || chart.songNum) || undefined,
-        description: String(chart.intro || ''), isOwned: false };
+        description: normalizeQqDescription(chart.intro), isOwned: false };
 }
 export async function getQqChartTracks(id: MediaId, limit: number, offset: number) {
     const chart = parseQqChartId(id);

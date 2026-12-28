@@ -20,6 +20,7 @@ describe('visualizer tuning registry', () => {
             'lumiere',
             'machi',
             'metaphor',
+            'miro',
             'monet',
             'nebbia',
             'partita',

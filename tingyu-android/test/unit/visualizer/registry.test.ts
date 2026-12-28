@@ -19,6 +19,7 @@ describe('visualizer registry', () => {
             'hanabi',
             'nebbia',
             'machi',
+            'miro',
             'metaphor',
             'classic',
             'cadenza',

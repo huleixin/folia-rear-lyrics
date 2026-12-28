@@ -88,7 +88,7 @@ const VisualizerRenderer: React.FC<VisualizerRendererProps> = ({ mode, fixedRear
         : content;
     if(sceneOwner==="external"&&isFixedRearReceipt(fixedRear))return <FixedRearRenderer key={fixedRear.key} receipt={fixedRear} props={resolvedProps} fallback={guardedContent} onReady={onSurfaceReady} onError={onSurfaceError}/>;
     const rearSafe = resolvedProps.rearSafeArea ?? getRearSafeInset();
-    return rearSafe && (mode === 'nebbia' || mode === 'machi' || mode === 'metaphor')
+    return rearSafe && (mode === 'nebbia' || mode === 'machi' || mode === 'metaphor' || mode === 'miro')
         ? <RearStageReadingProvider key={mode} area={rearSafe}>{guardedContent}</RearStageReadingProvider>
         : guardedContent;
 };
