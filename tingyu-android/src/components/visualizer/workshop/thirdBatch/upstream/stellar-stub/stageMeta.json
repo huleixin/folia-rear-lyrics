@@ -1,0 +1,129 @@
+{
+  "schema": {
+    "renderer": "stellar-stub-canvas-v1",
+    "license": "AGPL-3.0",
+    "settings": [
+      {
+        "id": "transparentBackground",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "id": "source",
+        "type": "enum",
+        "default": "auto",
+        "values": [
+          "auto",
+          "beat",
+          "off"
+        ]
+      },
+      {
+        "id": "intensity",
+        "type": "enum",
+        "default": "normal",
+        "values": [
+          "normal",
+          "still",
+          "cinema"
+        ]
+      },
+      {
+        "id": "link",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "upcoming",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "palette",
+        "type": "enum",
+        "default": "theme",
+        "values": [
+          "theme",
+          "brass"
+        ]
+      },
+      {
+        "id": "world",
+        "type": "enum",
+        "default": "orbit",
+        "values": [
+          "orbit",
+          "snow-city",
+          "cloud-harbor",
+          "clock-city"
+        ]
+      },
+      {
+        "id": "stars",
+        "type": "enum",
+        "default": "48",
+        "values": [
+          "48",
+          "0",
+          "24",
+          "96"
+        ]
+      }
+    ]
+  },
+  "metadata": {
+    "slug": "stellar-stub",
+    "author": "Yekong",
+    "sourceUrl": "https://github.com/Yekong995/stellar-stub",
+    "sourceCommit": "8f7a0099a6de336aa4f19aa06dc69c2676917a1f",
+    "upstreamLicense": "AGPL-3.0",
+    "name": "下一站，重逢",
+    "version": "0.1.3",
+    "marketCommit": "f7869d2d1f790b81d83c848f9900d753267a6638",
+    "styles": [
+      "dreamy",
+      "atmospheric",
+      "lyrical"
+    ],
+    "audioReactive": true,
+    "originalAlternative": true
+  },
+  "labels": {
+    "transparentBackground": "透明背景",
+    "source": "节奏演出",
+    "intensity": "演出强度",
+    "link": "重逢连线",
+    "upcoming": "下一句预告",
+    "palette": "配色",
+    "world": "窗外世界",
+    "stars": "星点数量"
+  },
+  "options": {
+    "source": {
+      "auto": "自动",
+      "beat": "能量联动",
+      "off": "关闭跃迁"
+    },
+    "intensity": {
+      "normal": "标准",
+      "still": "静读",
+      "cinema": "影院"
+    },
+    "palette": {
+      "theme": "跟随主题",
+      "brass": "复古黄铜"
+    },
+    "world": {
+      "orbit": "星际巡航",
+      "snow-city": "雪夜站",
+      "cloud-harbor": "云海港",
+      "clock-city": "时光城"
+    },
+    "stars": {
+      "48": "48",
+      "0": "0",
+      "24": "24",
+      "96": "96"
+    }
+  }
+}

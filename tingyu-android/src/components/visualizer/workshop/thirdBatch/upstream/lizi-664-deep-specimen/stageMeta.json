@@ -1,0 +1,149 @@
+{
+  "schema": {
+    "renderer": "lizi-664-deep-specimen-v1",
+    "license": "AGPL-3.0",
+    "settings": [
+      {
+        "id": "transparentBackground",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "id": "opacity",
+        "type": "number",
+        "default": 1,
+        "min": 0.2,
+        "max": 1,
+        "step": 0.01
+      },
+      {
+        "id": "quality",
+        "type": "enum",
+        "default": "high",
+        "values": [
+          "low",
+          "mid",
+          "high"
+        ]
+      },
+      {
+        "id": "slices",
+        "type": "number",
+        "default": 5,
+        "min": 3,
+        "max": 7,
+        "step": 1
+      },
+      {
+        "id": "mode",
+        "type": "enum",
+        "default": "auto",
+        "values": [
+          "auto",
+          "xray",
+          "negative",
+          "halftone",
+          "edge"
+        ]
+      },
+      {
+        "id": "subject",
+        "type": "enum",
+        "default": "cover",
+        "values": [
+          "cover",
+          "specimen"
+        ]
+      },
+      {
+        "id": "frames",
+        "type": "number",
+        "default": 0.7,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "dust",
+        "type": "number",
+        "default": 0.55,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "tint",
+        "type": "enum",
+        "default": "light",
+        "values": [
+          "off",
+          "light",
+          "deep"
+        ]
+      },
+      {
+        "id": "camera",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "shake",
+        "type": "bool",
+        "default": true
+      }
+    ]
+  },
+  "metadata": {
+    "slug": "lizi-664-deep-specimen",
+    "name": "深渊标本",
+    "version": "1.0.0",
+    "author": "听屿原创同风格实现（非原版移植）",
+    "sourceUrl": "https://github.com/furry-maimai-fork/lizi-mods",
+    "sourceCommit": "80d2dd5bdd47ddc17e34f97917b9a7512c1039e6",
+    "marketCommit": "f7869d2d1f790b81d83c848f9900d753267a6638",
+    "upstreamLicense": "AGPL-3.0",
+    "styles": [
+      "dreamy",
+      "atmospheric",
+      "dynamic"
+    ],
+    "audioReactive": true,
+    "originalAlternative": true
+  },
+  "labels": {
+    "transparentBackground": "透明背景",
+    "opacity": "舞台不透明度",
+    "quality": "画质",
+    "slices": "切片数量",
+    "mode": "成像方式",
+    "subject": "标本主体",
+    "frames": "框线密度",
+    "dust": "漂浮尘粒",
+    "tint": "色彩强度",
+    "camera": "自动镜头",
+    "shake": "节拍微震"
+  },
+  "options": {
+    "quality": {
+      "low": "低",
+      "mid": "中",
+      "high": "高"
+    },
+    "mode": {
+      "auto": "自动切换",
+      "xray": "透视",
+      "negative": "负片",
+      "halftone": "网点",
+      "edge": "轮廓"
+    },
+    "subject": {
+      "cover": "歌曲封面",
+      "specimen": "程序标本"
+    },
+    "tint": {
+      "off": "固定冷色",
+      "light": "轻度取色",
+      "deep": "深度取色"
+    }
+  }
+}

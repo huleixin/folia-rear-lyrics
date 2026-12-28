@@ -1,4 +1,5 @@
 import type {Line} from '../../../../types';
+import {buildWordColorRanges} from '../../wordColoring';
 import {segmentLyricWords} from '../../../../utils/lyrics/wordSegmentation';
 import {resolveThemeFontStack,resolveThemeTranslationFontStack,resolveThemeFontWeight} from '../../../../utils/fontStacks';
 // Small local compatibility surface for statically reviewed painters; never exposed to packages.
@@ -18,6 +19,6 @@ export function createReviewedHost(register:(entry:ReviewedEntry)=>void,getTheme
    resolveTranslationFontStack:()=>resolveThemeTranslationFontStack(getTheme()),
    resolveFontWeight:(_theme:unknown,fallback:number)=>resolveThemeFontWeight(getTheme(),fallback),
   },
-  lyrics:{segmentWords:(line:Pick<Line,'fullText'|'wordSegments'|'autoWordSegments'>)=>segmentLyricWords(line)},
+  lyrics:{buildWordColorRanges,segmentWords:(line:Pick<Line,'fullText'|'wordSegments'|'autoWordSegments'>)=>segmentLyricWords(line)},
  };
 }

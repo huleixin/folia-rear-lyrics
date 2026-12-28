@@ -1,0 +1,45 @@
+{
+  "id": "ext:tingyu.letterpress",
+  "slug": "letterpress",
+  "renderer": "letterpress-dom-v1",
+  "author": "furry-maimai-fork",
+  "sourceUrl": "https://github.com/furry-maimai-fork/letterpress",
+  "sourceCommit": "5c82c5807a2f474a582b54b6d3c3c6a8bb43dfee",
+  "upstreamVersion": "1.1.9",
+  "upstreamLicense": "AGPL-3.0",
+  "settings": [
+    {
+      "id": "transparentBackground",
+      "type": "bool",
+      "default": false,
+      "label": "透明背景"
+    },
+    {
+      "id": "fontScale",
+      "type": "number",
+      "default": 1,
+      "min": 0.7,
+      "max": 1.6,
+      "step": 0.05,
+      "label": "字号"
+    },
+    {
+      "id": "showTranslation",
+      "type": "bool",
+      "default": true,
+      "label": "显示翻译"
+    },
+    {
+      "id": "accumulate",
+      "type": "bool",
+      "default": false,
+      "label": "累积字模"
+    },
+    {
+      "id": "scatter",
+      "type": "bool",
+      "default": false,
+      "label": "字模散落"
+    }
+  ]
+}

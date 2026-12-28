@@ -1,0 +1,133 @@
+{
+  "schema": {
+    "renderer": "lizi-665-color-gazette-v1",
+    "license": "AGPL-3.0",
+    "settings": [
+      {
+        "id": "transparentBackground",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "id": "opacity",
+        "type": "number",
+        "default": 1,
+        "min": 0.2,
+        "max": 1,
+        "step": 0.01
+      },
+      {
+        "id": "quality",
+        "type": "enum",
+        "default": "high",
+        "values": [
+          "low",
+          "mid",
+          "high"
+        ]
+      },
+      {
+        "id": "palette",
+        "type": "enum",
+        "default": "cover",
+        "values": [
+          "cover",
+          "editorial",
+          "cobalt"
+        ]
+      },
+      {
+        "id": "paperTone",
+        "type": "enum",
+        "default": "ivory",
+        "values": [
+          "ivory",
+          "white"
+        ]
+      },
+      {
+        "id": "camStyle",
+        "type": "enum",
+        "default": "cinema",
+        "values": [
+          "cinema",
+          "gentle"
+        ]
+      },
+      {
+        "id": "markStyle",
+        "type": "enum",
+        "default": "highlight",
+        "values": [
+          "highlight",
+          "stamp"
+        ]
+      },
+      {
+        "id": "grain",
+        "type": "number",
+        "default": 0.65,
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      {
+        "id": "shake",
+        "type": "bool",
+        "default": false
+      }
+    ]
+  },
+  "metadata": {
+    "slug": "lizi-665-color-gazette",
+    "name": "彩色刊报",
+    "version": "1.0.0",
+    "author": "听屿原创同风格实现（非原版移植）",
+    "sourceUrl": "https://github.com/furry-maimai-fork/lizi-mods",
+    "sourceCommit": "80d2dd5bdd47ddc17e34f97917b9a7512c1039e6",
+    "marketCommit": "f7869d2d1f790b81d83c848f9900d753267a6638",
+    "upstreamLicense": "AGPL-3.0",
+    "styles": [
+      "dynamic",
+      "lyrical",
+      "rhythmic"
+    ],
+    "audioReactive": true,
+    "originalAlternative": true
+  },
+  "labels": {
+    "transparentBackground": "透明背景",
+    "opacity": "舞台不透明度",
+    "quality": "画质",
+    "palette": "色板",
+    "paperTone": "纸张底色",
+    "camStyle": "运镜",
+    "markStyle": "逐字标记",
+    "grain": "纸纹光影",
+    "shake": "节拍微震"
+  },
+  "options": {
+    "quality": {
+      "low": "低",
+      "mid": "中",
+      "high": "高"
+    },
+    "palette": {
+      "cover": "跟随封面",
+      "editorial": "现代红黑",
+      "cobalt": "钴蓝校样"
+    },
+    "paperTone": {
+      "ivory": "象牙纸",
+      "white": "白纸"
+    },
+    "camStyle": {
+      "cinema": "电影式",
+      "gentle": "柔和"
+    },
+    "markStyle": {
+      "highlight": "高亮标记",
+      "stamp": "印章线"
+    }
+  }
+}

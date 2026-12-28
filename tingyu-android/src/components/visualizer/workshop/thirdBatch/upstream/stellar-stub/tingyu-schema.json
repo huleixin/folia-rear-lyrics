@@ -1,0 +1,112 @@
+{
+  "id": "ext:tingyu.stellar-stub",
+  "slug": "stellar-stub",
+  "renderer": "stellar-stub-canvas-v1",
+  "author": "Yekong",
+  "sourceUrl": "https://github.com/Yekong995/stellar-stub",
+  "sourceCommit": "8f7a0099a6de336aa4f19aa06dc69c2676917a1f",
+  "upstreamVersion": "0.1.3",
+  "upstreamLicense": "AGPL-3.0",
+  "settings": [
+    {
+      "id": "transparentBackground",
+      "type": "bool",
+      "default": false,
+      "label": "透明背景"
+    },
+    {
+      "id": "source",
+      "type": "enum",
+      "default": "auto",
+      "values": [
+        "auto",
+        "beat",
+        "off"
+      ],
+      "label": "节奏演出",
+      "options": {
+        "auto": "自动",
+        "beat": "能量联动",
+        "off": "关闭跃迁"
+      }
+    },
+    {
+      "id": "intensity",
+      "type": "enum",
+      "default": "normal",
+      "values": [
+        "normal",
+        "still",
+        "cinema"
+      ],
+      "label": "演出强度",
+      "options": {
+        "normal": "标准",
+        "still": "静读",
+        "cinema": "影院"
+      }
+    },
+    {
+      "id": "link",
+      "type": "bool",
+      "default": true,
+      "label": "重逢连线"
+    },
+    {
+      "id": "upcoming",
+      "type": "bool",
+      "default": true,
+      "label": "下一句预告"
+    },
+    {
+      "id": "palette",
+      "type": "enum",
+      "default": "theme",
+      "values": [
+        "theme",
+        "brass"
+      ],
+      "label": "配色",
+      "options": {
+        "theme": "跟随主题",
+        "brass": "复古黄铜"
+      }
+    },
+    {
+      "id": "world",
+      "type": "enum",
+      "default": "orbit",
+      "values": [
+        "orbit",
+        "snow-city",
+        "cloud-harbor",
+        "clock-city"
+      ],
+      "label": "窗外世界",
+      "options": {
+        "orbit": "星际巡航",
+        "snow-city": "雪夜站",
+        "cloud-harbor": "云海港",
+        "clock-city": "时光城"
+      }
+    },
+    {
+      "id": "stars",
+      "type": "enum",
+      "default": "48",
+      "values": [
+        "48",
+        "0",
+        "24",
+        "96"
+      ],
+      "label": "星点数量",
+      "options": {
+        "48": "48",
+        "0": "0",
+        "24": "24",
+        "96": "96"
+      }
+    }
+  ]
+}

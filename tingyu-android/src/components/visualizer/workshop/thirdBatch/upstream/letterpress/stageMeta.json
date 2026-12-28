@@ -1,0 +1,60 @@
+{
+  "schema": {
+    "renderer": "letterpress-dom-v1",
+    "license": "AGPL-3.0",
+    "settings": [
+      {
+        "id": "transparentBackground",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "id": "fontScale",
+        "type": "number",
+        "default": 1,
+        "min": 0.7,
+        "max": 1.6,
+        "step": 0.05
+      },
+      {
+        "id": "showTranslation",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "id": "accumulate",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "id": "scatter",
+        "type": "bool",
+        "default": false
+      }
+    ]
+  },
+  "metadata": {
+    "slug": "letterpress",
+    "author": "furry-maimai-fork",
+    "sourceUrl": "https://github.com/furry-maimai-fork/letterpress",
+    "sourceCommit": "5c82c5807a2f474a582b54b6d3c3c6a8bb43dfee",
+    "upstreamLicense": "AGPL-3.0",
+    "name": "活字印刷",
+    "version": "1.1.9",
+    "marketCommit": "f7869d2d1f790b81d83c848f9900d753267a6638",
+    "styles": [
+      "rhythmic",
+      "dynamic",
+      "lyrical"
+    ],
+    "audioReactive": false
+  },
+  "labels": {
+    "transparentBackground": "透明背景",
+    "fontScale": "字号",
+    "showTranslation": "显示翻译",
+    "accumulate": "累积字模",
+    "scatter": "字模散落"
+  },
+  "options": {}
+}

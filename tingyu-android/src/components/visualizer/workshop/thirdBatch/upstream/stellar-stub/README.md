@@ -1,0 +1,2 @@
+# Next stop: Reunion — neutral Tingyu adaptation
+See `third_party/workshop-third-batch/stellar-stub/NOTICE.md` for the exact upstream commit and retained AGPL-3.0 source. Runtime uses new neutral scenic worlds and neutral train/ticket decoration, no external game assets. Original generic score, lyrics, ticket and camera/travel mechanisms remain. Fixed stage host exposes original auto, energetic and still/no-warp options; no unsupported desktop manual timetable UI.

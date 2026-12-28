@@ -1,0 +1,18 @@
+{
+  "folium": 2,
+  "folia": ">=0.8.0",
+  "id": "stellar-stub",
+  "name": "下一站，重逢",
+  "version": "0.1.3",
+  "author": "Yekong",
+  "description": "Neutral cosmic railway, score-synchronized lyric travel, ticket punches and original scenic windows.",
+  "repository": "https://github.com/Yekong995/stellar-stub",
+  "bugs": "https://github.com/Yekong995/stellar-stub/issues",
+  "client": "client.mjs",
+  "contexts": [
+    "main",
+    "export"
+  ],
+  "permissions": [],
+  "preview": ""
+}
