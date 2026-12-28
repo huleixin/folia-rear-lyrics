@@ -78,9 +78,24 @@ private static boolean compatibleFor(JSONObject m,int hostVersion){return m!=nul
      if(pieces.length!=3)return false;
      try{int major=Integer.parseInt(pieces[0]),minor=Integer.parseInt(pieces[1]),patch=Integer.parseInt(pieces[2]);return major>1||major==1&&(minor>2||minor==2&&patch>=31);}catch(NumberFormatException e){return false;}
  }
+ static boolean exactStableTheme138History(JSONObject history,int host){
+     return host>=616&&preferPublishedTheme(history,host)&&"1.2.38".equals(history.optString("themeVersion"))
+         &&history.optInt("minVersionCode")==616&&ThemeWorkshopProjection.exactTheme138Build(history.optString("themeBuildId"))
+         &&"5366c5d5016be9496e0e31802ada18c0f58379637db9bd5ec5683ed43aa2f563".equalsIgnoreCase(history.optString("sha256"));
+ }
  private static JSONObject readStableManifest(Context c)throws Exception{
      JSONObject manifest=null;Exception failure=null;
      try{manifest=readStableManifestAt(stableManifestUrl());}catch(Exception e){failure=e;}
+     // Keep the canonical stable pointer compatible with pre-608 hosts. New hosts
+     // independently discover the reviewed versioned package without changing old readers.
+     if(BuildConfig.VERSION_CODE>=616&&(!preferPublishedTheme(manifest,BuildConfig.VERSION_CODE)
+         ||compareThemeVersions(manifest,new JSONObject().put("themeVersion","1.2.38"))<0))try{
+         JSONObject history=readStableManifestAt(stableHistoryUrl("1.2.38"));
+         if(!exactStableTheme138History(history,BuildConfig.VERSION_CODE))throw new IOException("theme_history_mismatch");
+         return history;
+     }catch(Exception e){
+         synchronized(ThemeRearPackages.class){if(exactStableTheme138History(latest,BuildConfig.VERSION_CODE))throw e;}
+     }
      if(BuildConfig.VERSION_CODE<608||(preferPublishedTheme(manifest,BuildConfig.VERSION_CODE)&&!"1.2.31".equals(manifest.optString("themeVersion")))){
          if(manifest==null)throw failure;
          return manifest;
