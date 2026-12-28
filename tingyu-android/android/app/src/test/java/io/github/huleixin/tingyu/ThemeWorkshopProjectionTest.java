@@ -3,6 +3,16 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 import org.json.JSONObject;
 public class ThemeWorkshopProjectionTest {
+ @Test public void fourthBatchExact139TripletRejectsOldOrMixedProfiles()throws Exception{
+  assertTrue(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_139,ThemeWorkshopProjection.HTML_139,ThemeWorkshopProjection.JS_139,2,1));
+  assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_139,ThemeWorkshopProjection.HTML_138,ThemeWorkshopProjection.JS_139,2,1));
+  assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_139,ThemeWorkshopProjection.HTML_139,ThemeWorkshopProjection.JS_138,2,1));
+  assertFalse(ThemeWorkshopProjection.exactTheme139Build(ThemeWorkshopProjection.MAML_138));
+  assertNull(ThemeWorkshopProjection.nativeProfile("tingyu-theme-1.2.39-000000000000-maml",2));
+  JSONObject m=new JSONObject().put("id","ext:tingyu.letterpress").put("schemaVersion",2).put("hostApi",2).put("entryType","declarative-v2").put("versionCode",1).put("minAppVersionCode",618).put("access","pro").put("license","AGPL-3.0");
+  assertTrue(ThemeWorkshopProjection.acceptsThemePackage(m,new JSONObject().put("renderer","letterpress-dom-v1")));
+  assertFalse(ThemeWorkshopProjection.acceptsThemePackage(new JSONObject(m.toString()).put("minAppVersionCode",617),null));
+ }
  @Test public void exact138TripletRejectsMixedProfiles(){
   assertTrue(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_138,ThemeWorkshopProjection.HTML_138,ThemeWorkshopProjection.JS_138,2,1));
   assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_138,ThemeWorkshopProjection.HTML_137,ThemeWorkshopProjection.JS_138,2,1));

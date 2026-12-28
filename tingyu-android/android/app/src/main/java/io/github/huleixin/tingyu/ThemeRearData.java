@@ -12,7 +12,7 @@ import java.util.zip.CRC32;
 /** Typed projection of Tingyu's existing playback/visual authorities. No player, network lyrics or private paths. */
 final class ThemeRearData {
  static final String SESSION=UUID.randomUUID().toString();static String NONCE=UUID.randomUUID().toString();private static long wireRevision;
- static final String[] MODES={"cadenza","cappella","claddagh","classic","diorama","fume","hanabi","nebbia","machi","metaphor","lumiere","monet","partita","pendolo","sonnet","still","tempera","tilt","tune"};
+ static final String[] MODES={"cadenza","cappella","claddagh","classic","diorama","fume","hanabi","nebbia","machi","metaphor","miro","lumiere","monet","partita","pendolo","sonnet","still","tempera","tilt","tune"};
  private static final String[] VISUAL={"rearQuality","rearQualityLimited","rearPerformanceTier","theme","subtitleTheme","isDaylight","visualizerMode","visualizerFrameRate","visualizerTunings","background","lyricsFontScale","subtitleFontScale","visualizerOpacity","subtitleOverlayOpacity","subtitleOverlayBackground","subtitleUpcomingLyricsBlur","showHarmonySubtitle","harmonySubtitleBackground","staticMode","hideTranslationSubtitle","showSubtitleTranslation","subtitleContentMode","subtitleOverlayLayout","cappellaCustomEmojiImages","cappellaCustomAvatarImages","monetPortraitImage","temperaLayerImageAssets","rearTapControls"};
  private static JSONObject config=new JSONObject(),frontClock=new JSONObject(),uploadedFont;
  private static JSONArray lines=new JSONArray();
@@ -61,12 +61,12 @@ final class ThemeRearData {
   String newLyrics=nextLines==null&&!lyricsKey.isEmpty()?lyricsKey:store(new JSONObject().put("units","seconds").put("isWordByWord",wordTimed).put("songId",song).put("lines",lines).toString().getBytes(StandardCharsets.UTF_8));
   if(!newLyrics.equals(lyricsKey)){lyricsKey=newLyrics;revision++;}
   String selected=config.optString("visualizerMode","classic");
-  if(config.optJSONObject("randomVisualizer")!=null){JSONObject policy=new JSONObject(config.getJSONObject("randomVisualizer").toString());JSONArray modes=policy.optJSONArray("modes"),filtered=new JSONArray();if(modes!=null)for(int i=0;i<modes.length();i++){String candidate=modes.optString(i);if(RearStageProProjection.allowedStyles(true,ThemeRearRuntime.tuneSupported()).contains(candidate))filtered.put(candidate);}policy.put("modes",filtered);selected=RearRandomVisualizer.select(policy,song,selected);}
+  if(config.optJSONObject("randomVisualizer")!=null){JSONObject policy=new JSONObject(config.getJSONObject("randomVisualizer").toString());JSONArray modes=policy.optJSONArray("modes"),filtered=new JSONArray();if(modes!=null)for(int i=0;i<modes.length();i++){String candidate=modes.optString(i);if(RearStageProProjection.allowedStyles(true,ThemeRearRuntime.tuneSupported(),ThemeRearRuntime.miroSupported()).contains(candidate))filtered.put(candidate);}policy.put("modes",filtered);selected=RearRandomVisualizer.select(policy,song,selected);}
   if(ThemeWorkshopProjection.supported(c)){WorkshopRearAutomation.Receipt workshop=WorkshopRearAutomation.resolveTheme(c,RearLyricsState.appOwnedRandomInput());if(workshop.getBuiltin()!=null)selected=workshop.getBuiltin();}
   boolean legacyFree=config.optBoolean("rearQualityLimited")&&ThemeRearRuntime.needsLegacyQualityFallback();
   JSONObject pro=legacyFree?null:RearStageProProjection.selection(config,track,true);
   if(pro!=null)selected=pro.optString("stage");
-  if(legacyFree||!Arrays.asList(MODES).contains(selected)||("tune".equals(selected)&&!ThemeRearRuntime.tuneSupported()))selected="classic";
+  if(legacyFree||!Arrays.asList(MODES).contains(selected)||("tune".equals(selected)&&!ThemeRearRuntime.tuneSupported())||("miro".equals(selected)&&!ThemeRearRuntime.miroSupported()))selected="classic";
   if(changed||!selected.equals(mode)){mode=selected;transaction=SESSION+"-"+(++revision);}
   boolean proLimited="eco".equals(config.optString("rearQuality"))||"low".equalsIgnoreCase(config.optString("rearPerformanceTier"))||"enterAod".equals(ThemeRearRuntime.life);
   String nextStamp=sourceRevision+":"+legacyFree+":"+mode+":"+owner+":"+title+":"+artist

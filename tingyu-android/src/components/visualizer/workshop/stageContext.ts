@@ -1,6 +1,6 @@
 import {parseDeclarativeScene,type DeclarativeScene} from '../../../../shared/workshopDeclarativeScene.mjs';
 import {SECOND_BATCH_SCHEMAS,secondBatchSchema} from '../../../../shared/workshopSecondBatch.mjs';
-import {THIRD_BATCH_SCHEMAS,thirdBatchSchema} from '../../../../shared/workshopThirdBatch.mjs';
+import {THIRD_BATCH_SCHEMAS,thirdBatchSchema,thirdBatchMinHost} from '../../../../shared/workshopThirdBatch.mjs';
 import type {ThirdBatchId} from './thirdBatch/loaders';
 // Host-owned finite compatibility ABI. No downloaded executable callback or external URI.
 // Source data is projected field-by-field and never exposes playback/native/DOM globals.
@@ -209,7 +209,7 @@ export function projectWorkshopActive(v:unknown,target:WorkshopTarget):RuntimeDe
         return Object.freeze({...base,stage:data,fontAsset,settings:sweetSettings(p)});
     }
     if(m.schemaVersion===2&&m.hostApi===2&&m.entryType==='declarative-v2'&&typeof m.license==='string'){
-        if(Object.hasOwn(THIRD_BATCH_SCHEMAS,base.id)&&(m.access!=='pro'||typeof m.minAppVersionCode!=='number'||m.minAppVersionCode<610||m.targets.length!==2||!m.targets.includes('front')||!m.targets.includes('rear')))return null;
+        if(Object.hasOwn(THIRD_BATCH_SCHEMAS,base.id)&&(m.access!=='pro'||typeof m.minAppVersionCode!=='number'||m.minAppVersionCode<thirdBatchMinHost(base.id)||m.targets.length!==2||!m.targets.includes('front')||!m.targets.includes('rear')))return null;
         return parseFixedCompiled(base,v.stage,p,m.license);
     }
     return null;

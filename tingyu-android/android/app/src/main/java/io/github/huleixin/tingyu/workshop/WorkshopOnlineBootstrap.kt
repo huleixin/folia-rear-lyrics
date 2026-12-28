@@ -22,8 +22,13 @@ internal object WorkshopOnlineBootstrap {
     internal val STABLE_HOSTS=listOf("feedback.20262000.xyz","tingyu-feedback-api.2473297053.workers.dev")
     internal const val STABLE_SIGNING_PUBLIC_KEY_SPKI="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEsikkNvM5qUK8Ef0Ynvme0PE12rd7LKj8FECXkZCa7GFimFb4VDa/C9PtLZIQHkZBzse6Az1mp/LsXA+1Q4JYCQ=="
     private class SourceAccess(val transport:WorkshopHttpsTransport,val proof:()->WorkshopBetaProof,val verify:(String)->WorkshopBetaProof)
-    /** Public, paid workshop content is independent of the APK update channel. */
-    internal fun activeChannel(context:Context):String = "stable"
+    /** The original 14 paid workshop resources always use the stable channel.
+     * The temporary private v4 catalogue is a separate signed storage namespace. */
+    internal fun activeChannel(@Suppress("UNUSED_PARAMETER") context:Context):String = "stable"
+    internal fun catalogueNamespace(context:Context):String =
+        if(!BuildConfig.DEBUG&&context.packageName==UpdateTrustAnchors.APP_ID&&BuildConfig.VERSION_CODE==WorkshopThirdBatch.FOURTH_MIN_HOST&&UpdateStateStore(context).getPreferredChannel("stable")=="private_beta")"private_beta-v4" else activeChannel(context)
+    internal fun betaV4Authorized(context:Context):Boolean =
+        catalogueNamespace(context)=="private_beta-v4"&&io.github.huleixin.tingyu.update.BetaAuthStore(context.applicationContext).loadAuthorization()?.isCurrentlyValid()==true
     fun create(context:Context):WorkshopStore {
         if(BuildConfig.DEBUG||context.packageName!=UpdateTrustAnchors.APP_ID)return WorkshopStore(context,null,null)
         val app=context.applicationContext
@@ -32,6 +37,17 @@ internal object WorkshopOnlineBootstrap {
             val stableV2=BuildConfig.VERSION_CODE>=608
             val transport=WorkshopStableTransport(app,STABLE_HOSTS,previewCatalog=!stableV2&&BuildConfig.VERSION_CODE>=601,previewCatalogueVersion=if(BuildConfig.VERSION_CODE>=602)2 else 1,stableCatalogueV2=stableV2,stableCatalogueV3=stableV3)
             val policy=WorkshopPolicy(BuildConfig.VERSION_CODE,"stable",STABLE_SIGNING_PUBLIC_KEY_SPKI,AndroidWorkshopBase64,transport::approvedUrl,setOf("front","rear"))
+            if(catalogueNamespace(app)=="private_beta-v4"){
+                // One existing private beta proof exchange per network operation, shared
+                // within this store; offline cold-start still reads the prior signed ledger.
+                val protected by lazy { access(app).transport }
+                val preview=WorkshopV4Transport(app,transport,{protected},{betaV4Authorized(app)},VERIFIED_HOST)
+                val previewPolicy=WorkshopPolicy(BuildConfig.VERSION_CODE,"private_beta",VERIFIED_SIGNING_PUBLIC_KEY_SPKI,AndroidWorkshopBase64,preview::approvedUrl,setOf("front","rear"),privateV4Catalogue=true)
+                return WorkshopStore(app,previewPolicy,preview,WorkshopDisk(app,"stage-workshop-private-v4"),
+                    legacyCatalogueLedger=WorkshopDisk(app,"stage-workshop-stable-v3"),
+                    legacyCataloguePolicy=historicalStablePolicy(app,BuildConfig.VERSION_CODE),
+                    minimumCatalogueSequence=4_000_000_000L)
+            }
             // The old private ledger is only inspected after an explicit successful stable install.
             // It is never a selector, a network source, or input to the stable ledger's trust floors.
             val legacy by lazy {
@@ -56,6 +72,7 @@ internal object WorkshopOnlineBootstrap {
         // after the current directory has advanced through several namespaces.
         // These exact historical routes are read-only; the active V3 network policy stays strict.
         val previous=listOf(
+            WorkshopStableTransport(context.applicationContext,STABLE_HOSTS,stableCatalogueV2=true,stableCatalogueV3=true),
             WorkshopStableTransport(context.applicationContext,STABLE_HOSTS,stableCatalogueV2=true),
             WorkshopStableTransport(context.applicationContext,STABLE_HOSTS,previewCatalog=true,previewCatalogueVersion=2))
         return WorkshopPolicy(hostVersion,"stable",publicKey,b64,{url->previous.any{it.approvedUrl(url)}},setOf("front","rear"))

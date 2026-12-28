@@ -167,7 +167,7 @@ internal object WorkshopRearAutomation {
             if(!canSettleRearChoice(store.rearRegistryReady(),directorOwnership?.takeIf{it.first==id}?.second))
                 return@synchronized Receipt(null,null,true)
             val snapshot=store.state.value
-            val allowedBuiltins=RearStageProProjection.allowedStyles(theme,ThemeRearRuntime.tuneSupported())
+            val allowedBuiltins=RearStageProProjection.allowedStyles(theme,ThemeRearRuntime.tuneSupported(),ThemeRearRuntime.miroSupported())
             val extensionIds=candidates(policy,snapshot).take((64-allowedBuiltins.size).coerceAtLeast(0))
             // Follow-front legacy custom policies keep the original shared builtin receipt.
             // Independent rear policies always own a backend-specific shuffle, including

@@ -17,8 +17,8 @@ internal class WorkshopBetaProof(val manifestRawJson:String,val revision:Long,va
 internal class WorkshopSourceReceipt(val releaseId:String,val apkSha256:String,val sourceSha256:String,val size:Long,val versionCode:Long,val token:String,val expiresAt:Long)
 /** Finite protected theme ABI; immutable manifest and route must agree exactly. */
 internal object ProtectedThemeVersionPolicy {
-    fun minimum(version:String):Long?=when(version){"1.2.26"->588L;"1.2.27"->590L;"1.2.28"->595L;"1.2.29"->601L;"1.2.30"->602L;"1.2.31"->603L;"1.2.32"->608L;"1.2.33"->610L;"1.2.34"->612L;"1.2.35"->613L;"1.2.36"->614L;"1.2.37"->615L;"1.2.38"->616L;else->null}
-    fun accepts(version:String,buildId:String,min:Long,proofVersion:Long):Boolean = minimum(version)==min&&proofVersion>=min&&buildId.matches(Regex("tingyu-theme-"+Regex.escape(version)+"-[0-9a-f]{12}-maml"))&&(version!="1.2.29"||buildId=="tingyu-theme-1.2.29-8ca66410523f-maml")&&(version!="1.2.30"||buildId=="tingyu-theme-1.2.30-9dc57dfc6881-maml")&&(version!="1.2.31"||buildId=="tingyu-theme-1.2.31-f696ae8cb83f-maml")&&(version!="1.2.32"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme132Build(buildId))&&(version!="1.2.33"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme133Build(buildId))&&(version!="1.2.34"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme134Build(buildId))&&(version!="1.2.35"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme135Build(buildId))&&(version!="1.2.36"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme136Build(buildId))&&(version!="1.2.37"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme137Build(buildId))&&(version!="1.2.38"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme138Build(buildId))
+    fun minimum(version:String):Long?=when(version){"1.2.26"->588L;"1.2.27"->590L;"1.2.28"->595L;"1.2.29"->601L;"1.2.30"->602L;"1.2.31"->603L;"1.2.32"->608L;"1.2.33"->610L;"1.2.34"->612L;"1.2.35"->613L;"1.2.36"->614L;"1.2.37"->615L;"1.2.38"->616L;"1.2.39"->618L;else->null}
+    fun accepts(version:String,buildId:String,min:Long,proofVersion:Long):Boolean = minimum(version)==min&&proofVersion>=min&&buildId.matches(Regex("tingyu-theme-"+Regex.escape(version)+"-[0-9a-f]{12}-maml"))&&(version!="1.2.29"||buildId=="tingyu-theme-1.2.29-8ca66410523f-maml")&&(version!="1.2.30"||buildId=="tingyu-theme-1.2.30-9dc57dfc6881-maml")&&(version!="1.2.31"||buildId=="tingyu-theme-1.2.31-f696ae8cb83f-maml")&&(version!="1.2.32"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme132Build(buildId))&&(version!="1.2.33"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme133Build(buildId))&&(version!="1.2.34"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme134Build(buildId))&&(version!="1.2.35"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme135Build(buildId))&&(version!="1.2.36"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme136Build(buildId))&&(version!="1.2.37"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme137Build(buildId))&&(version!="1.2.38"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme138Build(buildId))&&(version!="1.2.39"||io.github.huleixin.tingyu.ThemeWorkshopProjection.exactTheme139Build(buildId))
 }
 internal class WorkshopGrantToken(val value:String,val expiresAtMs:Long)
 internal class WorkshopGrantSession(
@@ -71,6 +71,8 @@ internal class WorkshopHttpsTransport(
     private val receiptB64:WorkshopBase64?=null
 ):WorkshopTransport {
     private val prefix="/api/stage-workshop/private_beta/"
+    // Only v4 package calls relay two bounded authoritative PoP checks. Keep the old route budgets unchanged.
+    private val v4Client by lazy { client.newBuilder().readTimeout(22,TimeUnit.SECONDS).callTimeout(35,TimeUnit.SECONDS).build() }
     private val origin="https://$permittedHost"
     private val catalogUrl=origin+prefix+"catalog"
     private val authorizeUrl=origin+prefix+"authorize"
@@ -206,9 +208,13 @@ internal class WorkshopHttpsTransport(
         val started=System.nanoTime();var status:Int?=null
         val phase=when {request.url.encodedPath.endsWith("/authorize")->"authorize";request.url.encodedPath.endsWith("/theme/catalog")->"theme-catalog";request.url.encodedPath.endsWith("/catalog")->"catalog";else->"package"}
         fun trace(code:String?){lastTrace=NetworkTrace(phase,status,((System.nanoTime()-started)/1_000_000L).coerceAtLeast(0L),code)}
-        return try{client.newCall(request).execute().use{r->
+        return try{(if(request.url.encodedPath.startsWith(prefix+"v4/packages/"))v4Client else client).newCall(request).execute().use{r->
             status=r.code
-            demand(r.code==200,if(r.code==401||r.code==403)"beta_access_denied" else "http_${r.code}")
+            val error=if(r.code in setOf(401,403)&&request.url.encodedPath.contains("/v4/packages/")){
+                val result=runCatching{JSONObject(r.peekBody(1024).string()).optString("error")}.getOrDefault("")
+                if(result=="pro_grant_required")"pro_required" else "beta_access_denied"
+            }else if(r.code==401||r.code==403)"beta_access_denied" else "http_${r.code}"
+            demand(r.code==200,error)
             demand(r.header("Content-Encoding")?.lowercase().let{it==null||it=="identity"},"encoding")
             val body=r.body?:throw WorkshopException("empty_response"); val length=body.contentLength()
             demand(length<0||length<=limit,"oversize");if(exact!=null)demand(length<0||length==exact.toLong(),"download_size")
@@ -226,6 +232,53 @@ internal class WorkshopHttpsTransport(
         val req=Request.Builder().url(url).header("Authorization","Bearer $token").header("Accept-Encoding","identity").build()
         return try{ read(req,limit,exact,canceled,progress) }catch(e:Exception){
             if(e is WorkshopException&&e.code=="beta_access_denied")grantSession.invalidate(token)
+            throw e
+        }
+    }
+    // Exact private-beta v4 namespace. Old protected catalogue routes and public
+    // stable v3 transports remain unchanged.
+    private fun v4PackageParts(url:String):Pair<String,Int>? {
+        val path=safePath(url)?.removePrefix(prefix)?:return null
+        val segments=path.split('/')
+        if(segments.size!=4||segments[0]!="v4"||segments[1]!="packages"||segments[3]!="1")return null
+        val id=segments[2].replace("ext%3A","ext:").replace("ext%3a","ext:")
+        return if(WORKSHOP_ID.matches(id)&&WorkshopThirdBatch.isFourth(id))id to 1 else null
+    }
+    fun approvedV4Url(url:String):Boolean=v4PackageParts(url)!=null
+    fun getV4Catalog(canceled:()->Boolean)=availableRead(origin+prefix+"v4/catalog",WORKSHOP_V4_CATALOG_LIMIT,null,canceled,{})
+    fun getV4Package(context:android.content.Context,entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit):ByteArray {
+        demand(v4PackageParts(entry.url)==(entry.id to entry.version)&&entry.manifest.access=="pro","url")
+        val store=io.github.huleixin.tingyu.pro.ProAuthStore(context.applicationContext)
+        val entitlement=store.loadEntitlement()
+        demand(workshopProEntitled(entitlement,clock())&&entitlement.deviceToken.isNotBlank(),"not_entitled")
+        val token=grantSession.grant(canceled)
+        fun sha(bytes:ByteArray)=java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it)}
+        val install=store.getOrCreateProInstallId()
+        val betaStore=io.github.huleixin.tingyu.update.BetaAuthStore(context.applicationContext)
+        val beta=betaStore.loadAuthorization()?.takeIf{it.isCurrentlyValid(clock())}?:throw WorkshopException("beta_authorization_required")
+        val betaInstall=betaStore.getOrCreateBetaInstallId()
+        val grantHash=sha(token.toByteArray(Charsets.UTF_8))
+        // Both independent official PoP contracts sign the same logical scope.
+        // Pro's exact raw body includes the Beta proof body so a signed Beta
+        // claim cannot be swapped between independently signed Pro requests.
+        val betaRaw=JSONObject().put("installId",betaInstall).put("proInstallId",install).put("id",entry.id)
+            .put("versionCode",entry.version).put("betaGrantSha256",grantHash).toString()
+        val raw=JSONObject().put("installId",install).put("id",entry.id).put("versionCode",entry.version)
+            .put("betaGrantSha256",grantHash).put("betaProofBody",betaRaw).toString()
+        val ts=clock()
+        val nonce=java.util.UUID.randomUUID().toString().replace("-","").take(24)
+        val betaNonce=java.util.UUID.randomUUID().toString()
+        val canonical="POST|/api/pro/status|$install|$ts|$nonce|"+sha(raw.toByteArray(Charsets.UTF_8))
+        val betaCanonical="POST|/api/beta/verify|$betaInstall|$ts|$betaNonce|"+sha(betaRaw.toByteArray(Charsets.UTF_8))
+        val req=Request.Builder().url(entry.url).post(raw.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("Authorization","Bearer $token").header("X-Pro-Token",entitlement.deviceToken)
+            .header("X-Pro-Timestamp",ts.toString()).header("X-Pro-Nonce",nonce)
+            .header("X-Pro-Signature",store.signPopPayload(canonical))
+            .header("X-Beta-Token",beta.deviceToken).header("X-Beta-Timestamp",ts.toString())
+            .header("X-Beta-Nonce",betaNonce).header("X-Beta-Signature",betaStore.signPopPayload(betaCanonical))
+            .header("Accept-Encoding","identity").build()
+        return try{read(req,entry.size,entry.size,canceled,progress)}catch(e:WorkshopException){
+            if(e.code=="beta_access_denied")grantSession.invalidate(token)
             throw e
         }
     }
@@ -299,7 +352,7 @@ internal class WorkshopStableTransport(
             stableV2Prefix->id !in firstBatch&&(id !in WORKSHOP_SECOND_BATCH_RENDERERS||version==2)
             else->false
         }else (pathPrefix==previewPrefix)==(id in WORKSHOP_SECOND_BATCH_RENDERERS)
-        return if(WORKSHOP_ID.matches(id)&&routeAllowed)id to version else null
+        return if(WORKSHOP_ID.matches(id)&&routeAllowed&&!WorkshopThirdBatch.isFourth(id))id to version else null
     }
 
     private fun isApprovedCnbPackageUrl(u:URI):Boolean {

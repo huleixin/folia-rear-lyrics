@@ -4,6 +4,7 @@ import { resolveRearStageConfig, validateRearAppearance } from '@/services/rearS
 import { pickSongVisualizerMode } from '@/utils/randomVisualizerModes';
 import { eligibleWorkshopIds,readRearWorkshopPool,mergeRearWorkshopPool,splitRearWorkshopPool,splitFrontWorkshopPool } from '@/utils/workshopRandomPool';
 import { createRearLyricsTransport } from '@/services/rearLyricsTransport';
+import {FOURTH_BATCH_SCHEMAS} from '../../../shared/workshopThirdBatch.mjs';
 import type { ObsBrowserSourceConfig } from '@/types/obsBrowserSource';
 
 // test/unit/services/rearRandomVisualizer.test.ts
@@ -98,4 +99,18 @@ it('restores rear-only extension pool safely without copying it into the front p
     expect(published.randomVisualizer).toMatchObject({seed:'rear-seed:rear',workshopOnly:true,workshopExtensionIds:[a]});
     expect(front.randomVisualizer).not.toHaveProperty('workshopExtensionIds');
     expect(resolveRearStageConfig(front,{...rear,mode:'follow'})).toBe(front);
+});
+
+
+it('discovers all six new fixed resources without hard-coding a random pool and isolates revoked rear eligibility',()=>{
+ const ids=Object.keys(FOURTH_BATCH_SCHEMAS);
+ const rows=ids.map(id=>({available:true,manifest:{id,targets:['front','rear']},availability:{front:{canUse:true},rear:{canUse:true}}}));
+ expect(ids).toHaveLength(6);
+ expect(readRearWorkshopPool({workshopDefaultAll:true},eligibleWorkshopIds(rows,'rear'))).toEqual(ids);
+ const frontOnly=ids.slice(0,2),rearOnly=ids.slice(2,4);
+ expect(readRearWorkshopPool({workshopExtensionIds:rearOnly},eligibleWorkshopIds(rows,'rear'))).toEqual(rearOnly);
+ rows[2].availability.rear.canUse=false;
+ expect(eligibleWorkshopIds(rows,'front')).toEqual(ids);
+ expect(readRearWorkshopPool({workshopExtensionIds:rearOnly},eligibleWorkshopIds(rows,'rear'))).toEqual([rearOnly[1]]);
+ expect(splitFrontWorkshopPool(['classic',...frontOnly],['classic'],eligibleWorkshopIds(rows,'front'))).toEqual({builtins:['classic'],extensions:frontOnly});
 });

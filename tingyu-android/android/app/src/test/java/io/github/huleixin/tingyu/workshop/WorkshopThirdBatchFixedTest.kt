@@ -11,7 +11,7 @@ import java.util.zip.ZipInputStream
 // Exercise the exact deliverable ZIPs through repository selection, not synthetic pin values.
 class WorkshopThirdBatchFixedTest {
     private val f=WorkshopAbi2Fixtures
-    private val slugs=listOf("cinerama","huayu","wave-light","visualizer-jump","zhaixing","cocteau-dreams")
+    private val slugs=listOf("cinerama","huayu","wave-light","visualizer-jump","zhaixing","cocteau-dreams","letterpress","stellar-stub","sandglint","lizi-665-color-gazette","lizi-663-spring-verse","lizi-664-deep-specimen")
     private data class Pack(val bytes:ByteArray,val files:Map<String,ByteArray>) {
         val manifest=JSONObject(files.getValue("manifest.json").toString(Charsets.UTF_8))
         val id=manifest.getString("id")
@@ -32,7 +32,7 @@ class WorkshopThirdBatchFixedTest {
     private inner class Harness(val packs:List<Pack>) {
         var rights=true
         var current=catalog(1,packs)
-        val repo=WorkshopRepository(WorkshopPolicy(610,"test",f.b64.encode(f.keys.public.encoded),f.b64,{it.startsWith(f.url)},setOf("front","rear")),object:WorkshopTransport {
+        val repo=WorkshopRepository(WorkshopPolicy(618,"test",f.b64.encode(f.keys.public.encoded),f.b64,{it.startsWith(f.url)},setOf("front","rear")),object:WorkshopTransport {
             override fun getCatalog(canceled:()->Boolean)=current
             override fun getPackage(entry:WorkshopEntry,canceled:()->Boolean,progress:(Int)->Unit)=packs.single{it.id==entry.id}.bytes
         },WorkshopAbi2Fixtures.Mem(),f.b64,{rights},{f.now},setOf("front","rear"),
@@ -43,7 +43,7 @@ class WorkshopThirdBatchFixedTest {
     }
     @Test fun exactDeliverablesSelectOnLspAndRespectRevocationAndPro() {
         val packs=slugs.map(::pack);val h=Harness(packs)
-        assertEquals(6,h.repo.fixedBuiltinCandidates().rows.size)
+        assertEquals(12,h.repo.fixedBuiltinCandidates().rows.size)
         for(p in packs){
             assertTrue(FixedBuiltinReviewed.contains(p.id))
             assertEquals(p.bytes.sha256(),FixedBuiltinReviewed.pinFor(p.id,1)?.sha)
@@ -54,7 +54,7 @@ class WorkshopThirdBatchFixedTest {
         }
         assertFalse(FixedBuiltinReviewed.contains("ext:unreviewed.stage"))
         h.rights=false;h.repo.entitlementChanged();assertNull(h.repo.fixedSelectedRear())
-        h.rights=true;h.repo.entitlementChanged();assertEquals(6,h.repo.fixedBuiltinCandidates().rows.size)
+        h.rights=true;h.repo.entitlementChanged();assertEquals(12,h.repo.fixedBuiltinCandidates().rows.size)
         h.current=catalog(2,packs,true);h.repo.refresh()
         assertEquals(0,h.repo.fixedBuiltinCandidates().rows.size);assertNull(h.repo.fixedSelectedRear())
     }

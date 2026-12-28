@@ -1,3 +1,4 @@
+import {routeWorkshopV4,activeV4Release} from './preview-v4.mjs';
 import {verifyUpdateManifest,p1363ToDer} from './updateProtocol.mjs';
 
 import {hash,signed,verified,equal,json} from './security.mjs';
@@ -154,10 +155,10 @@ async function source(req,env,url){const c=await verified(auth(req),env.WORKSHOP
 
 const THEME_MAX=40*1024*1024;
 
-const THEME_MIN=Object.freeze({'1.2.26':588,'1.2.27':590,'1.2.28':595,'1.2.29':601,'1.2.30':602,'1.2.31':603,'1.2.33':610,'1.2.34':612,'1.2.35':613,'1.2.36':614,'1.2.37':615,'1.2.38':616});
+const THEME_MIN=Object.freeze({'1.2.26':588,'1.2.27':590,'1.2.28':595,'1.2.29':601,'1.2.30':602,'1.2.31':603,'1.2.33':610,'1.2.34':612,'1.2.35':613,'1.2.36':614,'1.2.37':615,'1.2.38':616,'1.2.39':618});
 const THEME_131_BUILD='tingyu-theme-1.2.31-f696ae8cb83f-maml';
 
-export function themeVersionFor(build,minimum){if(typeof build!=='string'||build.length>100)return null;const m=/^tingyu-theme-(1\.2\.26|1\.2\.27|1\.2\.28|1\.2\.29|1\.2\.30|1\.2\.31|1\.2\.33|1\.2\.34|1\.2\.35|1\.2\.36|1\.2\.37|1\.2\.38)-[0-9a-f]{12}-maml$/.exec(build);return m&&THEME_MIN[m[1]]===minimum&&(m[1]!=='1.2.29'||build==='tingyu-theme-1.2.29-8ca66410523f-maml')&&(m[1]!=='1.2.30'||build==='tingyu-theme-1.2.30-9dc57dfc6881-maml')&&(m[1]!=='1.2.31'||build===THEME_131_BUILD)&&(m[1]!=='1.2.33'||build==='tingyu-theme-1.2.33-31bd5ac620f6-maml')&&(m[1]!=='1.2.34'||build==='tingyu-theme-1.2.34-97b98439be46-maml')&&(m[1]!=='1.2.35'||build==='tingyu-theme-1.2.35-b7ce731fa811-maml')&&(m[1]!=='1.2.36'||build==='tingyu-theme-1.2.36-ff90de9468c3-maml')&&(m[1]!=='1.2.37'||build==='tingyu-theme-1.2.37-08ea821bdc20-maml')&&(m[1]!=='1.2.38'||build==='tingyu-theme-1.2.38-f809854ecdb3-maml')?m[1]:null;}
+export function themeVersionFor(build,minimum){if(typeof build!=='string'||build.length>100)return null;const m=/^tingyu-theme-(1\.2\.26|1\.2\.27|1\.2\.28|1\.2\.29|1\.2\.30|1\.2\.31|1\.2\.33|1\.2\.34|1\.2\.35|1\.2\.36|1\.2\.37|1\.2\.38|1\.2\.39)-[0-9a-f]{12}-maml$/.exec(build);return m&&THEME_MIN[m[1]]===minimum&&(m[1]!=='1.2.29'||build==='tingyu-theme-1.2.29-8ca66410523f-maml')&&(m[1]!=='1.2.30'||build==='tingyu-theme-1.2.30-9dc57dfc6881-maml')&&(m[1]!=='1.2.31'||build===THEME_131_BUILD)&&(m[1]!=='1.2.33'||build==='tingyu-theme-1.2.33-31bd5ac620f6-maml')&&(m[1]!=='1.2.34'||build==='tingyu-theme-1.2.34-97b98439be46-maml')&&(m[1]!=='1.2.35'||build==='tingyu-theme-1.2.35-b7ce731fa811-maml')&&(m[1]!=='1.2.36'||build==='tingyu-theme-1.2.36-ff90de9468c3-maml')&&(m[1]!=='1.2.37'||build==='tingyu-theme-1.2.37-08ea821bdc20-maml')&&(m[1]!=='1.2.38'||build==='tingyu-theme-1.2.38-f809854ecdb3-maml')&&(m[1]!=='1.2.39'||build==='tingyu-theme-1.2.39-94e30607cd8d-maml')?m[1]:null;}
 
 // The signed native text contract rejects every ASCII C0/DEL control. Keep existing
 
@@ -173,7 +174,7 @@ async function themePutZip(req,env,key,sha,n){const reader=req.body?.getReader()
 
 async function uploadTheme(req,env,source){if(!await equal(auth(req),env.WORKSHOP_ADMIN_SECRET))return fail('forbidden',403);const id=req.headers.get('X-Release-ID'),apk=req.headers.get('X-Apk-SHA256'),theme=req.headers.get('X-Theme-SHA256'),sha=source?req.headers.get('X-Source-SHA256'):theme,n=Number(req.headers.get('Content-Length'));if(!safe(id)||!/^rel-private_beta-/.test(id)||!SHA.test(apk)||!SHA.test(theme)||!SHA.test(sha)||!Number.isSafeInteger(n)||n<(source?22:1024)||n>(source?MAX_SOURCE:THEME_MAX)||req.headers.get('Content-Type')!=='application/zip')return fail('invalid_metadata');const old=await env.WORKSHOP_DB.prepare('SELECT * FROM theme_packages WHERE release_id=? AND apk_sha256=?').bind(id,apk).first();if(source){if(!old||old.theme_sha256!==theme)return fail('theme_missing',409);const prev=await env.WORKSHOP_DB.prepare('SELECT * FROM theme_sources WHERE release_id=? AND apk_sha256=? AND theme_sha256=?').bind(id,apk,theme).first();if(prev&&(prev.source_sha256!==sha||prev.size_bytes!==n))return fail('immutable',409);const key=themeSourceKey(id,apk,theme,sha);if(!await themePutZip(req,env,key,sha,n))return fail('source_integrity');await env.WORKSHOP_DB.prepare('INSERT OR IGNORE INTO theme_sources VALUES(?,?,?,?,?,?)').bind(id,apk,theme,sha,n,key).run();const stored=await env.WORKSHOP_DB.prepare("SELECT * FROM theme_sources WHERE release_id=? AND apk_sha256=? AND theme_sha256=?").bind(id,apk,theme).first();if(!stored||stored.source_sha256!==sha||stored.size_bytes!==n||stored.object_key!==key)return fail("immutable",409);return json({ok:true,size:n,sha256:sha},200,noStore)}const build=req.headers.get('X-Theme-Build-ID'),minimum=Number(req.headers.get('X-Theme-Min-Version-Code'));let changelog;try{changelog=new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(req.headers.get('X-Theme-Changelog-B64')||''),x=>x.charCodeAt(0)))}catch{return fail('invalid_metadata')}const version=themeVersionFor(build,minimum);if(!version||req.headers.get('X-Theme-Version')!==version)return fail('invalid_metadata');changelog=publicThemeNote(changelog,version);if(changelog===null)return fail('invalid_metadata');if(old&&(old.theme_sha256!==theme||old.size_bytes!==n||old.build_id!==build||old.min_version_code!==minimum||publicThemeNote(old.changelog,version)!==changelog))return fail('immutable',409);const key=themeKey(id,apk,theme);if(!await themePutZip(req,env,key,theme,n))return fail('theme_integrity');await env.WORKSHOP_DB.prepare('INSERT OR IGNORE INTO theme_packages VALUES(?,?,?,?,?,?,?,?)').bind(id,apk,theme,n,key,build,minimum,changelog).run();const stored=await env.WORKSHOP_DB.prepare("SELECT * FROM theme_packages WHERE release_id=? AND apk_sha256=?").bind(id,apk).first();if(!stored||stored.theme_sha256!==theme||stored.size_bytes!==n||stored.object_key!==key||stored.build_id!==build||stored.min_version_code!==minimum||publicThemeNote(stored.changelog,version)!==changelog)return fail("immutable",409);return json({ok:true,size:n,sha256:theme},200,noStore)}
 
-async function themeActive(env,c){const st=await env.WORKSHOP_DB.prepare('SELECT * FROM catalogue_state WHERE id=1').first();return st?.enabled===1&&st.release_id===c.releaseId&&st.apk_sha256===c.apkSha256}
+async function themeActive(env,c){if(c.versionCode===618)return activeV4Release(env,c);const st=await env.WORKSHOP_DB.prepare('SELECT * FROM catalogue_state WHERE id=1').first();return st?.enabled===1&&st.release_id===c.releaseId&&st.apk_sha256===c.apkSha256}
 
 async function themePair(env,c){const p=await env.WORKSHOP_DB.prepare('SELECT * FROM theme_packages WHERE release_id=? AND apk_sha256=?').bind(c.releaseId,c.apkSha256).first();if(!p||p.object_key!==themeKey(c.releaseId,c.apkSha256,p.theme_sha256))return null;const version=themeVersionFor(p.build_id,p.min_version_code);if(!version||!Number.isSafeInteger(c.versionCode)||c.versionCode<p.min_version_code)return null;const s=await env.WORKSHOP_DB.prepare('SELECT * FROM theme_sources WHERE release_id=? AND apk_sha256=? AND theme_sha256=?').bind(c.releaseId,c.apkSha256,p.theme_sha256).first();if(!s||s.object_key!==themeSourceKey(c.releaseId,c.apkSha256,p.theme_sha256,s.source_sha256))return null;const [po,so]=await Promise.all([env.WORKSHOP_BUCKET.head(p.object_key),env.WORKSHOP_BUCKET.head(s.object_key)]);return po&&so&&po.size===p.size_bytes&&so.size===s.size_bytes&&checksum(po)===p.theme_sha256&&checksum(so)===s.source_sha256?{p,s,version}:null}
 
@@ -186,6 +187,8 @@ async function themeSource(req,env,url){const c=await verified(auth(req),env.WOR
 
 
 export default {async fetch(req,env){try{if(!boundEnv(env))return fail('service_unconfigured',503);const url=new URL(req.url);if(url.origin!==env.WORKSHOP_ORIGIN)return fail('origin_disallowed',404);const p=url.pathname;
+ const v4=await routeWorkshopV4(req,env,p,{bounded,checksum,envelope,grant,staticPreview});if(v4)return v4;
+
 
  if(p===PREFIX+'/authorize'&&req.method==='POST')return authorize(req,env);
 
@@ -232,6 +235,7 @@ export default {async fetch(req,env){try{if(!boundEnv(env))return fail('service_
  if(p===PREFIX+'/theme/package/1.2.36')return themePackage(req,env,c,'1.2.36');
  if(p===PREFIX+'/theme/package/1.2.37')return themePackage(req,env,c,'1.2.37');
  if(p===PREFIX+'/theme/package/1.2.38')return themePackage(req,env,c,'1.2.38');
+ if(p===PREFIX+'/theme/package/1.2.39')return themePackage(req,env,c,'1.2.39');
 
  if(!await activeFor(env,c))return fail('catalogue_not_active',403);
 

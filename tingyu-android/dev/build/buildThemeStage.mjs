@@ -5,6 +5,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {extractThemeStageRender} from './themeRegistryRender.mjs';
 import {nebbiaStrokesPlugin} from '../nebbia/nebbiaStrokesPlugin.mjs';
+import {THIRD_BATCH_METADATA} from '../../shared/workshopThirdBatch.mjs';
 
 // Standalone, read-only upstream extraction. Vite cache/output and all generated files stay here.
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
@@ -128,7 +129,13 @@ const extraction={name:'tingyu-read-only-extraction',enforce:'pre',
    }
    const workshopIds=['ext:cloudy.huanjing','ext:zilux.pixel-journey','ext:folium.moonfall','ext:wjk.sweet-lyrics','ext:tingyu.hz52','ext:tingyu.iron-time','ext:tingyu.word-tide','ext:tingyu.vinyl'];
    const workshopModules=widget?{}:Object.fromEntries(['SceneShiftStage','PixelJourneyStage','MoonfallStage','SweetLyricsStage','SecondBatchStage','SecondBatchStage','SecondBatchStage','SecondBatchStage'].map((name,i)=>{const chunk=files.find(f=>f.startsWith('assets/'+name+'-')&&f.endsWith('.js'));if(!chunk)throw Error('Workshop compiled renderer absent: '+name);return [workshopIds[i],chunk];}));
-   const workshopLicenses=widget?[]:['scene-shift-AGPL.txt','scene-shift-NOTICE.txt','pixel-journey-AGPL.txt','pixel-journey-NOTICE.txt','moonfall-AGPL.txt','moonfall-NOTICE.txt','sweet-lyrics-MIT.txt','sweet-font-OFL.txt','crypto-js-MIT.txt','hz52-AGPL.txt','hz52-NOTICE.txt','iron-time-MIT.txt','iron-time-NOTICE.txt','word-tide-NOTICE.txt','vinyl-disc-MIT.txt','vinyl-disc-NOTICE.txt'];
+   if(!widget){
+    for(const [id,meta] of Object.entries(THIRD_BATCH_METADATA)){
+      const chunk=files.find(f=>f.startsWith('assets/'+meta.slug+'-')&&f.endsWith('.js'));if(!chunk)throw Error('Reviewed compiled renderer absent: '+meta.slug);
+      workshopIds.push(id);workshopModules[id]=chunk;
+    }
+   }
+   const workshopLicenses=widget?[]:['scene-shift-AGPL.txt','scene-shift-NOTICE.txt','pixel-journey-AGPL.txt','pixel-journey-NOTICE.txt','moonfall-AGPL.txt','moonfall-NOTICE.txt','sweet-lyrics-MIT.txt','sweet-font-OFL.txt','crypto-js-MIT.txt','hz52-AGPL.txt','hz52-NOTICE.txt','iron-time-MIT.txt','iron-time-NOTICE.txt','word-tide-NOTICE.txt','vinyl-disc-MIT.txt','vinyl-disc-NOTICE.txt','word-tide-AGPL.txt',...['cinerama','cocteau-dreams','huayu','visualizer-jump','wave-light','zhaixing'].map(slug=>'third-'+slug+'-LICENSE.txt'),...['letterpress','stellar-stub','sandglint','lizi-665-color-gazette','lizi-663-spring-verse','lizi-664-deep-specimen'].flatMap(slug=>['fourth-'+slug+'-LICENSE.txt','fourth-'+slug+'-NOTICE.txt'])];
    for(const name of workshopLicenses){const relative='public/licenses/workshop/'+name,raw=await fs.readFile(path.join(root,relative));captured.set(relative,{path:relative,sha256:hash(raw),bytes:raw.length});this.emitFile({type:'asset',fileName:'licenses/workshop/'+name,source:raw});}
    this.emitFile({type:'asset',fileName:'stage-capabilities.json',source:JSON.stringify({
     protocolVersion:2,rendererBuildId:buildId+'-js',supportedStages:stageIds,

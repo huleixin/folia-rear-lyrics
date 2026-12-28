@@ -1,7 +1,7 @@
 // Worker-compatible isolated validator; no Node-only APIs.
 import { parseDeclarativeScene } from '../../shared/workshopDeclarativeScene.mjs';
 import { SECOND_BATCH_SCHEMAS, secondBatchSchema } from '../../shared/workshopSecondBatch.mjs';
-import { THIRD_BATCH_SCHEMAS, THIRD_BATCH_MIN_HOST, thirdBatchSchema } from '../../shared/workshopThirdBatch.mjs';
+import { THIRD_BATCH_SCHEMAS, thirdBatchMinHost, thirdBatchSchema } from '../../shared/workshopThirdBatch.mjs';
 
 const bad=(code)=>{throw Object.assign(new Error(code),{code})};
 const HASH=/^[a-f0-9]{64}$/;
@@ -58,7 +58,7 @@ export async function validateStage(raw){
  const sweet=abi2&&m.id===SWEET_ID&&m.license==='MIT';
  const third=Object.hasOwn(THIRD_BATCH_SCHEMAS,m.id);
  const fixed=abi2&&(third?thirdBatchSchema(m.id,m.versionCode):Object.hasOwn(FIXED_SCHEMAS,m.id)?(Object.hasOwn(SECOND_BATCH_SCHEMAS,m.id)?secondBatchSchema(m.id,m.versionCode):FIXED_SCHEMAS[m.id]):null);
- if(third&&(!fixed||m.minAppVersionCode<THIRD_BATCH_MIN_HOST||m.access!=='pro'||m.targets?.length!==2||!m.targets.includes('front')||!m.targets.includes('rear')))bad('third_batch_policy');
+ if(third&&(!fixed||m.minAppVersionCode<thirdBatchMinHost(m.id)||m.access!=='pro'||m.targets?.length!==2||!m.targets.includes('front')||!m.targets.includes('rear')))bad('third_batch_policy');
  if(fixed&&m.license!==fixed.license)bad('manifest_license');
  if(!abi2&&(m.id===SWEET_ID||Object.hasOwn(FIXED_SCHEMAS,m.id)))bad('manifest_reserved_id');
  if((!sweet&&!fixed&&(m.schemaVersion!==1||m.hostApi!==1||m.entryType!=='declarative-v1'))||m.reviewed!==true||m.entryPath!=='stage.json')bad('manifest_capability');

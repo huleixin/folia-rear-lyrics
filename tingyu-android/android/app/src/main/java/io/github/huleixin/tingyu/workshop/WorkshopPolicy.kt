@@ -79,6 +79,7 @@ internal object StrictWorkshopJson {
 }
 
 internal const val WORKSHOP_CATALOG_LIMIT=384*1024
+internal const val WORKSHOP_V4_CATALOG_LIMIT=768*1024
 internal const val WORKSHOP_ZIP_LIMIT=96*1024
 internal const val WORKSHOP_V2_ZIP_LIMIT=1400*1024
 internal const val WORKSHOP_FONT_LIMIT=1258292
@@ -172,7 +173,8 @@ internal interface WorkshopBase64 {fun encode(bytes:ByteArray):String;fun decode
 internal class WorkshopPolicy(
     private val hostVersion:Int, private val channel:String,
     publicKeySpki:String, private val b64:WorkshopBase64, private val approvedUrl:(String)->Boolean,
-    private val supportedTargets:Set<String> = setOf("front")
+    private val supportedTargets:Set<String> = setOf("front"),
+    private val privateV4Catalogue:Boolean=false
 ) {
     private val key:ECPublicKey=(KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(b64.decode(publicKeySpki))) as? ECPublicKey?:throw WorkshopException("trust"))
         .also { val parameters=AlgorithmParameters.getInstance("EC");parameters.init(ECGenParameterSpec("secp256r1"));val p=parameters.getParameterSpec(ECParameterSpec::class.java)
@@ -190,7 +192,7 @@ internal class WorkshopPolicy(
         val targets=root.strings("targets",setOf("front","rear"))
         root.strings("backends",setOf("web"))
         val access=root.text("access",8);demand(access in setOf("free","pro"))
-        if(id in WorkshopThirdBatch.renderers)demand(abi==2&&host==2&&ver==1&&min>=WorkshopThirdBatch.MIN_HOST&&access=="pro"&&targets==setOf("front","rear"),"third_batch_policy")
+        if(id in WorkshopThirdBatch.renderers)demand(abi==2&&host==2&&ver==1&&min>=WorkshopThirdBatch.minHost(id)&&access=="pro"&&targets==setOf("front","rear"),"third_batch_policy")
         if(id in WORKSHOP_SECOND_BATCH_RENDERERS)demand(abi==2&&host==2&&access=="pro"&&((ver==1&&min>=601)||(ver==2&&min>=602))&&targets==setOf("front","rear"),"preview_policy")
         root.text("name",64);root.text("description",300);root.text("author",100);root.text("license",100);root.text("sourceCommit",128);root.text("changelog",1500)
         val source=try{URI(root.text("sourceUrl",512))}catch(_:Exception){throw WorkshopException("schema")}
@@ -259,12 +261,13 @@ internal class WorkshopPolicy(
     }
     fun catalog(envelope:ByteArray, now:Long, requireFresh:Boolean=true):WorkshopCatalog {
         try{
-            val root=StrictWorkshopJson.objectOf(envelope,WORKSHOP_CATALOG_LIMIT)
+            val limit=if(privateV4Catalogue)WORKSHOP_V4_CATALOG_LIMIT else WORKSHOP_CATALOG_LIMIT
+            val root=StrictWorkshopJson.objectOf(envelope,limit)
             root.exact(setOf("payload","signature"))
-            val payload=b64.decode(root.text("payload",WORKSHOP_CATALOG_LIMIT));val signature=b64.decode(root.text("signature",256))
+            val payload=b64.decode(root.text("payload",limit));val signature=b64.decode(root.text("signature",256))
             demand(signature.size in 8..72,"signature")
             demand(Signature.getInstance("SHA256withECDSA").run{initVerify(key);update(payload);verify(signature)},"signature")
-            val c=StrictWorkshopJson.objectOf(payload,256*1024)
+            val c=StrictWorkshopJson.objectOf(payload,if(privateV4Catalogue)512*1024 else 256*1024)
             c.exact(setOf("schemaVersion","sequence","issuedAt","expiresAt","channel","entries","revoked"))
             demand(c.integer("schemaVersion")==1&&c.text("channel")==channel,"channel")
             val seq=c.longInt("sequence");val issued=c.longInt("issuedAt");val expires=c.longInt("expiresAt")

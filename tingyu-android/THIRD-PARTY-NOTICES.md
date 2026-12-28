@@ -85,3 +85,7 @@ App 中播放、展示的在线音乐音频、歌词、专辑封面等内容的�
 | DockGlassOptics.kt | [Kyant0/Backdrop](https://github.com/Kyant0/Backdrop) | Apache-2.0 | 边缘透镜着色器及色散强度 |
 | `android/app/src/main/java/io/github/huleixin/tingyu/chrome/HyperOsIndicatorMotion.kt` | [compose-miuix-ui/miuix](https://github.com/miuix-kotlin-multiplatform/miuix)（`miuix-glass` 的 `GlassNavigationBar` / `GlassNavigationIndicator` / `NavigationDragTarget` / `GlassMotion` / `GlassPress`） | Apache-2.0 | 1.5.329 新增：澎湃底栏选中胶囊的**双边缘弹簧**动效模型（`folmeSpring` 阻尼/响应换算、前缘 0.7/0.4s、后缘 0.75/0.5s、拖动跟随 1.0/0.15s、按压缩放与填充加深、内容透明度 0.6/150ms）逐值移植。**未引入 MIUIX 依赖**，仅复刻动效参数与几何计算；上游文件头 `Copyright 2026, compose-miuix-ui contributors` / `SPDX-License-Identifier: Apache-2.0` 已在移植文件内保留。 |
 | 同上 `HyperOsIndicatorMotion.kt` | [ColdP/AuraPlayer](https://github.com/ColdP/AuraPlayer) 1.0.2 新增的「HyperOS 底部导航栏」（`ui/navigation/HyperOsGlassNavigation.kt`） | AGPL-3.0-or-later | 该导航栏本身调用 MIUIX `GlassNavigationBar`；听屿按其接入方式选定要复刻的动效子集，不引入其材质配方（HDR 高光 / SoftGlass 等）。 |
+
+## Workshop fourth batch (2.0.59 private beta)
+
+Letterpress: fixed AGPL-3.0 source adaptation. Stellar Stub: AGPL-3.0 generic program adaptation with independent neutral scenes. Sandglint and three LIZI-inspired stages: independent Tingyu implementations, no restricted original code, shaders or visual assets. Per-stage license and changes: public/licenses/workshop/fourth-*-NOTICE.txt; corresponding preferred source is in the fixed renderer directory and third_party/workshop-third-batch/.

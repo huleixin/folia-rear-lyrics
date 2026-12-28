@@ -81,12 +81,33 @@ internal class WorkshopStore internal constructor(
     private val capabilityUpdates=java.util.concurrent.atomic.AtomicInteger(0)
     private val app=context.applicationContext
     private val rearPrefs=context.applicationContext.getSharedPreferences("rear_lyrics",Context.MODE_PRIVATE)
+    // Refresh the local beta identity only on credential changes/startup; cached view
+    // queries and LSP rendering never decrypt Keystore data on the frame path.
+    private val betaPrefs=app.getSharedPreferences(io.github.huleixin.tingyu.update.BetaAuthStore.PREFS_NAME,Context.MODE_PRIVATE)
+    @Volatile private var betaExpiryMs:Long?=null
+    private var betaExpiryJob:Job?=null
+    private val betaListener=SharedPreferences.OnSharedPreferenceChangeListener{_,key->
+        if(key in setOf("beta_device_id","beta_device_token_enc","beta_expires_at")){
+            betaExpiryMs=null
+            scope.launch{refreshLocalBetaGate();requestCapabilityRefresh()}
+        }
+    }
+    private fun refreshLocalBetaGate(){
+        val snapshot=runCatching{io.github.huleixin.tingyu.update.BetaAuthStore(app).loadAuthorization()}.getOrNull()
+        betaExpiryMs=snapshot?.takeIf{it.isCurrentlyValid()}?.expiresAtMs
+        betaExpiryJob?.cancel()
+        betaExpiryMs?.takeIf{it>0}?.let{end->betaExpiryJob=scope.launch{
+            delay((end-System.currentTimeMillis()).coerceAtLeast(1));betaExpiryMs=null;requestCapabilityRefresh()
+        }}
+    }
     private fun rearMode()=rearPrefs.getString("backend","shizuku") ?: "unknown"
     private fun appOwnedRear()=rearMode()=="shizuku"
     private fun themeRear()=rearMode()=="theme"&&ThemeWorkshopProjection.supported(app)
     private fun lspRear()=rearMode()=="lsp"&&RearFixedBuiltinMode.eligible(app)
     private fun rearAllowed()=appOwnedRear()||themeRear()||lspRear()
-    private fun entryAllowed(target:String,id:String)=target!="rear"||appOwnedRear()||(themeRear()&&ThemeWorkshopProjection.supportedId(app,id))||(lspRear()&&FixedBuiltinReviewed.contains(id))
+    private fun entryAllowed(target:String,id:String)=
+        betaEntryAllowed(id)&&
+        (target!="rear"||appOwnedRear()||(themeRear()&&ThemeWorkshopProjection.supportedId(app,id))||(lspRear()&&FixedBuiltinReviewed.contains(id)))
     private fun entryVersionAllowed(target:String,id:String,version:Int,hash:String):Boolean{
         if(target=="rear"&&rearMode()=="theme")return ThemeWorkshopProjection.supportedVersion(app,id,version)
         if(target!="rear"||rearMode()!="lsp")return true
@@ -151,10 +172,12 @@ internal class WorkshopStore internal constructor(
     }
     init{
         rearPrefs.registerOnSharedPreferenceChangeListener(rearCapabilityListener)
+        betaPrefs.registerOnSharedPreferenceChangeListener(betaListener)
         RearHostUpdates.observe(hostListener)
         scope.launch{
             // Hydrate Keystore-backed offline Pro snapshot before reading saved selections so cold background start stays accurate.
             if(subscribeEntitlement&&ProAuthManager.entitlementState.value.accountId.isBlank()) runCatching{ProAuthManager(app).getEntitlementSnapshot()}
+            refreshLocalBetaGate()
             repository.initialize()
             initialized.complete(Unit)
             // The first publication may precede native host/selection readiness; notify after the
@@ -212,13 +235,15 @@ internal class WorkshopStore internal constructor(
     suspend fun advance(target:String):Boolean=withContext(Dispatchers.IO){runCatching{repository.advance(target)}.getOrDefault(false)}
     suspend fun activeStage(target:String):JSONObject?=withContext(Dispatchers.IO){if(target=="rear"&&rearMode()=="lsp")repository.activeFixedDefaultRear() else repository.activeStage(target)}
     /** Immutable verified cache only; no I/O or repository lock in the song director. */
-    internal fun cachedDirectorStage(target:String):JSONObject?=repository.cachedStage(target)
+    internal fun cachedDirectorStage(target:String):JSONObject?=repository.cachedStage(target)?.takeIf{betaEntryAllowed(it.optJSONObject("manifest")?.optString("id").orEmpty())}
     internal fun fixedGeneration()=repository.fixedBuiltinGeneration()
-    internal fun fixedCandidates()=repository.fixedBuiltinCandidates()
-    internal fun fixedCandidate(id:String,version:Int,sha:String,generation:Long)=repository.fixedBuiltinCandidate(id,version,sha,generation)
-    internal fun lspFixedSelected()=if(lspRear())repository.fixedSelectedRear()else null
-    internal fun lspFixedDescriptor()=if(lspRear())repository.cachedStage("rear")else null
-    fun close(){rearPrefs.unregisterOnSharedPreferenceChangeListener(rearCapabilityListener);RearHostUpdates.unobserve(hostListener);scope.cancel()}
+    internal fun fixedCandidates()=repository.fixedBuiltinCandidates().let{it.copy(rows=it.rows.filter{c->betaEntryAllowed(c.id)})}
+    internal fun fixedCandidate(id:String,version:Int,sha:String,generation:Long)=if(betaEntryAllowed(id))repository.fixedBuiltinCandidate(id,version,sha,generation)else null
+    private fun betaEntryAllowed(id:String)=!WorkshopThirdBatch.isFourth(id)||!subscribeEntitlement||
+        (WorkshopOnlineBootstrap.catalogueNamespace(app)=="private_beta-v4"&&betaExpiryMs?.let{it==0L||it>System.currentTimeMillis()}==true)
+    internal fun lspFixedSelected()=if(lspRear())repository.fixedSelectedRear()?.takeIf{betaEntryAllowed(it.candidate.id)}else null
+    internal fun lspFixedDescriptor()=if(lspRear())repository.cachedStage("rear")?.takeIf{betaEntryAllowed(it.optJSONObject("manifest")?.optString("id").orEmpty())}else null
+    fun close(){rearPrefs.unregisterOnSharedPreferenceChangeListener(rearCapabilityListener);RearHostUpdates.unobserve(hostListener);betaPrefs.unregisterOnSharedPreferenceChangeListener(betaListener);scope.cancel()}
     suspend fun activeFont(target:String,id:String,versionCode:Int,sha256:String):JSONObject?=withContext(Dispatchers.IO){
         if(target=="rear"&&rearMode()=="lsp"&&repository.fixedSelectedRear()==null)null else repository.cachedFont(target,id,versionCode,sha256)?.let{JSONObject().put("ok",true).put("mime","font/woff2").put("size",it.size).put("sha256",sha256).put("base64",AndroidWorkshopBase64.encode(it))}
     }
@@ -226,7 +251,7 @@ internal class WorkshopStore internal constructor(
         @Volatile private var instance:WorkshopStore?=null
         @Volatile private var instanceChannel:String?=null
         fun get(context:Context):WorkshopStore {
-            val channel=WorkshopOnlineBootstrap.activeChannel(context)
+            val channel=WorkshopOnlineBootstrap.catalogueNamespace(context)
             val existing=instance
             if(existing!=null&&instanceChannel==channel)return existing
             return synchronized(this){
@@ -243,24 +268,24 @@ internal class WorkshopStore internal constructor(
         /** Native demand is sufficient to start verification; the foreground Activity is not required. */
         @JvmStatic fun prepareRear(context:Context){
             val app=context.applicationContext
-            if((instance!=null&&instanceChannel==WorkshopOnlineBootstrap.activeChannel(app))||!app.getSharedPreferences("rear_lyrics",Context.MODE_PRIVATE).getBoolean("auto_enabled",false))return
+            if((instance!=null&&instanceChannel==WorkshopOnlineBootstrap.catalogueNamespace(app))||!app.getSharedPreferences("rear_lyrics",Context.MODE_PRIVATE).getBoolean("auto_enabled",false))return
             if(!rearStartupPending.compareAndSet(false,true))return
             rearStartupScope.launch{try{get(app)}finally{rearStartupPending.set(false)}}
         }
         /** App-owned RearLyricsWebClient only. Not a public/shared provider or transferable capability.
          * Access is dynamically restricted to Shizuku mode and current verified selection. Async init
          * fails closed (null) until registry has published a validated cache; no per-request disk work. */
-        @JvmStatic fun appRearDescriptor(context:Context):JSONObject?=get(context).let{if(it.appOwnedRear())it.repository.cachedStage("rear")else null}
+        @JvmStatic fun appRearDescriptor(context:Context):JSONObject?=get(context).let{if(it.appOwnedRear())it.repository.cachedStage("rear")?.takeIf{d->it.betaEntryAllowed(d.optJSONObject("manifest")?.optString("id").orEmpty())}else null}
         @JvmStatic fun appRearFont(context:Context,id:String,versionCode:Int,sha256:String):ByteArray?=get(context).let{
             if(it.appOwnedRear())it.repository.cachedFont("rear",id,versionCode,sha256)else null
         }
         @JvmStatic fun themeCapabilityChanged(context:Context){get(context).requestCapabilityRefresh()}
         /** Pending is display readiness only. Never grants resource access or exposes saved IDs. */
         private fun rearBootInstance(context:Context):WorkshopStore? =
-            instance?.takeIf{instanceChannel==WorkshopOnlineBootstrap.activeChannel(context)}
+            instance?.takeIf{instanceChannel==WorkshopOnlineBootstrap.catalogueNamespace(context)}
         @JvmStatic fun rearRestorePending(context:Context):Boolean = rearBootInstance(context)?.rearRestorePending() ?: run{prepareRear(context);true}
         @JvmStatic fun rearStoredIntentOrUnknown(context:Context):Boolean = rearBootInstance(context)?.rearStoredIntentOrUnknown() ?: run{prepareRear(context);true}
-        @JvmStatic fun themeRearDescriptor(context:Context):JSONObject?=get(context).let{if(it.themeRear())it.repository.cachedStage("rear") else null}
+        @JvmStatic fun themeRearDescriptor(context:Context):JSONObject?=get(context).let{if(it.themeRear())it.repository.cachedStage("rear")?.takeIf{d->it.betaEntryAllowed(d.optJSONObject("manifest")?.optString("id").orEmpty())} else null}
         @JvmStatic fun themeRearFontPacket(context:Context,id:String,versionCode:Int,sha256:String,chunk:Int):JSONObject?=get(context).let{if(it.themeRear())it.repository.cachedFontPacket("rear",id,versionCode,sha256,chunk)else null}
         @JvmStatic fun appEditorFont(context:Context,target:String,id:String,versionCode:Int,sha256:String):ByteArray?=
             if(target !in setOf("front","rear"))null else get(context).let{if(target=="rear"&&it.rearMode()=="lsp"&&it.repository.fixedSelectedRear()==null)null else it.repository.cachedFont(target,id,versionCode,sha256)}

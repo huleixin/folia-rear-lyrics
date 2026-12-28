@@ -2,7 +2,7 @@ import { json, signed, verified, identity, limitedJson } from './security.mjs';
 import { authenticateProDevice, readUnifiedProGrant } from './proCards.mjs';
 import { validateStage, sha, MAX_ZIP, ID } from './stage-workshop-format.mjs';
 import { appendAuditLog } from './releases.mjs';
-import { THIRD_BATCH_SCHEMAS,THIRD_BATCH_MIN_HOST,thirdBatchSchema } from '../../shared/workshopThirdBatch.mjs';
+import { THIRD_BATCH_SCHEMAS,thirdBatchMinHost,thirdBatchSchema,fourthBatchId } from '../../shared/workshopThirdBatch.mjs';
 import { allowedPublicOrigin, validateStaticWebp, signCatalogEnvelope, readBoundedBytes, stableObjectKey, stageWorkshopStableConfigured } from './stage-workshop-stable.mjs';
 
 // Separate production inventory; neither legacy stable nor either private-preview catalogue is mutated.
@@ -25,9 +25,9 @@ const second=id=>Object.hasOwn(STABLE_V2_APPROVED,id);
 const RESERVED=new Set([...ids,'ext:cloudy.huanjing','ext:folium.moonfall','ext:wjk.sweet-lyrics','ext:zilux.pixel-journey']);
 const extensionId=id=>typeof id==='string'&&ID.test(id)&&!RESERVED.has(id);
 const extensionKey=(id,v,digest)=>`stage-workshop/stable/v2/scenes/${id}/${v}/${digest}.zip`;
-const admittedExtension=m=>Object.hasOwn(THIRD_BATCH_SCHEMAS,m.id)
- ?m.schemaVersion===2&&m.hostApi===2&&m.entryType==='declarative-v2'&&m.minAppVersionCode>=THIRD_BATCH_MIN_HOST&&!!thirdBatchSchema(m.id,m.versionCode)
- :m.schemaVersion===1&&m.hostApi===1&&m.entryType==='declarative-v1'&&m.minAppVersionCode>=608;
+const admittedExtension=m=>!fourthBatchId(m.id)&&(Object.hasOwn(THIRD_BATCH_SCHEMAS,m.id)
+ ?m.schemaVersion===2&&m.hostApi===2&&m.entryType==='declarative-v2'&&m.minAppVersionCode>=thirdBatchMinHost(m.id)&&!!thirdBatchSchema(m.id,m.versionCode)
+ :m.schemaVersion===1&&m.hostApi===1&&m.entryType==='declarative-v1'&&m.minAppVersionCode>=608);
 const keyFor=(id,digest)=>`stage-workshop/stable/v2/${id}/2/${digest}.zip`;
 const sourceKey=(id,digest)=>`stage-workshop/mobile-preview-v1/${id}/2/${digest}.zip`;
 const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));

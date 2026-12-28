@@ -136,6 +136,8 @@ class WorkshopOptionBEntitlementMatrixTest {
             for(channel in listOf("stable","private_beta","testing","stable")){
                 store.setPreferredChannel(channel)
                 assertEquals("stable",WorkshopOnlineBootstrap.activeChannel(context))
+                val expectedNamespace=if(!io.github.huleixin.tingyu.BuildConfig.DEBUG&&context.packageName==io.github.huleixin.tingyu.update.UpdateTrustAnchors.APP_ID&&io.github.huleixin.tingyu.BuildConfig.VERSION_CODE==618&&channel=="private_beta")"private_beta-v4" else "stable"
+                assertEquals(expectedNamespace,WorkshopOnlineBootstrap.catalogueNamespace(context))
             }
         } finally {store.setPreferredChannel(old)}
     }
