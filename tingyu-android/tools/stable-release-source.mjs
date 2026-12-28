@@ -3,6 +3,7 @@ import { createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdi
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { stableSourceLocation, stableSourceMatchesApk, stableSourceIsListed } from '../shared/stableReleaseSource.mjs';
+import { verifyPublicAssetRanges } from './verifiedPublicDownload.mjs';
 
 export async function checksumFile(file) {
     const hash = createHash('sha256');
@@ -132,6 +133,10 @@ export async function checkPublicStableSource(source, apk, fetcher = fetch) {
     const apiResponse = await fetcher(releaseApi, { cache: 'no-store', signal: AbortSignal.timeout(25_000) });
     if (!apiResponse.ok || !stableSourceIsListed(await apiResponse.json(), source)) {
         throw new Error('GitHub Release 尚未公开列出与该 APK 匹配的源码归档和 SHA-256');
+    }
+    if (process.env.TINGYU_PUBLIC_DOWNLOAD_RANGES === '1' && fetcher === fetch) {
+        await verifyPublicAssetRanges(archiveUrl, source.archiveSizeBytes, source.archiveSha256);
+        return archiveUrl;
     }
     const response = await fetcher(archiveUrl, { cache: 'no-store', signal: AbortSignal.timeout(180_000) });
     if (!response.ok || !response.body) throw new Error('对应源码归档无法匿名下载');

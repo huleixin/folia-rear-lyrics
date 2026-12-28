@@ -25,6 +25,7 @@ import { pipeline } from 'node:stream/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildStableFromSource, readStableBuildReceipt, checkPublicStableSource } from './stable-release-source.mjs';
+import { verifyPublicAssetRanges } from './verifiedPublicDownload.mjs';
 import { stableSourceLocation } from '../shared/stableReleaseSource.mjs';
 import {
     TINGYU_APP_ID,
@@ -255,6 +256,10 @@ function runCnbJson(args) {
 }
 
 async function fullDownloadAndVerifyUrl(url, expectedSha256, expectedSizeBytes) {
+    const parsed = new URL(url);
+    if (process.env.TINGYU_PUBLIC_DOWNLOAD_RANGES === '1' && parsed.hostname === 'github.com' && parsed.pathname.startsWith('/huleixin/folia-rear-lyrics/releases/download/') && !parsed.search) {
+        return await verifyPublicAssetRanges(url, expectedSizeBytes, expectedSha256);
+    }
     mkdirSync(WORK_DIR, { recursive: true });
     const tmpFile = path.join(WORK_DIR, `verify-${Date.now()}.apk.tmp`);
     const started = Date.now();
