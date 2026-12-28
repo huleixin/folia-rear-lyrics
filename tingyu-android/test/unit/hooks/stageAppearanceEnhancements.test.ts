@@ -7,7 +7,8 @@ import {captureSemanticSettings} from '@/services/nativeSettingsSemantic';
 import {StageAppearanceTools, StageModePicker, useStageProAppearance} from '@/components/visualizer/StageAppearanceEnhancements';
 
 const mocks = vi.hoisted(()=>({
-    document: null as any, rearPatch:vi.fn(), rearProfile: {visual:{randomVisualizer:undefined}},
+    document: null as any, rearPatch:vi.fn(), rearProfile: {visual:{randomVisualizer:undefined}} as any,
+    workshop:{supportedTargets:['front','rear'],installed:[]} as any, clearWorkshop:vi.fn(),
     frontToggle:vi.fn(), frontPool:vi.fn(), runtimeAction:vi.fn(), openStagePro:vi.fn(), openEntitlements:vi.fn(),
     legacy:vi.fn(), frontRandom:false, packAction:vi.fn(), packState:vi.fn(),
 }));
@@ -20,6 +21,7 @@ vi.mock('@/stores/useVisualizerSettingsStore',()=>({useVisualizerSettingsStore:O
     (selector:any)=>selector({randomVisualizerModePerSong:mocks.frontRandom,randomVisualizerModes:['classic','hanabi']}),
     {getState:()=>({handleToggleRandomVisualizerModePerSong:mocks.frontToggle,handleSetRandomVisualizerModes:mocks.frontPool})}
 )}));
+vi.mock('@/services/stageWorkshopBridge',()=>({useWorkshopSnapshot:()=>mocks.workshop,clearWorkshopStage:mocks.clearWorkshop}));
 vi.mock('@/services/nativeChrome',()=>({PREHIDE_COMPOSE_CHROME:true,chromeNative:{openStagePro:mocks.openStagePro,openEntitlementsSettings:mocks.openEntitlements}}));
 vi.mock('@/services/stageProRuntimeBridge',()=>({runStageProEditorAction:mocks.runtimeAction,stageProRuntime:{runtimeAction:mocks.runtimeAction},useStageProRuntimeDocument:Object.assign(
     (selector:any)=>selector({document:mocks.document}),{getState:()=>({document:mocks.document})}
@@ -31,7 +33,8 @@ describe('Stage controls in the original appearance editor',()=>{
     let root: Root;
     beforeEach(()=>{
         (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
-        mocks.document=null; mocks.frontRandom=false;
+        mocks.document=null; mocks.frontRandom=false;mocks.rearProfile={visual:{randomVisualizer:undefined}};
+        mocks.workshop={supportedTargets:['front','rear'],installed:[]};mocks.clearWorkshop.mockReset();mocks.clearWorkshop.mockResolvedValue(undefined);
         for(const fn of [mocks.rearPatch,mocks.frontToggle,mocks.frontPool,mocks.runtimeAction,mocks.openStagePro,mocks.openEntitlements,mocks.legacy,mocks.packAction,mocks.packState])fn.mockReset();
         mocks.runtimeAction.mockResolvedValue({revision:1});
         mocks.openStagePro.mockResolvedValue({opened:true});mocks.openEntitlements.mockResolvedValue({opened:true});
@@ -151,6 +154,33 @@ describe('Stage controls in the original appearance editor',()=>{
         await tap('随机');
         expect(mocks.rearPatch).toHaveBeenCalledWith({randomVisualizer:expect.objectContaining({enabled:true,initialSongKey:'song-A'})});
         expect(mocks.frontToggle).not.toHaveBeenCalled();
+    });
+    it('actually saves native rear random choices independently, including an extension-only inverse and temporary fallback',async()=>{
+        const ext='ext:tingyu.cinerama',future='ext:local.future',frontOnly='ext:local.phone',unavailable='ext:local.invalid';
+        const entry=(id:string,front:boolean,rear:boolean)=>({available:front||rear,manifest:{id,name:id,targets:['front','rear']},availability:{front:{canUse:front},rear:{canUse:rear}}});
+        mocks.workshop.installed=[entry(ext,true,true),entry(future,false,true),entry(frontOnly,true,false),entry(unavailable,false,false)];
+        mocks.rearProfile.visual.randomVisualizer={enabled:true,modes:['classic','hanabi'],seed:'rear-own',initialSongKey:'song-A'};
+        await setup(true);
+        const select=()=>{const capture=captureSemanticSettings(host,'rear-appearance','Rear');return {capture,row:capture.document.flow.nodes.find(c=>c.kind==='multiSelect'&&c.title==='参与随机的舞台')!};};
+        const first=select();
+        expect(first.row.options?.map(o=>o.value)).toEqual(['classic','hanabi',ext,future]);
+        expect(JSON.parse(first.row.value!)).toEqual(['classic','hanabi']);
+        // Invert the existing builtin-only list. No permanent builtin is added to the visible pool.
+        await act(async()=>first.capture.actions['act:'+first.row.id]({text:JSON.stringify([ext,future]),value:0}));
+        const saved=mocks.rearPatch.mock.lastCall![0].randomVisualizer;
+        expect(saved).toMatchObject({enabled:true,modes:['classic','hanabi'],workshopExtensionIds:[ext,future],workshopOnly:true});
+        expect(mocks.frontPool).not.toHaveBeenCalled();
+        mocks.rearProfile.visual.randomVisualizer=saved;await setup(true);
+        expect(JSON.parse(select().row.value!)).toEqual([ext,future]);
+        mocks.workshop.installed=[];await setup(true);
+        expect(JSON.parse(select().row.value!)).toEqual([]);
+        expect(host.textContent).toContain('原勾选已保留');
+        mocks.workshop.installed=[entry(ext,true,true),entry(future,false,true)];await setup(true);
+        expect(JSON.parse(select().row.value!)).toEqual([ext,future]);
+        const restored=select();
+        await act(async()=>restored.capture.actions['act:'+restored.row.id]({text:JSON.stringify(['classic','hanabi',ext,future]),value:0}));
+        expect(mocks.rearPatch.mock.lastCall![0].randomVisualizer).toMatchObject({workshopDefaultAll:true,workshopOnly:false,workshopExtensionIds:[]});
+        expect(mocks.frontPool).not.toHaveBeenCalled();
     });
     it('offers 841 byte download in place and waits for the explicit click',async()=>{
         mocks.document={entitled:true,installed:false};

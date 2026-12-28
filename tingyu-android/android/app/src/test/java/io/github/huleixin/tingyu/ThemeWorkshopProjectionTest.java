@@ -3,6 +3,13 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 import org.json.JSONObject;
 public class ThemeWorkshopProjectionTest {
+ @Test public void exact138TripletRejectsMixedProfiles(){
+  assertTrue(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_138,ThemeWorkshopProjection.HTML_138,ThemeWorkshopProjection.JS_138,2,1));
+  assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_138,ThemeWorkshopProjection.HTML_137,ThemeWorkshopProjection.JS_138,2,1));
+  assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_138,ThemeWorkshopProjection.HTML_138,ThemeWorkshopProjection.JS_137,2,1));
+  assertEquals(ThemeWorkshopProjection.MAML_138,ThemeWorkshopProjection.nativeProfile(ThemeWorkshopProjection.MAML_138,2));
+  assertNull(ThemeWorkshopProjection.nativeProfile("tingyu-theme-1.2.38-000000000000-maml",2));
+ }
  @Test public void exact137TripletRejectsMixedProfiles(){
   assertTrue(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_137,ThemeWorkshopProjection.HTML_137,ThemeWorkshopProjection.JS_137,2,1));
   assertFalse(ThemeWorkshopProjection.exactReceipt(ThemeWorkshopProjection.MAML_137,ThemeWorkshopProjection.HTML_136,ThemeWorkshopProjection.JS_137,2,1));

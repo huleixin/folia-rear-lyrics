@@ -3,6 +3,8 @@ package io.github.huleixin.tingyu;
 import android.content.Context;
 import android.content.SharedPreferences;
 import org.json.JSONObject;
+import org.json.JSONArray;
+import java.util.LinkedHashSet;
 import java.util.Arrays;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
@@ -23,7 +25,7 @@ final class RearColdVisualConfig {
         IO.execute(()->{
             try {
                 String raw=app.getSharedPreferences(FILE,Context.MODE_PRIVATE).getString(KEY,null);
-                if(raw!=null&&raw.length()<=4096)savedAppearance=appearance(new JSONObject(raw)).toString();
+                if(raw!=null&&raw.length()<=12*1024)savedAppearance=appearance(new JSONObject(raw)).toString();
             }catch(Exception ignored){savedAppearance=null;}
             finally{loaded=true;RearHostUpdates.changed();}
         });
@@ -46,6 +48,56 @@ final class RearColdVisualConfig {
                 if(app.getSharedPreferences(FILE,Context.MODE_PRIVATE).edit().putString(KEY,clean).commit())savedAppearance=clean;
             }catch(Exception ignored){}
         });
+    }
+    // Persist only the user-selected, bounded random preference, never its last-song
+    // receipt/initialSongKey, owner, selection generation, descriptor or entitlement.
+    private static final java.util.Set<String> BUILTINS=new LinkedHashSet<>(Arrays.asList(
+        "classic","cadenza","partita","fume","claddagh","cappella","tilt","diorama","monet","pendolo",
+        "sonnet","tempera","lumiere","hanabi","nebbia","machi","metaphor","tune","still"));
+    static JSONObject randomPreference(JSONObject raw)throws Exception{
+        if(raw==null||!Boolean.TRUE.equals(raw.opt("enabled")))return null;
+        JSONArray modes=raw.optJSONArray("modes");
+        LinkedHashSet<String> valid=new LinkedHashSet<>();
+        if(modes!=null)for(int i=0;i<Math.min(64,modes.length());i++){
+            String m=modes.optString(i);if(BUILTINS.contains(m))valid.add(m);
+        }
+        if(valid.isEmpty())return null;
+        String seed=raw.optString("seed");
+        if(!seed.matches("[A-Za-z0-9_.:-]{1,160}"))seed="rear-cold:rear";
+        JSONObject clean=new JSONObject().put("enabled",true).put("modes",new JSONArray(valid)).put("seed",seed);
+        if(Boolean.TRUE.equals(raw.opt("workshopDefaultAll")))clean.put("workshopDefaultAll",true);
+        JSONArray extension=raw.optJSONArray("workshopExtensionIds");
+        if(extension!=null){
+            LinkedHashSet<String> ids=new LinkedHashSet<>();
+            for(int i=0;i<Math.min(64,extension.length());i++){
+                String id=extension.optString(i);
+                if(id.length()<=96&&id.matches("ext:[a-z][a-z0-9]*(?:[.][a-z][a-z0-9-]*){1,5}"))ids.add(id);
+            }
+            clean.put("workshopExtensionIds",new JSONArray(ids));
+        }
+        if(Boolean.TRUE.equals(raw.opt("workshopOnly")))clean.put("workshopOnly",true);
+        return clean;
+    }
+    /** Explicit editor updates also persist while the rear renderer is asleep/disabled.
+     * Merge on the existing serialized IO queue; do not create a live playback receipt. */
+    static java.util.concurrent.CompletableFuture<Boolean> rememberRandomPreference(Context context,JSONObject policy,String visualizerMode){
+        java.util.concurrent.CompletableFuture<Boolean> done=new java.util.concurrent.CompletableFuture<>();
+        prepare(context);
+        final JSONObject clean;
+        try{clean=randomPreference(policy);}catch(Exception rejected){done.complete(false);return done;}
+        IO.execute(()->{
+            try{
+                JSONObject next=savedAppearance==null?appearance(new JSONObject()):new JSONObject(savedAppearance);
+                if(BUILTINS.contains(visualizerMode))next.put("visualizerMode",visualizerMode);
+                if(clean==null)next.remove("randomVisualizer");else next.put("randomVisualizer",clean);
+                String wire=appearance(next).toString();
+                if(wire.equals(savedAppearance)){done.complete(true);return;}
+                boolean saved=app.getSharedPreferences(FILE,Context.MODE_PRIVATE).edit().putString(KEY,wire).commit();
+                if(saved){savedAppearance=wire;RearHostUpdates.changed();}
+                done.complete(saved);
+            }catch(Exception ignored){done.complete(false);}
+        });
+        return done;
     }
     private static void flag(JSONObject from,JSONObject to,String key,boolean fallback)throws Exception{
         Object value=from.opt(key);to.put(key,value instanceof Boolean?value:fallback);
@@ -87,6 +139,8 @@ final class RearColdVisualConfig {
         if(bg==null)bg=new JSONObject();
         JSONObject cleanBg=new JSONObject().put("mode","latent");flag(bg,cleanBg,"transparent",false);
         out.put("background",cleanBg);
+        JSONObject random=randomPreference(raw.optJSONObject("randomVisualizer"));
+        if(random!=null)out.put("randomVisualizer",random);
         return out;
     }
     static boolean realOwner(JSONObject track,boolean standby){

@@ -12,7 +12,7 @@ public final class RearLyricsState {
     private static String styleStamp = "";
     private static JSONObject styledConfig, styledSource;
     private static boolean manualQuality;
-    private static String fixedModeStamp;
+    private static String fixedModeStamp, appRandomStamp;
     private static volatile boolean fixedMainPlayback;
     private static String coldOwnerStamp;
     private static final RearFixedConfigProjection.FirstConfigGate lspFirstConfig=new RearFixedConfigProjection.FirstConfigGate();
@@ -58,11 +58,12 @@ public final class RearLyricsState {
         return snapshotInternal(knownRevision, workshopRearStage, true, appRandomBuiltin, true, workshopRearPending);
     }
     static synchronized JSONObject appOwnedRandomInput() {
-        if(config==null || !"main".equals(config.optString("activePlaybackContext"))) return null;
-        JSONObject policy=config.optJSONObject("randomVisualizer");
+        JSONObject source=config!=null?config:RearColdVisualConfig.candidate(RearNativeTrack.snapshot(),null);
+        if(source==null || !"main".equals(source.optString("activePlaybackContext"))) return null;
+        JSONObject policy=source.optJSONObject("randomVisualizer");
         if(policy==null||!policy.optBoolean("enabled"))return null;
         try {return new JSONObject().put("policy",new JSONObject(policy.toString()))
-            .put("current",config.optString("visualizerMode","classic"));}
+            .put("current",source.optString("visualizerMode","classic"));}
         catch(Exception ignored){return null;}
     }
     private static String snapshotInternal(int knownRevision, JSONObject workshopRearStage, boolean appOwned, String appRandomBuiltin) {
@@ -108,16 +109,20 @@ public final class RearLyricsState {
             }
             String nextColdStamp=effective==cold&&cold!=null?track.optString("outputSessionId")+":"+track.optString("epoch")+":"+track.optString("title")+":"+track.optString("artist"):null;
             if(!java.util.Objects.equals(coldOwnerStamp,nextColdStamp)){coldOwnerStamp=nextColdStamp;revision++;}
-            if(fixedMode==null&&lspBuiltin==null&&config!=null&&config.optJSONObject("randomVisualizer")!=null){
-                JSONObject policy = config.optJSONObject("randomVisualizer");
-                String song = !"stage".equals(config.optString("activePlaybackContext")) && !track.optString("songKey").isEmpty()
-                    ? track.optString("songKey") : config.optString("playbackSongKey");
-                String mode = RearRandomVisualizer.select(policy, song, config.optString("visualizerMode"));
+            if(appOwned){
+                String randomStamp=RearFixedConfigProjection.fixedStamp(appRandomBuiltin,track);
+                if(!java.util.Objects.equals(appRandomStamp,randomStamp)){appRandomStamp=randomStamp;revision++;}
+            }
+            if(fixedMode==null&&lspBuiltin==null&&effective!=null&&effective.optJSONObject("randomVisualizer")!=null){
+                JSONObject policy = effective.optJSONObject("randomVisualizer");
+                String song = !"stage".equals(effective.optString("activePlaybackContext")) && !track.optString("songKey").isEmpty()
+                    ? track.optString("songKey") : effective.optString("playbackSongKey");
+                String mode = RearRandomVisualizer.select(policy, song, effective.optString("visualizerMode"));
                 String stamp = policy.toString() + ":" + song + ":" + mode;
-                if (!stamp.equals(styleStamp) || styledSource != config) {
+                if (!stamp.equals(styleStamp) || styledSource != effective) {
                     if (!stamp.equals(styleStamp)) { styleStamp = stamp; revision++; }
-                    styledSource = config;
-                    styledConfig = new JSONObject(config.toString()).put("visualizerMode", mode)
+                    styledSource = effective;
+                    styledConfig = new JSONObject(effective.toString()).put("visualizerMode", mode)
                         .put("randomVisualizerSongKey", song).put("randomVisualizerSelectedMode", mode);
                 }
                 effective = styledConfig;

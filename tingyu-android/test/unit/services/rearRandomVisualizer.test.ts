@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { resolveRearRandomVisualizer } from '@/services/rearRandomVisualizer';
 import { resolveRearStageConfig, validateRearAppearance } from '@/services/rearStageAppearance';
 import { pickSongVisualizerMode } from '@/utils/randomVisualizerModes';
+import { eligibleWorkshopIds,readRearWorkshopPool,mergeRearWorkshopPool,splitRearWorkshopPool,splitFrontWorkshopPool } from '@/utils/workshopRandomPool';
 import { createRearLyricsTransport } from '@/services/rearLyricsTransport';
 import type { ObsBrowserSourceConfig } from '@/types/obsBrowserSource';
 
@@ -34,7 +35,7 @@ it('restores independent random rules without overriding live song identity or w
 
 it('switches style from the native track while the foreground publisher is frozen, then survives late config updates', async () => {
     vi.useFakeTimers();
-    vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout }));
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout,location:new URL('https://rear.folia.local/') }));
     vi.stubGlobal('Image', function () { return { set src(_value: string) {} }; });
     const state = { revision: 1, config: { ...front, randomVisualizer: { ...front.randomVisualizer, modes: ['hanabi'] } },
         clock: { currentTime: 120, duration: 120, playerState: 'PLAYING', playbackRate: 1, sentAtMs: Date.now() - 60000 },
@@ -61,4 +62,40 @@ it('keeps the native free-random receipt for the current track after a pool edit
         randomVisualizerSelectedMode: 'hanabi' as const,
         randomVisualizer: { ...front.randomVisualizer!, modes: ['classic' as const] } };
     expect(resolveRearRandomVisualizer(config).visualizerMode).toBe('hanabi');
+});
+
+it('keeps rear extension intent independent, default-all dynamic, and legacy custom pools unchanged',()=>{
+    const a='ext:tingyu.cinerama',b='ext:local.future',hidden='ext:local.hidden';
+    const rows=[
+        {available:true,manifest:{id:a,targets:['front','rear']},availability:{front:{canUse:true},rear:{canUse:true}}},
+        {available:true,manifest:{id:b,targets:['rear']},availability:{rear:{canUse:true}}},
+        {available:true,manifest:{id:hidden,targets:['front','rear']},availability:{front:{canUse:true},rear:{canUse:false}}},
+    ];
+    const eligible=eligibleWorkshopIds(rows,'rear');
+    expect(eligible).toEqual([a,b]);expect(eligibleWorkshopIds(rows,'front')).toEqual([a,hidden]);
+    expect(readRearWorkshopPool(undefined,eligible)).toEqual([a,b]);
+    expect(readRearWorkshopPool({},eligible)).toEqual([]);
+    expect(readRearWorkshopPool({workshopDefaultAll:true},eligible)).toEqual([a,b]);
+    expect(readRearWorkshopPool({workshopExtensionIds:[a,hidden]},eligible)).toEqual([a]);
+    expect(mergeRearWorkshopPool({workshopExtensionIds:[a,hidden]},[b],eligible,false,true)).toEqual(
+        {workshopDefaultAll:false,workshopExtensionIds:[b,hidden],workshopOnly:true});
+    expect(mergeRearWorkshopPool({},eligible,eligible,true)).toEqual({workshopDefaultAll:true,workshopExtensionIds:[],workshopOnly:false});
+    expect(mergeRearWorkshopPool({workshopOnly:true,workshopExtensionIds:[a]},[],[],true)).toEqual({workshopDefaultAll:false,workshopExtensionIds:[a],workshopOnly:false});
+    // Only the rear pool can omit ordinary styles; native fallback builtins remain separate.
+    expect(splitRearWorkshopPool([a,b],['classic'],eligible)).toEqual({builtins:[],extensions:[a,b]});
+    expect(splitFrontWorkshopPool([a,b],['classic'],eligible)).toBeNull();
+    expect(splitRearWorkshopPool([hidden],['classic'],eligible)).toBeNull();
+});
+
+it('restores rear-only extension pool safely without copying it into the front profile',()=>{
+    const a='ext:tingyu.cinerama';
+    const rear=validateRearAppearance({version:1,mode:'independent',profile:{visual:{
+        ...front,randomVisualizer:{...front.randomVisualizer,modes:['monet'],seed:'rear-seed',workshopOnly:true,
+            workshopExtensionIds:[a,a,'file:secret','ext:b/invalid','workshop-spoof-fixed']}
+    },font:null}});
+    expect(rear.profile!.visual.randomVisualizer).toMatchObject({workshopOnly:true,workshopExtensionIds:[a],modes:['monet']});
+    const published=resolveRearStageConfig(front,rear);
+    expect(published.randomVisualizer).toMatchObject({seed:'rear-seed:rear',workshopOnly:true,workshopExtensionIds:[a]});
+    expect(front.randomVisualizer).not.toHaveProperty('workshopExtensionIds');
+    expect(resolveRearStageConfig(front,{...rear,mode:'follow'})).toBe(front);
 });

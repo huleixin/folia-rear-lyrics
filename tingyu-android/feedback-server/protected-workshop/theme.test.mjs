@@ -102,3 +102,24 @@ test('contrast theme exact binding',()=>{
  assert.equal(themeVersionFor('tingyu-theme-1.2.36-123456789abc-maml',614),null);
  assert.equal(themeVersionFor('tingyu-theme-1.2.35-b7ce731fa811-maml',613),'1.2.35');
 });
+
+test('new 1.2.38 route serves only an exact protected pair on compatible host',async()=>{
+ const mf=new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',port:0,modules:files.map(path=>({type:'ESModule',path,contents:readFileSync(new URL(path,import.meta.url),'utf8')})),compatibilityDate:'2025-01-01',d1Databases:['WORKSHOP_DB'],r2Buckets:['WORKSHOP_BUCKET'],bindings:{WORKSHOP_ORIGIN:origin,WORKSHOP_ADMIN_SECRET:admin,WORKSHOP_GRANT_SECRET:secret,WORKSHOP_SIGNING_PKCS8:signer.privateKey.export({type:'pkcs8',format:'der'}).toString('base64'),WORKSHOP_MIN_HOST_CODE:'585'}}));
+ try{
+  const db=await mf.getD1Database('WORKSHOP_DB');
+  for(const name of ['schema.sql','schema-preview.sql','schema-preview-permit.sql','schema-theme.sql'])for(const q of readFileSync(new URL(name,import.meta.url),'utf8').split(';'))if(q.trim())await db.prepare(q.trim()).run();
+  const releaseId='rel-private_beta-2.0.57-616',apkSha256='6'.repeat(64),grant=async(versionCode)=>({Authorization:'Bearer '+await signed({kind:'workshop_beta_grant_v1',releaseId,apkSha256,versionCode,deviceHash:dev,exp:Date.now()+120000},secret)}),g=await grant(616),old=await grant(615);
+  const fixture=Buffer.concat([Buffer.from([80,75,3,4]),Buffer.alloc(1500,13)]),src=Buffer.concat([Buffer.from([80,75,3,4]),Buffer.alloc(1024,42)]),themeSha=await hash(fixture),srcSha=await hash(src);
+  const f=(p,i)=>mf.dispatchFetch(origin+P+p,i),h={Authorization:'Bearer '+admin,'Content-Type':'application/zip','X-Release-ID':releaseId,'X-Apk-SHA256':apkSha256,'X-Theme-SHA256':themeSha,'X-Theme-Version':'1.2.38','X-Theme-Build-ID':'tingyu-theme-1.2.38-f809854ecdb3-maml','X-Theme-Min-Version-Code':'616','X-Theme-Changelog-B64':Buffer.from('616 fixture').toString('base64'),'Content-Length':String(fixture.length)};
+  assert.equal((await f('/admin/theme/package',{method:'PUT',headers:{...h,'X-Theme-Min-Version-Code':'615'},body:fixture})).status,400);
+  assert.equal((await f('/admin/theme/package',{method:'PUT',headers:h,body:fixture})).status,200);
+  await db.prepare('UPDATE catalogue_state SET enabled=1,release_id=?,apk_sha256=? WHERE id=1').bind(releaseId,apkSha256).run();
+  assert.equal((await f('/theme/catalog',{headers:g})).status,404);
+  assert.equal((await f('/admin/theme/source',{method:'PUT',headers:{...h,'X-Source-SHA256':srcSha,'Content-Length':String(src.length)},body:src})).status,200);
+  assert.equal((await f('/theme/catalog',{headers:old})).status,404);
+  assert.equal((await f('/theme/package/1.2.38')).status,403);
+  assert.equal((await f('/theme/package/1.2.37',{headers:g})).status,404);
+  const res=await f('/theme/catalog',{headers:g});assert.equal(res.status,200);const e=await res.json(),raw=Buffer.from(e.payload,'base64');assert.ok(verify('sha256',raw,signer.publicKey,Buffer.from(e.signature,'base64')));const doc=JSON.parse(raw);assert.equal(doc.themeVersion,'1.2.38');assert.equal(doc.minVersionCode,616);assert.equal(doc.sha256,themeSha);assert.equal(doc.sourceSha256,srcSha);
+  const download=await f('/theme/package/1.2.38',{headers:g});assert.equal(download.status,200);assert.equal(await hash(new Uint8Array(await download.arrayBuffer())),themeSha);
+ }finally{await mf.dispose()}
+});

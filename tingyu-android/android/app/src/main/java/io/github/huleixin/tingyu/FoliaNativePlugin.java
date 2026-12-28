@@ -2384,6 +2384,12 @@ public class FoliaNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void rememberRearRandomPreference(PluginCall call) {
+        RearColdVisualConfig.rememberRandomPreference(getContext(),call.getObject("policy"),call.getString("visualizerMode",""))
+            .whenComplete((saved,error)->{if(error==null&&Boolean.TRUE.equals(saved))call.resolve();else call.reject("Rear random preference could not be saved");});
+    }
+
+    @PluginMethod
     public void publishRearLyricsSnapshot(PluginCall call) {
         RearLyricsState.update(call.getData());
         if(call.getData().has("config")) RearColdVisualConfig.remember(getContext(),call.getData().optJSONObject("config"));

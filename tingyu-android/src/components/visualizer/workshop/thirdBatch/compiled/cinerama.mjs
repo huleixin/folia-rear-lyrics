@@ -832,6 +832,14 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 	const resolveCineramaBandExitPresence = (progress) => 1 - smoothstep$1(clamp01(progress) * 2);
 	const resolveCineramaBandEnterPresence = (progress) => smoothstep$1(clamp01(progress) * 2 - 1);
 	const pickCineramaTransitionKind = (seed, previous) => chooseCineramaWithoutRepeat(CINERAMA_TRANSITION_POOL, seed, previous) ?? "dissolve";
+	const resolveCineramaHandoff = (elapsed, duration, incomingPresence) => {
+		const ready = incomingPresence >= .18;
+		const nominal = clamp01(elapsed / Math.max(.001, duration));
+		return {
+			complete: elapsed >= duration && ready,
+			progress: ready ? nominal : Math.min(nominal, .5)
+		};
+	};
 
 //#endregion
 //#region src/components/visualizer/workshop/thirdBatch/upstream/cinerama/cineramaTreatment.mjs
@@ -1601,9 +1609,15 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		let previousLayout = null;
 		let previousTransition = null;
 		let previousStyle = null;
-		const plans = (lines ?? []).map((line, index) => {
+		const visibleLines = (lines ?? []).filter((line) => [
+			line?.fullText,
+			line?.translation,
+			line?.romanization,
+			...(Array.isArray(line?.words) ? line.words : []).map((word) => word?.text)
+		].some((text) => typeof text === "string" && text.trim()));
+		const plans = visibleLines.map((line, index) => {
 			const raw = resolveCineramaLineWindow(line);
-			const nextStart = Number.isFinite(lines[index + 1]?.startTime) ? lines[index + 1].startTime : Number.POSITIVE_INFINITY;
+			const nextStart = Number.isFinite(visibleLines[index + 1]?.startTime) ? visibleLines[index + 1].startTime : Number.POSITIVE_INFINITY;
 			const clampedEnd = Math.min(raw.endTime, nextStart);
 			const window = {
 				startTime: raw.startTime,
@@ -1690,6 +1704,32 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		const span = Math.max(.001, (unit?.endTime ?? 0) - (unit?.startTime ?? 0));
 		const duration = Math.min(enter, span * .5);
 		return smoothstep((time - (unit?.startTime ?? 0)) / duration);
+	};
+	const resolveCineramaPresentation = (window, time, hasNext) => ({
+		time: hasNext ? Math.min(time, window.endTime) : time,
+		...resolveCineramaLinePhase(window, time, { exit: hasNext ? 0 : .22 })
+	});
+	const resolveCineramaHeroChunkFrame = (chunk, time, { last, retainTail, enter, exit }) => {
+		const span = Math.max(.001, chunk.endTime - chunk.startTime);
+		const enterSec = Math.max(1e-6, Math.min(enter, span * .4));
+		const exitSec = Math.max(1e-6, Math.min(exit, span * .35));
+		const keep = last && retainTail;
+		const exitAt = last ? chunk.endTime - exitSec : chunk.endTime;
+		const sample = Math.min(time, chunk.endTime);
+		const visible = time >= chunk.startTime && (keep || time <= exitAt + exitSec);
+		const fadeIn = visible ? resolveCineramaUnitProgress({
+			startTime: chunk.startTime,
+			endTime: chunk.startTime + enterSec * 2
+		}, sample, { enter: enterSec }) : 0;
+		return {
+			sample,
+			fadeIn,
+			opacity: fadeIn * (1 - (visible && !keep ? resolveCineramaUnitProgress({
+				startTime: exitAt,
+				endTime: exitAt + exitSec * 2
+			}, time, { enter: exitSec }) : 0)),
+			visible
+		};
 	};
 
 //#endregion
@@ -2023,16 +2063,19 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			root: host,
 			update: (time) => {
 				const { unitStagger } = readOptions();
+				let presence = 0;
 				spans.forEach((span, index) => {
 					const progress = resolveCineramaUnitProgress(plan.units[index], time, { enter: .3 * unitStagger });
 					const jitter = cineramaHash01(plan.seed, index, 7);
+					presence = Math.max(presence, progress);
 					set(span, "opacity", progress.toFixed(3));
 					set(span, "transform", `translate3d(0, ${((1 - progress) * (8 + jitter * 10)).toFixed(2)}%, 0) scale(${(.94 + .06 * progress).toFixed(3)})`);
 				});
+				return presence;
 			}
 		};
 	};
-	const buildHero = ({ plan, style, palette, set, readOptions }) => {
+	const buildHero = ({ plan, style, palette, set, readOptions, retainTail }) => {
 		const host = createDiv([
 			"position:absolute",
 			"inset:0",
@@ -2092,21 +2135,23 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				const { unitStagger } = readOptions();
 				const enter = .18 * unitStagger;
 				const exit = .12 * unitStagger;
-				chunks.forEach(({ element, outline, fill, chunk }) => {
-					if (time < chunk.startTime || time > chunk.endTime) {
+				let presence = 0;
+				chunks.forEach(({ element, outline, fill, chunk }, index) => {
+					const span = Math.max(.001, chunk.endTime - chunk.startTime);
+					const frame = resolveCineramaHeroChunkFrame(chunk, time, {
+						last: index === chunks.length - 1,
+						retainTail,
+						enter,
+						exit
+					});
+					if (!frame.visible) {
 						set(element, "opacity", "0");
 						return;
 					}
-					const fadeIn = resolveCineramaUnitProgress({
-						startTime: chunk.startTime,
-						endTime: chunk.startTime + enter * 2
-					}, time, { enter });
-					set(element, "opacity", (fadeIn * (1 - resolveCineramaUnitProgress({
-						startTime: chunk.endTime - exit * 2,
-						endTime: chunk.endTime
-					}, time, { enter: exit }))).toFixed(3));
-					const span = Math.max(.001, chunk.endTime - chunk.startTime);
-					const u = Math.min(1, Math.max(0, (time - chunk.startTime) / span));
+					const { sample, fadeIn, opacity: visible } = frame;
+					presence = Math.max(presence, visible);
+					set(element, "opacity", visible.toFixed(3));
+					const u = Math.min(1, Math.max(0, (sample - chunk.startTime) / span));
 					const { motion } = chunk;
 					const amount = Math.min(1, span / CINERAMA_TUNING.hero.motionRefSec);
 					const driftX = motion ? motion.xFrom * (1 - u) * amount : 0;
@@ -2134,6 +2179,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 						}
 					}
 				});
+				return presence;
 			}
 		};
 	};
@@ -2781,6 +2827,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			root: host,
 			update: (time) => {
 				const { ribbonDrift } = readOptions();
+				let presence = 0;
 				relayout.nextFrame();
 				const canMeasure = relayout.allowed();
 				strips.forEach((entry) => {
@@ -2800,9 +2847,11 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 					set(outer, "opacity", opacity.toFixed(3));
 					set(outer, "transform", `translate3d(0, ${drift.toFixed(3)}px, 0) rotate(${(strip.angleDeg + swing).toFixed(2)}deg) translateX(${axial.toFixed(3)}px)`);
 					if (!laid) return;
+					presence = Math.max(presence, opacity);
 					const elapsed = Math.max(0, time - (plan.window?.startTime ?? 0));
 					set(inner, "transform", `translateX(${(-Math.min(elapsed * entry.pxPerSec, entry.maxTravelPx)).toFixed(3)}px)`);
 				});
+				return presence;
 			},
 			dispose: () => {
 				dead = true;
@@ -2815,10 +2864,10 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		"small-type": buildSmallType,
 		"ribbon-collage": buildRibbon
 	};
-	const buildStyleLayer = ({ kind, plan, style, palette, set, readOptions, relay }) => {
+	const buildStyleLayer = ({ kind, plan, style, palette, set, readOptions, relay, retainTail }) => {
 		if (kind === "ribbon-collage" && !(style?.strips?.length > 0)) return {
 			root: createDiv("position:absolute;inset:0;"),
-			update: () => {},
+			update: () => 0,
 			kind
 		};
 		return (CINERAMA_STYLE_BUILDERS[kind] ?? buildSmallType)({
@@ -2827,11 +2876,12 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			palette,
 			set,
 			readOptions,
-			relay
+			relay,
+			retainTail
 		});
 	};
 	const cineramaOutgoingKeepsMoving = (layer) => layer?.kind === "ribbon-collage";
-	const buildCineramaLayer = ({ plan, palette, options, getOptions, getBandOptions, contentBounds = null, relay = null }) => {
+	const buildCineramaLayer = ({ plan, palette, options, getOptions, getBandOptions, contentBounds = null, relay = null, retainTail = false }) => {
 		const set = createStyleWriter();
 		const readOptions = getOptions ?? (() => options ?? resolveCineramaOptions());
 		const resolved = options ?? readOptions();
@@ -2853,7 +2903,8 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			palette,
 			set,
 			readOptions,
-			relay
+			relay,
+			retainTail
 		});
 		envelope.append(main.root);
 		const bands = marquee ? marquee.kind === "marquee-frame" ? buildMarqueeRing({
@@ -2881,8 +2932,9 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		if (bands) bands.root.dataset.cineramaBands = marquee.kind;
 		if (bands) root.append(bands.root);
 		const update = (time) => {
-			main.update(time);
+			const presence = main.update(time);
 			if (bands) bands.update(time);
+			return typeof presence === "number" ? presence : 1;
 		};
 		update(plan.window.startTime);
 		return {
@@ -3637,6 +3689,8 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			});
 		};
 		let program = compileProgram();
+		let documentKey = ctx.lyricDocumentKey ?? ctx.lines;
+		let lastPaintTime = null;
 		const createEnvelopeWriter = (node) => {
 			const last = /* @__PURE__ */ new Map();
 			return (property, value) => {
@@ -3680,10 +3734,10 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				`color:${palette.screenText}`,
 				"font-size:clamp(20px, 11vh, 236px)"
 			].join(";");
-			root.textContent = plan.line?.fullText ?? "";
+			root.textContent = plan.line?.fullText || plan.line?.translation || plan.line?.romanization || "";
 			return {
 				root,
-				update: () => {}
+				update: () => root.textContent.trim() ? 1 : 0
 			};
 		};
 		let renderedIndex = -1;
@@ -3701,28 +3755,27 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			slot.layer.dispose?.();
 			slot.layer.root.remove();
 		};
-		const renderPlan = (plan, options) => {
-			disposeSlot(outgoing);
-			outgoing = null;
-			if (current && isCineramaTransitionAdjacent(current.plan, plan)) {
-				const relay = isCineramaRibbonRelayPair(current.plan, plan);
-				outgoing = {
-					plan: current.plan,
-					layer: current.layer,
-					set: current.set,
-					setBands: bandWriter(current.layer),
-					boundary: plan.startTime,
-					duration: relay ? resolveCineramaRelayDuration(current.plan, plan) : resolveCineramaTransitionDuration(current.plan, plan),
-					relay,
-					keepUpdating: cineramaOutgoingKeepsMoving(current.layer)
-				};
-			} else disposeSlot(current);
+		const renderPlan = (plan, timeSec, rebuild, continuous) => {
+			const previous = current;
+			const priorOutgoing = outgoing;
+			const sequential = !rebuild && continuous && previous?.plan.index + 1 === plan.index;
+			const handoffRelay = sequential && isCineramaTransitionAdjacent(previous.plan, plan) && isCineramaRibbonRelayPair(previous.plan, plan);
+			let handoff = sequential ? {
+				plan: previous.plan,
+				layer: previous.layer,
+				set: previous.set,
+				setBands: bandWriter(previous.layer),
+				boundary: plan.startTime,
+				duration: handoffRelay ? resolveCineramaRelayDuration(previous.plan, plan) : resolveCineramaTransitionDuration(previous.plan, plan),
+				relay: handoffRelay,
+				keepUpdating: cineramaOutgoingKeepsMoving(previous.layer)
+			} : null;
 			let layer;
 			const nextPlan = program.plans[plan.index + 1] ?? null;
 			const relayEnter = plan.prevPlan && isCineramaRibbonRelayPair(plan.prevPlan, plan) ? {
 				boundary: plan.startTime,
 				duration: resolveCineramaRelayDuration(plan.prevPlan, plan),
-				staged: Boolean(outgoing) && outgoing.plan === plan.prevPlan
+				staged: Boolean(handoff?.relay) && handoff.plan === plan.prevPlan
 			} : null;
 			const relayExit = nextPlan && isCineramaRibbonRelayPair(plan, nextPlan) ? {
 				boundary: nextPlan.startTime,
@@ -3743,20 +3796,49 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 					getOptions: read,
 					relay,
 					getBandOptions: rear ? fullOptionsForFrame : read,
-					contentBounds: rear && !fullRibbon(plan) ? contentBounds : null
+					contentBounds: rear && !fullRibbon(plan) ? contentBounds : null,
+					retainTail: Boolean(nextPlan)
 				});
 			} catch (error) {
 				console.warn("[cinerama] layer build failed, falling back to plain line", error);
 				layer = buildFallbackLayer(plan);
 			}
-			appendLayer(layer, plan);
-			current = {
+			let initialPresence = 0;
+			try {
+				appendLayer(layer, plan);
+				initialPresence = layer.update(nextPlan ? Math.min(timeSec, plan.window.endTime) : timeSec);
+			} catch (error) {
+				layer.dispose?.();
+				layer.root.remove();
+				console.warn("[cinerama] initial layer update failed", error);
+				layer = buildFallbackLayer(plan);
+				appendLayer(layer, plan);
+				initialPresence = layer.update(timeSec);
+			}
+			const candidate = {
 				plan,
 				layer,
 				set: createEnvelopeWriter(envelopeRoot(layer)),
 				setBands: bandWriter(layer),
-				relayIn: Boolean(relayEnter?.staged)
+				relayIn: Boolean(relayEnter?.staged),
+				presented: false
 			};
+			const presentation = resolveCineramaPresentation(plan.window, timeSec, Boolean(nextPlan));
+			const candidatePresence = initialPresence * resolveLayerFrame(candidate, presentation.phase, presentation.progress).opacity;
+			if (rebuild && continuous && previous?.presented && candidatePresence < .18 && (nextPlan || timeSec < plan.window.endTime)) handoff = {
+				plan: previous.plan,
+				layer: previous.layer,
+				set: previous.set,
+				setBands: bandWriter(previous.layer),
+				boundary: timeSec,
+				duration: .14,
+				relay: false,
+				keepUpdating: false
+			};
+			disposeSlot(priorOutgoing);
+			if (!handoff) disposeSlot(previous);
+			outgoing = handoff;
+			current = candidate;
 			renderedIndex = plan.index;
 			updateFailed = false;
 			paintFailed = false;
@@ -3779,16 +3861,21 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			if (!Number.isFinite(timeSec)) return;
 			frameOptions = null;
 			fullFrameOptions = null;
+			const continuous = lastPaintTime !== null && timeSec >= lastPaintTime - .02 && timeSec - lastPaintTime <= 1.25;
+			lastPaintTime = timeSec;
+			let rebuild = false;
+			const nextDocument = ctx.lyricDocumentKey ?? ctx.lines;
+			if (nextDocument !== documentKey) {
+				documentKey = nextDocument;
+				program = compileProgram();
+				rebuild = true;
+			}
 			const theme = ctx.getTheme();
 			if (theme !== lastTheme) {
 				lastTheme = theme;
 				palette = resolveCineramaPalette(theme, element);
 				stage.applyPalette(palette);
-				disposeSlot(outgoing);
-				outgoing = null;
-				disposeSlot(current);
-				current = null;
-				renderedIndex = -1;
+				rebuild = true;
 			}
 			const nextHostBackground = Boolean(ctx.getSurface().hostBackground);
 			if (nextHostBackground !== hostBackground) {
@@ -3800,15 +3887,12 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			if (nextWeightKey !== weightKey) {
 				weightKey = nextWeightKey;
 				program = compileProgram();
+				rebuild = true;
 			}
 			const key = cineramaStructureSignature(options);
 			if (key !== structureKey) {
 				structureKey = key;
-				disposeSlot(outgoing);
-				outgoing = null;
-				disposeSlot(current);
-				current = null;
-				renderedIndex = -1;
+				rebuild = true;
 			}
 			const plan = findCineramaPlanAtTime(program, timeSec);
 			if (!plan) {
@@ -3821,52 +3905,57 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				}
 				return;
 			}
-			if (plan.index !== renderedIndex) renderPlan(plan, options);
+			if (rebuild || plan.index !== renderedIndex) renderPlan(plan, timeSec, rebuild, continuous);
 			if (!current) return;
-			if (outgoing) {
-				const elapsed = timeSec - outgoing.boundary;
-				if (elapsed < 0 || elapsed >= outgoing.duration) {
-					disposeSlot(outgoing);
-					outgoing = null;
-				} else {
-					applyFrame(outgoing.set, outgoing.relay ? CINERAMA_IDLE_ANIMATION_FRAME : resolveCineramaTransitionExitFrame(outgoing.plan.transition, elapsed / outgoing.duration, outgoing.plan.seed));
-					applyBandOpacity(outgoing.setBands, resolveCineramaBandExitPresence(elapsed / outgoing.duration));
-					if (outgoing.relay || outgoing.keepUpdating) try {
-						outgoing.layer.update(timeSec);
-					} catch (error) {
-						console.warn("[cinerama] exit update failed, dropping outgoing layer", error);
-						disposeSlot(outgoing);
-						outgoing = null;
-					}
-				}
-			}
 			const next = program.plans[current.plan.index + 1];
-			const adjacent = isCineramaTransitionAdjacent(current.plan, next);
-			const { phase, progress } = resolveCineramaLinePhase(current.plan.window, timeSec, { exit: adjacent ? 0 : .22 });
-			applyFrame(current.set, resolveLayerFrame(current, phase, progress));
-			const bandEnterWindow = current.plan.prevPlan && Boolean(outgoing) && outgoing.plan === current.plan.prevPlan ? resolveCineramaTransitionDuration(current.plan.prevPlan, current.plan) : 0;
-			let bandPresence = 1;
-			if (phase === "pre") bandPresence = 0;
-			else if (bandEnterWindow > 0 && timeSec < current.plan.startTime + bandEnterWindow) bandPresence = resolveCineramaBandEnterPresence((timeSec - current.plan.startTime) / bandEnterWindow);
-			else if (phase === "exit") bandPresence = resolveCineramaBandExitPresence(progress);
-			applyBandOpacity(current.setBands, bandPresence);
+			const { phase, progress, time: heldTime } = resolveCineramaPresentation(current.plan.window, timeSec, Boolean(next));
+			const currentFrame = resolveLayerFrame(current, phase, progress);
+			applyFrame(current.set, currentFrame);
+			let presence = 0;
 			try {
-				current.layer.update(timeSec);
+				presence = current.layer.update(heldTime) * currentFrame.opacity;
 			} catch (error) {
 				if (!updateFailed) {
 					updateFailed = true;
 					console.warn("[cinerama] layer update failed, falling back to plain line", error);
 				}
-				disposeSlot(current);
-				const layer = buildFallbackLayer(current.plan);
-				appendLayer(layer, current.plan);
+				const previous = current;
+				const layer = buildFallbackLayer(previous.plan);
+				appendLayer(layer, previous.plan);
 				current = {
-					plan: current.plan,
+					plan: previous.plan,
 					layer,
 					set: createEnvelopeWriter(envelopeRoot(layer)),
 					setBands: bandWriter(layer)
 				};
+				applyFrame(current.set, currentFrame);
+				presence = layer.update(heldTime) * currentFrame.opacity;
+				disposeSlot(previous);
 			}
+			current.presented = Number.isFinite(presence) && presence >= .02;
+			if (outgoing) {
+				const elapsed = timeSec - outgoing.boundary;
+				const handoff = resolveCineramaHandoff(elapsed, outgoing.duration, presence);
+				if (!continuous || elapsed < 0 || handoff.complete || !next && timeSec >= current.plan.window.endTime) {
+					disposeSlot(outgoing);
+					outgoing = null;
+				} else {
+					const progress = handoff.progress;
+					applyFrame(outgoing.set, outgoing.relay ? CINERAMA_IDLE_ANIMATION_FRAME : resolveCineramaTransitionExitFrame(outgoing.plan.transition, progress, outgoing.plan.seed));
+					applyBandOpacity(outgoing.setBands, resolveCineramaBandExitPresence(progress));
+					if (outgoing.relay || outgoing.keepUpdating) try {
+						outgoing.layer.update(outgoing.relay && presence < .18 ? outgoing.boundary - .001 : timeSec);
+					} catch (error) {
+						console.warn("[cinerama] exit update failed; retaining last painted frame", error);
+					}
+				}
+			}
+			const bandEnterWindow = current.plan.prevPlan && outgoing?.plan === current.plan.prevPlan ? outgoing.duration : 0;
+			let bandPresence = 1;
+			if (phase === "pre") bandPresence = 0;
+			else if (bandEnterWindow > 0 && timeSec < current.plan.startTime + bandEnterWindow) bandPresence = resolveCineramaBandEnterPresence((timeSec - current.plan.startTime) / bandEnterWindow);
+			else if (phase === "exit") bandPresence = resolveCineramaBandExitPresence(progress);
+			applyBandOpacity(current.setBands, bandPresence);
 		};
 		const paint = (timeSec) => {
 			try {
@@ -3885,19 +3974,18 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			current = null;
 			renderedIndex = -1;
 		};
-		if (ctx.staticMode) {
-			const index = ctx.staticLineIndex ?? 0;
-			const plan = program.plans[index] ?? program.plans[0];
-			paint(plan ? plan.window.startTime + .25 : 0);
-			return () => {
-				disposeLayers();
-				offReading();
-				stage.dispose();
-			};
-		}
-		paint(ctx.lyricTime.get());
-		const offTime = ctx.onLyricTime(paint);
-		const offChanges = ctx.onChange(() => paint(ctx.lyricTime.get()));
+		const paintForContext = (timeSec) => {
+			if (ctx.staticMode) {
+				const index = ctx.staticLineIndex ?? 0;
+				const plan = program.plans[index] ?? program.plans[0];
+				const line = ctx.lines?.[index];
+				const start = Number.isFinite(line?.startTime) ? line.startTime : plan?.window.startTime;
+				paint(Number.isFinite(start) ? start + .25 : 0);
+			} else paint(timeSec);
+		};
+		paintForContext(ctx.lyricTime.get());
+		const offTime = ctx.onLyricTime(paintForContext);
+		const offChanges = ctx.onChange(() => paintForContext(ctx.lyricTime.get()));
 		return () => {
 			offTime();
 			offChanges();

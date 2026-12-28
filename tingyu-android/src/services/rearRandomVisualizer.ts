@@ -1,5 +1,6 @@
 import type { ObsBrowserSourceConfig } from '../types/obsBrowserSource';
 import { isBuiltinVisualizerMode } from '../types/visualizerModes';
+import { normalizeWorkshopPoolIds } from '../utils/workshopRandomPool';
 import { normalizeRandomVisualizerModes, pickSongVisualizerMode, type SongVisualizerPolicy } from '../utils/randomVisualizerModes';
 
 // src/services/rearRandomVisualizer.ts
@@ -9,7 +10,9 @@ export function normalizeRearRandomPolicy(value: SongVisualizerPolicy | undefine
     return { enabled: value.enabled === true, modes: normalizeRandomVisualizerModes(value.modes),
         seed: typeof value.seed === 'string' ? value.seed.slice(0, 160) : 'rear',
         initialSongKey: typeof value.initialSongKey === 'string' ? value.initialSongKey : '',
-        ...(value.workshopDefaultAll===true?{workshopDefaultAll:true}:{}) };
+        ...(value.workshopDefaultAll===true?{workshopDefaultAll:true}:{}),
+        ...(Array.isArray(value.workshopExtensionIds)?{workshopExtensionIds:normalizeWorkshopPoolIds(value.workshopExtensionIds)}:{}),
+        ...(value.workshopOnly===true?{workshopOnly:true}:{}) };
 }
 
 export function resolveRearRandomVisualizer(config: ObsBrowserSourceConfig): ObsBrowserSourceConfig {

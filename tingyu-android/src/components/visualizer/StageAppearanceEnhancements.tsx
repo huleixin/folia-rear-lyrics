@@ -9,7 +9,8 @@ import { isBuiltinVisualizerMode } from '../../types/visualizerModes';
 import { useVisualizerSettingsStore } from '../../stores/useVisualizerSettingsStore';
 import { useRearStageAppearanceStore } from '../../stores/useRearStageAppearanceStore';
 import { normalizeRandomVisualizerModes, RANDOM_VISUALIZER_POOL_STORAGE_KEY } from '../../utils/randomVisualizerModes';
-import { eligibleFrontWorkshopIds,readFrontWorkshopPool,writeFrontWorkshopPool,splitFrontWorkshopPool } from '../../utils/workshopRandomPool';
+import { eligibleWorkshopIds,readFrontWorkshopPool,writeFrontWorkshopPool,splitFrontWorkshopPool,readRearWorkshopPool,mergeRearWorkshopPool,splitRearWorkshopPool } from '../../utils/workshopRandomPool';
+import type { RearWorkshopPoolIntent } from '../../utils/workshopRandomPool';
 import { useWorkshopSnapshot } from '../../services/stageWorkshopBridge';
 import { chromeNative } from '../../services/nativeChrome';
 import { runStageProEditorAction, useStageProRuntimeDocument } from '../../services/stageProRuntimeBridge';
@@ -183,7 +184,7 @@ export function useStageProAppearance(screen: Screen, legacyStyle: VisualizerMod
     };
     const effectiveBase = <T extends object,>(mode: VisualizerMode, base: T) =>
         showEffectiveOrdinaryTuning(mode, base, mode === style ? params : undefined);
-    const setLegacyRandom = (next: boolean, pool?: VisualizerMode[]) => {
+    const setLegacyRandom = (next: boolean, pool?: VisualizerMode[], workshopPool?: RearWorkshopPoolIntent) => {
         if (screen === 'front') {
             const store = useVisualizerSettingsStore.getState();
             if (pool) store.handleSetRandomVisualizerModes(pool);
@@ -194,6 +195,7 @@ export function useStageProAppearance(screen: Screen, legacyStyle: VisualizerMod
             store.patch({ randomVisualizer: {
                 enabled: next, modes: pool ?? normalizeRandomVisualizerModes(previous?.modes),
                 seed: previous?.seed ?? ('rear-' + Date.now()), initialSongKey: pool ? previous?.initialSongKey ?? store.frontSongKey : store.frontSongKey,
+                ...(workshopPool ?? (previous ? { workshopDefaultAll: previous.workshopDefaultAll, workshopExtensionIds: previous.workshopExtensionIds, workshopOnly: previous.workshopOnly } : {workshopDefaultAll:true})),
             } });
         }
     };
@@ -242,7 +244,7 @@ export function useStageProAppearance(screen: Screen, legacyStyle: VisualizerMod
             return;
         }
         if (!enhanced || (next === 'random' && !profile.configured)) {
-            if (screen === 'front' && next !== 'fixed') await clearWorkshopStage('front');
+            if (next !== 'fixed') await clearWorkshopStage(screen);
             setLegacyRandom(next === 'random');
             return;
         }
@@ -258,7 +260,7 @@ export function useStageProAppearance(screen: Screen, legacyStyle: VisualizerMod
         // Explicit ordinary rear button changes the canonical Workshop selection even
         // when the chosen built-in is already the persisted fallback (no profile diff).
         // No automatic/random selection is cleared by this manual-only rule.
-        if (enabled && screen === 'rear' && mode === 'fixed' && isBuiltinVisualizerMode(next)) {
+        if (enabled && screen === 'rear' && (!enhanced || !profile.configured || mode === 'fixed') && isBuiltinVisualizerMode(next)) {
             const clearTicket = ++chooseTicket.current;
             await clearWorkshopStage('rear');
             if (clearTicket !== chooseTicket.current) return;
@@ -309,7 +311,7 @@ export function useStageProAppearance(screen: Screen, legacyStyle: VisualizerMod
         allowed: allowed ?? VISUALIZER_REGISTRY.map(entry => entry.mode),
         pools: pools.filter(pool => pool.id !== 'default' && (!pool.screen || pool.screen === screen)),
         offerResources, pack, packError, packAction, legacyPool: screen === 'front' ? normalizeRandomVisualizerModes(frontPool) : normalizeRandomVisualizerModes(rearRandom?.modes),
-        setLegacyPool: (pool: VisualizerMode[]) => setLegacyRandom(true,pool), setFeedback };
+        rearRandom, setLegacyPool: (pool: VisualizerMode[], workshopPool?: RearWorkshopPoolIntent) => setLegacyRandom(true,pool,workshopPool), setFeedback };
 }
 
 function StageRow({ label, detail, action, expanded, direct = false }: {
@@ -336,22 +338,32 @@ type Appearance = ReturnType<typeof useStageProAppearance>;
 type Translate = (key: string) => string;
 export function StageModePicker({stage,t}: {stage:Appearance;t:Translate}) {
     const poolButton = useRef<HTMLButtonElement>(null);
-    const ordinaryFront = stage.enabled && stage.screen === 'front' && stage.mode === 'random' && (!stage.enhanced || !stage.profile.configured);
-    const workshop = useWorkshopSnapshot(ordinaryFront);
-    const eligible = ordinaryFront ? eligibleFrontWorkshopIds(workshop.installed,64-stage.allowed.length) : [];
-    const workshopChoices = ordinaryFront ? readFrontWorkshopPool(localStorage,RANDOM_VISUALIZER_POOL_STORAGE_KEY,stage.legacyPool,eligible) : [];
-    const combinedPool = [...stage.legacyPool,...workshopChoices];
+    const ordinary = stage.enabled && stage.mode === 'random' && (!stage.enhanced || !stage.profile.configured);
+    const workshop = useWorkshopSnapshot(ordinary);
+    const eligible = ordinary && workshop.supportedTargets.includes(stage.screen) ? eligibleWorkshopIds(workshop.installed,stage.screen,64-stage.allowed.length) : [];
+    const workshopChoices = !ordinary ? [] : stage.screen === 'front' ? readFrontWorkshopPool(localStorage,RANDOM_VISUALIZER_POOL_STORAGE_KEY,stage.legacyPool,eligible) : readRearWorkshopPool(stage.rearRandom,eligible);
+    const combinedPool = [...(stage.screen==='rear'&&stage.rearRandom?.workshopOnly?[]:stage.legacyPool.filter(id=>stage.allowed.includes(id))),...workshopChoices];
     useEffect(() => {
         const target = poolButton.current;
         const apply = (event: Event) => {
             const choices: unknown = (event as CustomEvent).detail;
-            if (ordinaryFront) {
-                const split=splitFrontWorkshopPool(choices,stage.allowed,eligible);
-                if(!split){stage.setFeedback('请至少保留一种内置舞台作为回退。');return;}
+            if (ordinary) {
+                const split=(stage.screen==='front'?splitFrontWorkshopPool:splitRearWorkshopPool)(choices,stage.allowed,eligible);
+                if(!split){stage.setFeedback(stage.screen==='front'?'请至少保留一种内置舞台作为回退。':'请至少选择一种当前可用的舞台。');return;}
                 try{
-                    // This entry alone records extension choices. Other pre-existing pool controls remain builtin-only.
-                    writeFrontWorkshopPool(localStorage,split.builtins,split.extensions);
-                    stage.setLegacyPool(split.builtins as VisualizerMode[]);
+                    // Extension intent remains outside the builtin renderer enum.
+                    if(stage.screen==='front'){
+                        writeFrontWorkshopPool(localStorage,split.builtins,split.extensions);
+                        stage.setLegacyPool(split.builtins as VisualizerMode[]);
+                    }else{
+                        const hiddenBuiltins=stage.legacyPool.filter(id=>!stage.allowed.includes(id));
+                        const only=split.builtins.length===0;
+                        const intent=mergeRearWorkshopPool(stage.rearRandom,split.extensions,eligible,stage.allowed.every(id=>split.builtins.includes(id)),only);
+                        // An extension-only pool still retains the old builtin settings as
+                        // a safe compatibility fallback, not as participating choices.
+                        const builtins=only?stage.legacyPool:[...split.builtins,...hiddenBuiltins];
+                        stage.setLegacyPool(builtins as VisualizerMode[],intent);
+                    }
                     stage.setFeedback('');
                 }catch{stage.setFeedback('随机池未能保存，请重试。');}
             } else if (Array.isArray(choices) && choices.length && new Set(choices).size === choices.length && choices.every(item => stage.allowed.includes(item))) {
@@ -385,6 +397,8 @@ export function StageModePicker({stage,t}: {stage:Appearance;t:Translate}) {
                 data-native-options={JSON.stringify([...stage.allowed.map(entry=>({value:entry,label:getVisualizerModeLabel(entry,t)})),
                     ...workshop.installed.filter(entry=>eligible.includes(entry.manifest.id)).map(entry=>({value:entry.manifest.id,label:entry.manifest.name+' · 扩展'}))])}
                 data-settings-layout="row" data-settings-style={row}>参与随机的舞台 · 已选 {combinedPool.length}</button>}
+        {ordinary && stage.screen==='rear' && stage.rearRandom?.workshopOnly && workshopChoices.length===0 &&
+            <p data-settings-layout="wrap" data-settings-style={small}>所选工坊舞台暂不可用，临时使用内置舞台；原勾选已保留。</p>}
         {stage.screen === 'front' && stage.mode === 'random' && stage.enhanced && stage.profile.configured &&
             <p data-settings-layout="wrap" data-settings-style={small}>高级随机池暂仅支持内置舞台；扩展舞台可通过手动选择或普通随机使用。</p>}
         {stage.mode !== 'fixed' && stage.enhanced &&

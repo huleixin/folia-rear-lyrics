@@ -2,10 +2,11 @@ import {readingBounds,placeReadingLayer} from '../../readingSurface.mjs';
 import { compileCineramaProgram, findCineramaPlanAtTime } from './cineramaProgram.mjs';
 import {
     CINERAMA_IDLE_ANIMATION_FRAME,
-    resolveCineramaLinePhase,
+    resolveCineramaPresentation,
 } from './cineramaAnimation.mjs';
 import {
     isCineramaTransitionAdjacent,
+    resolveCineramaHandoff,
     resolveCineramaBandEnterPresence,
     resolveCineramaBandExitPresence,
     resolveCineramaRelayDuration,
@@ -147,6 +148,8 @@ const mountCinerama = (element, ctx) => {
         );
     };
     let program = compileProgram();
+    let documentKey = ctx.lyricDocumentKey ?? ctx.lines;
+    let lastPaintTime = null;
 
     /*
      * Per-frame writes go through a last-value cache: the painter runs on
@@ -230,8 +233,8 @@ const mountCinerama = (element, ctx) => {
             // vh 旁边挂绝对 px 上界会在高屏上把倍率的顶部吃掉。
             'padding:0 8%', `color:${palette.screenText}`, 'font-size:clamp(20px, 11vh, 236px)',
         ].join(';');
-        root.textContent = plan.line?.fullText ?? '';
-        return { root, update: () => {} };
+        root.textContent = plan.line?.fullText || plan.line?.translation || plan.line?.romanization || '';
+        return { root, update: () => root.textContent.trim() ? 1 : 0 };
     };
 
     /*
@@ -259,37 +262,28 @@ const mountCinerama = (element, ctx) => {
         slot.layer.root.remove();
     };
 
-    // Rebuilt when the active line changes or a structural knob moves.
-    const renderPlan = (plan, options) => {
-        // 上一层还在退场就又换层（seek / 跳行）：直接丢掉，不留残影。
-        disposeSlot(outgoing);
-        outgoing = null;
-        /*
-         * 下一行紧邻时，旧层**留在屏上当转场的退出方**。丝带→丝带（且紧邻）改走
-         * **接力**而不是整层溶解：退出方不冻结，逐条丝带自己撕走/让位
-         * （见 cineramaRender.buildRibbon），窗口也更长一档。
-         * 冻结的理由只对大字报那类层成立（块按行窗口闪现，越界全透明）；
-         * 其余层仍按原样冻结 + 溶解，**但丝带层例外**：它整行都在屏上且有运动，
-         * 冻结半秒读出来就是「丝带卡住了」（`cineramaOutgoingKeepsMoving`）。
-         */
-        if (current && isCineramaTransitionAdjacent(current.plan, plan)) {
-            const relay = isCineramaRibbonRelayPair(current.plan, plan);
-            outgoing = {
-                plan: current.plan,
-                layer: current.layer,
-                set: current.set,
-                setBands: bandWriter(current.layer),
-                boundary: plan.startTime,
-                duration: relay
-                    ? resolveCineramaRelayDuration(current.plan, plan)
-                    : resolveCineramaTransitionDuration(current.plan, plan),
-                relay,
-                // 非接力的丝带层退出时也要继续走自己的运动（见上面的说明）。
-                keepUpdating: cineramaOutgoingKeepsMoving(current.layer),
-            };
-        } else {
-            disposeSlot(current);
-        }
+    // Build the new slot before releasing the old one. Only a sequential
+    // playback boundary may reuse an outgoing slot; a seek/rebuild is atomic.
+    const renderPlan = (plan, timeSec, rebuild, continuous) => {
+        const previous = current;
+        const priorOutgoing = outgoing;
+        const sequential = !rebuild && continuous && previous?.plan.index + 1 === plan.index;
+        // Keep a normal dissolve even across instrumental gaps. Ribbon relay
+        // stays limited to its original tightly adjacent pairs.
+        const handoffRelay = sequential && isCineramaTransitionAdjacent(previous.plan, plan)
+            && isCineramaRibbonRelayPair(previous.plan, plan);
+        let handoff = sequential ? {
+            plan: previous.plan,
+            layer: previous.layer,
+            set: previous.set,
+            setBands: bandWriter(previous.layer),
+            boundary: plan.startTime,
+            duration: handoffRelay
+                ? resolveCineramaRelayDuration(previous.plan, plan)
+                : resolveCineramaTransitionDuration(previous.plan, plan),
+            relay: handoffRelay,
+            keepUpdating: cineramaOutgoingKeepsMoving(previous.layer),
+        } : null;
         let layer;
         /*
          * relay 的两半相互独立，链中间的一行会同时拿到：
@@ -303,7 +297,7 @@ const mountCinerama = (element, ctx) => {
             ? {
                 boundary: plan.startTime,
                 duration: resolveCineramaRelayDuration(plan.prevPlan, plan),
-                staged: Boolean(outgoing) && outgoing.plan === plan.prevPlan,
+                staged: Boolean(handoff?.relay) && handoff.plan === plan.prevPlan,
             }
             : null;
         const relayExit = nextPlan && isCineramaRibbonRelayPair(plan, nextPlan)
@@ -320,25 +314,47 @@ const mountCinerama = (element, ctx) => {
             const rear = ctx.getSurface().target === 'rear';
             layer = buildCineramaLayer({ plan, palette, options:read(), getOptions:read, relay,
                 getBandOptions: rear ? fullOptionsForFrame : read,
-                contentBounds: rear && !fullRibbon(plan) ? contentBounds : null });
+                contentBounds: rear && !fullRibbon(plan) ? contentBounds : null, retainTail: Boolean(nextPlan) });
         } catch (error) {
             console.warn('[cinerama] layer build failed, falling back to plain line', error);
             layer = buildFallbackLayer(plan);
         }
-        appendLayer(layer,plan);
-        /*
-         * 入场 / 退场的形态一律由转场层给（`plan.transition`），不再分「有没有旧层」：
-         * 有旧层时它与退出方交叉，没有旧层时只是自己淡进来，同一条 enter 帧都成立。
-         * 接力（relayIn）是例外：入场编排由丝带自己演，根包络保持恒等，
-         * 否则整层溶解会把继承丝带叠成两份文字。
-         */
-        current = {
-            plan,
-            layer,
+        // The first actual update needs an attached DOM for ribbon measurement.
+        // Attach and prepare the candidate first; no empty teardown between them.
+        let initialPresence = 0;
+        try {
+            appendLayer(layer, plan);
+            initialPresence = layer.update(nextPlan ? Math.min(timeSec, plan.window.endTime) : timeSec);
+        } catch (error) {
+            layer.dispose?.();
+            layer.root.remove();
+            console.warn('[cinerama] initial layer update failed', error);
+            layer = buildFallbackLayer(plan);
+            appendLayer(layer, plan);
+            initialPresence = layer.update(timeSec);
+        }
+        const candidate = {
+            plan, layer,
             set: createEnvelopeWriter(envelopeRoot(layer)),
             setBands: bandWriter(layer),
             relayIn: Boolean(relayEnter?.staged),
+            presented: false,
         };
+        // Reflow/recolour/late lyric replacement has no outgoing transition
+        // when the replacement can paint immediately. Otherwise keep an already
+        // legible same-track image until the synchronous candidate develops one.
+        const presentation = resolveCineramaPresentation(plan.window, timeSec, Boolean(nextPlan));
+        const candidatePresence = initialPresence * resolveLayerFrame(candidate, presentation.phase, presentation.progress).opacity;
+        if (rebuild && continuous && previous?.presented && candidatePresence < .18
+            && (nextPlan || timeSec < plan.window.endTime)) {
+            handoff = { plan: previous.plan, layer: previous.layer, set: previous.set,
+                setBands: bandWriter(previous.layer), boundary: timeSec,
+                duration: .14, relay: false, keepUpdating: false };
+        }
+        disposeSlot(priorOutgoing);
+        if (!handoff) disposeSlot(previous);
+        outgoing = handoff;
+        current = candidate;
         renderedIndex = plan.index;
         // 换了一行就重新允许告警：否则第一次 update 失败之后，后面所有行的失败
         // 都静默过去，排障时只剩一条日志。
@@ -377,18 +393,22 @@ const mountCinerama = (element, ctx) => {
          * 主题对象，变了就重新解算、重刷屏面、并重建当前层。
          * 主题走 getter：mount 之后宿主不会再换一份快照。
          */
+        const continuous = lastPaintTime !== null && timeSec >= lastPaintTime - .02
+            && timeSec - lastPaintTime <= 1.25;
+        lastPaintTime = timeSec;
+        let rebuild = false;
+        const nextDocument = ctx.lyricDocumentKey ?? ctx.lines;
+        if (nextDocument !== documentKey) {
+            documentKey = nextDocument;
+            program = compileProgram();
+            rebuild = true;
+        }
         const theme = ctx.getTheme();
         if (theme !== lastTheme) {
             lastTheme = theme;
             palette = resolveCineramaPalette(theme, element);
             stage.applyPalette(palette);
-            // 换主题与改结构旋钮都**不做交叉**：旧层是旧配色/旧档位，
-            // 留着退场只会拖出一帧错色的残影。这里直接拆干净再重建。
-            disposeSlot(outgoing);
-            outgoing = null;
-            disposeSlot(current);
-            current = null;
-            renderedIndex = -1;
+            rebuild = true;
         }
         /*
          * 「背景类型」换了（用户在设置里切背景）与换主题同理：宿主重绘的是它自己那一层，
@@ -410,16 +430,12 @@ const mountCinerama = (element, ctx) => {
         if (nextWeightKey !== weightKey) {
             weightKey = nextWeightKey;
             program = compileProgram();
+            rebuild = true;
         }
         const key = cineramaStructureSignature(options);
         if (key !== structureKey) {
-            // 结构旋钮变了：强制当前行重建，样式/带型与条数字数改动即时可见。
             structureKey = key;
-            disposeSlot(outgoing);
-            outgoing = null;
-            disposeSlot(current);
-            current = null;
-            renderedIndex = -1;
+            rebuild = true;
         }
         const plan = findCineramaPlanAtTime(program, timeSec);
         if (!plan) {
@@ -432,119 +448,69 @@ const mountCinerama = (element, ctx) => {
             }
             return;
         }
-        if (plan.index !== renderedIndex) renderPlan(plan, options);
+        if (rebuild || plan.index !== renderedIndex) renderPlan(plan, timeSec, rebuild, continuous);
         if (!current) return;
 
-        /*
-         * 退出方：转场窗口内按这一行的转场形态退走，出了窗口就拆掉。
-         * 窗口两侧都判（< boundary 也要拆）：seek 回到边界之前时，
-         * 冻结的旧层否则会永远留在屏上。
-         * 接力（relay）是例外：退出方**不冻结也不溶解**——根包络保持恒等，
-         * 继续 update 让逐条丝带自己演完撕走/让位（见 cineramaRender.buildRibbon）。
-         * 非接力的丝带层是另一档例外（`keepUpdating`）：根包络照常走转场溶解，
-         * 但**层内运动继续**——丝带整行都在屏上、没有逐块闪现那一套，冻结它
-         * 只会读成「丝带卡住了」。
-         * update 抛异常就把整层丢掉：逐帧函数抛异常会断开时钟订阅链，
-         * 表现是整屏冻住，宁可少一层退出方。
-         */
-        if (outgoing) {
-            const elapsed = timeSec - outgoing.boundary;
-            if (elapsed < 0 || elapsed >= outgoing.duration) {
-                disposeSlot(outgoing);
-                outgoing = null;
-            } else {
-                applyFrame(
-                    outgoing.set,
-                    outgoing.relay
-                        ? CINERAMA_IDLE_ANIMATION_FRAME
-                        : resolveCineramaTransitionExitFrame(
-                            outgoing.plan.transition,
-                            elapsed / outgoing.duration,
-                            outgoing.plan.seed,
-                        ),
-                );
-                /*
-                 * 带的交接走自己那半场（**只写不透明度**）：退场方的带在前半场
-                 * 淡到 0，进入方的带在后半场才起来。两个半场互斥，屏上永不同时
-                 * 出现两条带——两份带上的字叠在同一圈上会互相穿插。
-                 * 几何一律不动，所以「框缩放」不会回来。
-                 */
-                applyBandOpacity(
-                    outgoing.setBands,
-                    resolveCineramaBandExitPresence(elapsed / outgoing.duration),
-                );
-                if (outgoing.relay || outgoing.keepUpdating) {
-                    try {
-                        outgoing.layer.update(timeSec);
-                    } catch (error) {
-                        console.warn('[cinerama] exit update failed, dropping outgoing layer', error);
-                        disposeSlot(outgoing);
-                        outgoing = null;
-                    }
-                }
-            }
-        }
-
-        /*
-         * 当前行的两个半场，形态都取自转场层：
-         *   - 退场：下一行紧邻时交给转场（`exit: 0` → 进不到这一相），
-         *     不紧邻才自己按转场的 exit 帧淡到 0。
-         *   - 入场：转场的 enter 帧。紧邻时它与退出方交叉，不紧邻时
-         *     （首行 / 空档后起行）只是屏上没有旧层，同一条帧照样成立。
-         *     丝带接力（relayIn）是例外：贴新的编排由丝带自己演
-         *     （buildRibbon 的 relay.enter），根包络必须保持恒等——
-         *     整层溶解会把继承丝带叠成两份文字。
-         */
         const next = program.plans[current.plan.index + 1];
-        const adjacent = isCineramaTransitionAdjacent(current.plan, next);
-        const { phase, progress } = resolveCineramaLinePhase(
-            current.plan.window,
-            timeSec,
-            { exit: adjacent ? 0 : 0.22 },
-        );
-        applyFrame(current.set, resolveLayerFrame(current, phase, progress));
-
-        /*
-         * 当前层这一条带的不透明度，按**它自己所在的那一段窗口**算：
-         *   - 入场段：上一行紧邻、且屏上真有一个正在退的上一行时，带在后半场
-         *     淡进来（与退出方的前半场互斥）；其余情形带整段都在屏上。
-         *   - 退场段（不紧邻 / 末行）：这一行自己淡出，带跟着走前半场，
-         *     免得屏沿那圈字比内容晚消失。
-         */
-        const bandEnterWindow = current.plan.prevPlan
-            && Boolean(outgoing) && outgoing.plan === current.plan.prevPlan
-            ? resolveCineramaTransitionDuration(current.plan.prevPlan, current.plan)
-            : 0;
-        let bandPresence = 1;
-        if (phase === 'pre') {
-            bandPresence = 0;
-        } else if (bandEnterWindow > 0 && timeSec < current.plan.startTime + bandEnterWindow) {
-            bandPresence = resolveCineramaBandEnterPresence(
-                (timeSec - current.plan.startTime) / bandEnterWindow,
-            );
-        } else if (phase === 'exit') {
-            bandPresence = resolveCineramaBandExitPresence(progress);
-        }
-        applyBandOpacity(current.setBands, bandPresence);
+        // Keep the last complete pose during inter-line silence, including when
+        // seeking into it or repainting a paused frame. A true final outro may
+        // still fade to background, as can an intro with no preceding lyric.
+        const { phase, progress, time: heldTime } = resolveCineramaPresentation(current.plan.window, timeSec, Boolean(next));
+        const currentFrame = resolveLayerFrame(current, phase, progress);
+        applyFrame(current.set, currentFrame);
+        let presence = 0;
         try {
-            current.layer.update(timeSec);
+            presence = current.layer.update(heldTime) * currentFrame.opacity;
         } catch (error) {
-            // 同上：逐帧函数抛异常会断订阅，所以就地换成兜底层而不是让它继续炸。
             if (!updateFailed) {
                 updateFailed = true;
                 console.warn('[cinerama] layer update failed, falling back to plain line', error);
             }
-            disposeSlot(current);
-            const layer = buildFallbackLayer(current.plan);
-            appendLayer(layer,current.plan);
-            // 兜底层不带槽位形态信息：它只顶住可读性，入场照常走转场那条淡入。
-            current = {
-                plan: current.plan,
-                layer,
-                set: createEnvelopeWriter(envelopeRoot(layer)),
-                setBands: bandWriter(layer),
-            };
+            const previous = current;
+            const layer = buildFallbackLayer(previous.plan);
+            appendLayer(layer, previous.plan);
+            current = { plan: previous.plan, layer, set: createEnvelopeWriter(envelopeRoot(layer)), setBands: bandWriter(layer) };
+            applyFrame(current.set, currentFrame);
+            presence = layer.update(heldTime) * currentFrame.opacity;
+            disposeSlot(previous);
         }
+
+        // Do not retire the outgoing image before the incoming content itself is
+        // legible. Root opacity alone is not sufficient: Hero chunks and a ribbon
+        // awaiting layout can remain fully transparent after the root enters.
+        current.presented = Number.isFinite(presence) && presence >= .02;
+        if (outgoing) {
+            const elapsed = timeSec - outgoing.boundary;
+            const handoff = resolveCineramaHandoff(elapsed, outgoing.duration, presence);
+            if (!continuous || elapsed < 0 || handoff.complete || !next && timeSec >= current.plan.window.endTime) {
+                disposeSlot(outgoing);
+                outgoing = null;
+            } else {
+                const progress = handoff.progress;
+                applyFrame(outgoing.set, outgoing.relay
+                    ? CINERAMA_IDLE_ANIMATION_FRAME
+                    : resolveCineramaTransitionExitFrame(outgoing.plan.transition, progress, outgoing.plan.seed));
+                applyBandOpacity(outgoing.setBands, resolveCineramaBandExitPresence(progress));
+                if (outgoing.relay || outgoing.keepUpdating) {
+                    try {
+                        // Prevent an internal relay from tearing away the last
+                        // visible image before its replacement can be measured.
+                        outgoing.layer.update(outgoing.relay && presence < .18 ? outgoing.boundary - .001 : timeSec);
+                    } catch (error) {
+                        console.warn('[cinerama] exit update failed; retaining last painted frame', error);
+                    }
+                }
+            }
+        }
+        const bandEnterWindow = current.plan.prevPlan && outgoing?.plan === current.plan.prevPlan
+            ? outgoing.duration : 0;
+        let bandPresence = 1;
+        if (phase === 'pre') bandPresence = 0;
+        else if (bandEnterWindow > 0 && timeSec < current.plan.startTime + bandEnterWindow) {
+            bandPresence = resolveCineramaBandEnterPresence((timeSec - current.plan.startTime) / bandEnterWindow);
+        } else if (phase === 'exit') bandPresence = resolveCineramaBandExitPresence(progress);
+        applyBandOpacity(current.setBands, bandPresence);
+
     };
 
     /*
@@ -582,27 +548,20 @@ const mountCinerama = (element, ctx) => {
         renderedIndex = -1;
     };
 
-    // Static previews (mode cards, thumbnails) have no transport: draw the
-    // active line once, held, instead of subscribing to time.
-    if (ctx.staticMode) {
-        const index = ctx.staticLineIndex ?? 0;
-        const plan = program.plans[index] ?? program.plans[0];
-        paint(plan ? plan.window.startTime + 0.25 : 0);
-        return () => {
-            disposeLayers();
-            offReading();
-            stage.dispose();
-        };
-    }
-
-    paint(ctx.lyricTime.get());
-    const offTime = ctx.onLyricTime(paint);
-    /*
-     * 主题 / 背景 / 旋钮的检测都在 paintFrame 里，而暂停时歌词时钟不走、onLyricTime 不触发。
-     * 这些变化宿主只发 onChange（契约里写明暂停时也会发），所以这里也要重画一帧，
-     * 否则画面会停在旧配色 / 旧布局，直到恢复播放才更新。
-     */
-    const offChanges = ctx.onChange(() => paint(ctx.lyricTime.get()));
+    // Static preview and reduced-motion hosts still receive lyric/document
+    // updates, but StageRuntime never schedules an idle playback loop for them.
+    const paintForContext = (timeSec) => {
+        if (ctx.staticMode) {
+            const index = ctx.staticLineIndex ?? 0;
+            const plan = program.plans[index] ?? program.plans[0];
+            const line = ctx.lines?.[index];
+            const start = Number.isFinite(line?.startTime) ? line.startTime : plan?.window.startTime;
+            paint(Number.isFinite(start) ? start + .25 : 0);
+        } else paint(timeSec);
+    };
+    paintForContext(ctx.lyricTime.get());
+    const offTime = ctx.onLyricTime(paintForContext);
+    const offChanges = ctx.onChange(() => paintForContext(ctx.lyricTime.get()));
 
     return () => {
         offTime();

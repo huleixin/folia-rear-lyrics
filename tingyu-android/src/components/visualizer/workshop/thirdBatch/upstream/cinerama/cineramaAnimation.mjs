@@ -66,3 +66,30 @@ export const resolveCineramaUnitProgress = (unit, time, { enter = 0.3 } = {}) =>
     const duration = Math.min(enter, span * 0.5);
     return smoothstep((time - (unit?.startTime ?? 0)) / duration);
 };
+
+// Hold real content through the interval before another readable lyric. The
+// final outro remains intentionally time-driven and may become background-only.
+export const resolveCineramaPresentation = (window, time, hasNext) => ({
+    time: hasNext ? Math.min(time, window.endTime) : time,
+    ...resolveCineramaLinePhase(window, time, { exit: hasNext ? 0 : 0.22 }),
+});
+
+// Preserve the existing smoothstep/scale motion, but keep the last chunk of
+// a non-terminal line in its completed pose. Earlier chunks now cross the next
+// chunk's entrance instead of independently fading out before that boundary.
+export const resolveCineramaHeroChunkFrame = (chunk, time, { last, retainTail, enter, exit }) => {
+    const span = Math.max(0.001, chunk.endTime - chunk.startTime);
+    const enterSec = Math.max(0.000001, Math.min(enter, span * 0.4));
+    const exitSec = Math.max(0.000001, Math.min(exit, span * 0.35));
+    const keep = last && retainTail;
+    const exitAt = last ? chunk.endTime - exitSec : chunk.endTime;
+    const sample = Math.min(time, chunk.endTime);
+    const visible = time >= chunk.startTime && (keep || time <= exitAt + exitSec);
+    const fadeIn = visible ? resolveCineramaUnitProgress(
+        { startTime: chunk.startTime, endTime: chunk.startTime + enterSec * 2 }, sample, { enter: enterSec },
+    ) : 0;
+    const fadeOut = visible && !keep ? resolveCineramaUnitProgress(
+        { startTime: exitAt, endTime: exitAt + exitSec * 2 }, time, { enter: exitSec },
+    ) : 0;
+    return { sample, fadeIn, opacity: fadeIn * (1 - fadeOut), visible };
+};

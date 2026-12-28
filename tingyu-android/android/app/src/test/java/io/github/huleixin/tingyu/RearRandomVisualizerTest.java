@@ -66,6 +66,20 @@ public class RearRandomVisualizerTest {
         assertFalse(new JSONObject(RearLyricsState.snapshot(next.getInt("revision"))).has("config"));
         RearNativeTrack.clear();
     }
+    @Test public void everyUnchangedRoundUsesEachCandidateExactlyOnceAcrossManyTracks() throws Exception {
+        JSONObject policy=policy("full-shuffle-round");
+        java.util.Set<String> modes=new java.util.HashSet<>(java.util.Arrays.asList("classic","hanabi","monet"));
+        String previous=RearRandomVisualizer.select(policy,"A","classic");
+        java.util.Set<String> round=new java.util.HashSet<>();round.add(previous);
+        for(int i=0;i<59;i++){
+            String song="shuffled-"+i;
+            String selected=RearRandomVisualizer.select(policy,song,"classic");
+            assertNotEquals(previous,selected);assertTrue(round.add(selected));
+            assertEquals(selected,RearRandomVisualizer.select(policy,song,"monet"));
+            previous=selected;if(round.size()==modes.size()){assertEquals(modes,round);round.clear();}
+        }
+        assertTrue(round.isEmpty());
+    }
     @Test public void poolEditsTakeEffectOnNextTrackNotOnCurrentFrame() throws Exception {
         JSONObject cfg = policy("edit-free-pool");
         String first = RearRandomVisualizer.select(cfg, "playing", "classic");

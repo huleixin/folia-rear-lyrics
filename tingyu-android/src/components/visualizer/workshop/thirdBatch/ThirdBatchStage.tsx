@@ -16,7 +16,7 @@ const finite=(v:number,lo:number,hi:number)=>Number.isFinite(v)?Math.min(hi,Math
 const transparent=(p:Props)=>p.descriptor.settings.transparentBackground===true||(p.descriptor.target==='front'&&p.background?.transparent===true);
 export default React.memo(function ThirdBatchStage(props:Props){
  const root=useRef<HTMLDivElement>(null),host=useRef<HTMLDivElement>(null),empty=useRef<HTMLDivElement>(null),latest=useRef(props);
- const runtime=useRef<StageRuntime|null>(null),resizeNow=useRef<(()=>void)|null>(null);
+ const runtime=useRef<StageRuntime|null>(null),resizeNow=useRef<(()=>void)|null>(null),clearChangedTrack=useRef<(()=>void)|null>(null);
  latest.current=props;
  const projected=useMemo(()=>projectLyrics(props.lines),[props.lines]);
  const lyricDocument=useMemo(()=>JSON.stringify(projected),[projected]);
@@ -58,8 +58,9 @@ export default React.memo(function ThirdBatchStage(props:Props){
    return themeValue;
   };
   const transitions=new WeakMap<Animation,number>();
+  const cinerama=props.descriptor.id==='ext:tingyu.cinerama';
   const bridge={
-   get lines(){return current.current.lines;},get song(){return{id:latest.current.trackInstance,title:latest.current.songTitle,artist:latest.current.songArtist,album:''};},
+   get lyricDocumentKey(){return current.current.lyricDocument;},get lines(){return current.current.lines;},get song(){return{id:latest.current.trackInstance,title:latest.current.songTitle,artist:latest.current.songArtist,album:''};},
    get seed(){return String(latest.current.seed??latest.current.trackInstance);},get staticMode(){return latest.current.staticMode===true||mq?.matches===true;},
    get staticLineIndex(){return frame?.lineIndex??latest.current.currentLineIndex;},isPreview:props.staticMode===true,
    lyricTime:{get:()=>frame?.lyricTime??latest.current.currentTime.get()},getLineIndex:()=>frame?.lineIndex??-1,isPaused:()=>frame?.paused??true,
@@ -78,6 +79,10 @@ export default React.memo(function ThirdBatchStage(props:Props){
    const result=painter.mount(mountPoint,bridge);if(typeof result==='function')disposePainter=result;
    dirty=true;
   };
+  // Never show a frame left by another track while the asynchronous frame
+  // driver is awaiting its first sample. Same-track revisions use the live
+  // Cinerama program and preserve its mounted surface.
+  clearChangedTrack.current=()=>{if(cinerama&&disposePainter&&mountedTrack!==current.current.context.track.instance){cancelReady?.();drop();mountedTrack='';readyCallback=undefined;readyRequest=undefined;}};
   const stage=new StageRuntime(current.current.context,{
    enabled,continuous:()=>true,schedule:props.frameDriver?.schedule??requestVisualizerAnimationFrame,cancel:props.frameDriver?.cancel??cancelVisualizerAnimationFrame,
    sample:()=>({time:latest.current.currentTime.get(),paused:latest.current.paused===true||mq?.matches===true,
@@ -86,7 +91,7 @@ export default React.memo(function ThirdBatchStage(props:Props){
     frame=f;size=s;if(!activate)return;
     // Original engines compile the lyric document at mount. Late downloads, corrections
     // and translations must refresh that snapshot; equal clock/config updates must not.
-    if(!disposePainter||mountedTrack!==c.track.instance||mountedDocument!==current.current.lyricDocument||f.discontinuity&&f.lyricTime>0&&mountedTrack.length>0)mount();
+    if(!disposePainter||mountedTrack!==c.track.instance||!cinerama&&(mountedDocument!==current.current.lyricDocument||f.discontinuity&&f.lyricTime>0&&mountedTrack.length>0))mount();
     if(dirty){for(const fn of events.change)fn();dirty=false;}
     for(const fn of events.time)fn(f.lyricTime);for(const fn of events.frame)fn(f.lyricTime*1000);
     // CSS entrances/transitions share the lyric clock, including paused and seeked frames.
@@ -142,9 +147,9 @@ export default React.memo(function ThirdBatchStage(props:Props){
   const quality=subscribeStageQuality(resize);resize();
   pendingMount=true;void loadReviewedStage(props.descriptor.id).then(fn=>{if(!dead){activate=fn;pendingMount=false;stage.reconcile(true);}}).catch(()=>{if(!dead)latest.current.onSurfaceError?.();});
   void pendingMount;
-  return()=>{dead=true;runtime.current=null;resizeNow.current=null;observer.disconnect();rasterObserver.disconnect();offTime();quality();document.removeEventListener('visibilitychange',visibility);document.fonts?.removeEventListener('loadingdone',font);mq?.removeEventListener('change',font);stage.dispose();};
+  return()=>{dead=true;runtime.current=null;resizeNow.current=null;clearChangedTrack.current=null;observer.disconnect();rasterObserver.disconnect();offTime();quality();document.removeEventListener('visibilitychange',visibility);document.fonts?.removeEventListener('loadingdone',font);mq?.removeEventListener('change',font);stage.dispose();};
  },[props.descriptor.id,props.descriptor.versionCode,props.currentTime,props.frameDriver]);
- useLayoutEffect(()=>{runtime.current?.update(context,true);runtime.current?.reconcile(true);},[context,props.descriptor.settings,props.paused,props.enabled,props.onSurfaceReady,props.surfaceRequest]);
+ useLayoutEffect(()=>{clearChangedTrack.current?.();runtime.current?.update(context,true);runtime.current?.reconcile(true);},[context,props.descriptor.settings,props.paused,props.enabled,props.onSurfaceReady,props.surfaceRequest]);
  useLayoutEffect(()=>{resizeNow.current?.();},[props.rearSafeArea,lines.length]);
  return <div ref={root} role="img" aria-label={THIRD_BATCH_METADATA[props.descriptor.id].name} data-workshop-third={props.descriptor.id} style={{position:'absolute',inset:0,overflow:'hidden',pointerEvents:'none',opacity:props.visualizerOpacity??1,background:transparent(props)?'transparent':props.theme.backgroundColor}}>
   <div ref={host} style={{position:'absolute',overflow:'hidden',pointerEvents:'none'}}/>

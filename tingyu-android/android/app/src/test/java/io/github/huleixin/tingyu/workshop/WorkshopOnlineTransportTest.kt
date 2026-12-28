@@ -13,6 +13,13 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 class WorkshopOnlineTransportTest {
+    @Test fun exact138ThemeNeedsMatchingBuildAndHostFloor(){
+        val build="tingyu-theme-1.2.38-f809854ecdb3-maml"
+        assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.38",build,616,616))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.38",build,616,615))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.38",build,615,616))
+        assertFalse(ProtectedThemeVersionPolicy.accepts("1.2.38","tingyu-theme-1.2.38-000000000000-maml",616,616))
+    }
     @Test fun exact137ThemeNeedsMatchingBuildAndHostFloor(){
         val build="tingyu-theme-1.2.37-08ea821bdc20-maml"
         assertTrue(ProtectedThemeVersionPolicy.accepts("1.2.37",build,615,615))

@@ -6,12 +6,17 @@ import {THIRD_BATCH_METADATA} from '../../shared/workshopThirdBatch.mjs';
 // Compile reviewed local source into per-mount factories: no eval, plugin loader or remote code.
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 const base=resolve(root,'src/components/visualizer/workshop/thirdBatch');
+const only=process.argv[2];
+if(only&&!Object.values(THIRD_BATCH_METADATA).some(record=>record.slug===only))
+ throw Error('unknown third-batch engine: '+only);
 await mkdir(resolve(base,'compiled'),{recursive:true});
 for(const [slug,entry] of [['huayu','huayuEngineEntry'],['zhaixing','zhaixingEngineEntry']]){
+ if(only&&slug!==only)continue;
  const build=await rolldown({input:resolve(base,'upstream',slug,'vendor/build/src',entry+'.ts'),platform:'browser'});
  try{await build.write({format:'esm',file:resolve(base,'upstream',slug,'vendor',slug+'-engine.mjs'),minify:false,codeSplitting:false});}finally{await build.close();}
 }
 for(const record of Object.values(THIRD_BATCH_METADATA)){
+ if(only&&record.slug!==only)continue;
  const build=await rolldown({input:resolve(base,'upstream',record.slug,'client.mjs'),platform:'browser',treeshake:true});
  try{
   const generated=await build.generate({format:'iife',name:'ReviewedStage',exports:'named',codeSplitting:false,minify:false});

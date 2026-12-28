@@ -17,3 +17,12 @@ test('615 theme accepts only the exact 1.2.37 build and floor',()=>{
  assert.equal(themeVersionFor('tingyu-theme-1.2.37-000000000000-maml',615),null);
  assert.equal(themeVersionFor(build.replace('-maml','-html'),615),null);
 });
+
+test('616 theme accepts only the exact 1.2.38 build and floor',()=>{
+ const build='tingyu-theme-1.2.38-f809854ecdb3-maml';
+ assert.equal(themeVersionFor(build,616),'1.2.38');
+ assert.equal(themeVersionFor(build,615),null);
+ assert.equal(themeVersionFor('tingyu-theme-1.2.38-000000000000-maml',616),null);
+ assert.equal(themeVersionFor(build.replace('-maml','-html'),616),null);
+ assert.equal(themeVersionFor('tingyu-theme-1.2.37-08ea821bdc20-maml',615),'1.2.37');
+});

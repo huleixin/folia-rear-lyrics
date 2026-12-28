@@ -49,8 +49,7 @@ const TRANSITION_MAX_SEC = 0.28;
 const TRANSITION_RATIO = 0.22;
 /*
  * 相邻判定：下一行的起始离这一行的窗口结束超过这个间隔，就算**有空档**。
- * 有空档就没有交叉对象——把上一句一直挂在屏上等下一句很怪，所以那一档退回
- * 行自己的 exit 包络（自己淡出），不做交叉。
+ * 有空档不走丝带接力；普通溶解仍在下一句可见后交接，避免长间隔背景空白。
  * 取 0.6 而不是「转场窗口那么长」：行窗口的 endTime 已被钳到下一行 start，
  * 密集段落的 gap 本来就是 0，真正会落在 0~0.6 之间的是稍松一点的句间呼吸，
  * 那种还该算紧邻；再长就是间奏了。
@@ -200,3 +199,11 @@ export const resolveCineramaBandEnterPresence = (progress) => (
 export const pickCineramaTransitionKind = (seed, previous) => (
     chooseCineramaWithoutRepeat(CINERAMA_TRANSITION_POOL, seed, previous) ?? 'dissolve'
 );
+
+// A candidate root can be opaque while its children are still unpainted. Until
+// actual content is readable, bound the outgoing dissolve to half its progress.
+export const resolveCineramaHandoff = (elapsed, duration, incomingPresence) => {
+    const ready = incomingPresence >= 0.18;
+    const nominal = clamp01(elapsed / Math.max(0.001, duration));
+    return { complete: elapsed >= duration && ready, progress: ready ? nominal : Math.min(nominal, 0.5) };
+};

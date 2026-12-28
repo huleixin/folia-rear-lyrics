@@ -41,6 +41,18 @@ public class RearColdVisualConfigTest {
         assertNotNull(RearColdVisualConfig.build(o,false,null,null));
     }
 
+    @Test public void coldAppearanceRetainsOnlyValidatedIndependentRandomSettings() throws Exception {
+        JSONObject raw=new JSONObject().put("visualizerMode","hanabi").put("randomVisualizer",new JSONObject()
+            .put("enabled",true).put("modes",new org.json.JSONArray().put("hanabi").put("ext:local.bad").put("classic"))
+            .put("seed","rear-123:rear").put("initialSongKey","private song id").put("outputSessionId","private output")
+            .put("workshopOnly",true).put("workshopExtensionIds",new org.json.JSONArray().put("ext:tingyu.cinerama").put("ext:tingyu.cinerama").put("file:SECRET")));
+        JSONObject cold=RearColdVisualConfig.build(owner(),false,null,raw);
+        JSONObject policy=cold.getJSONObject("randomVisualizer");
+        assertEquals("rear-123:rear",policy.getString("seed"));assertTrue(policy.getBoolean("workshopOnly"));
+        assertEquals(2,policy.getJSONArray("modes").length());assertEquals("ext:tingyu.cinerama",policy.getJSONArray("workshopExtensionIds").getString(0));
+        assertEquals(1,policy.getJSONArray("workshopExtensionIds").length());
+        assertFalse(policy.has("initialSongKey"));assertFalse(policy.has("outputSessionId"));assertFalse(policy.toString().contains("SECRET"));
+    }
     @Test public void currentExplicitFrontendStateAlwaysWins() throws Exception{
         for(JSONObject cfg:new JSONObject[]{
             new JSONObject().put("activePlaybackContext","stage").put("hasTrack",true),

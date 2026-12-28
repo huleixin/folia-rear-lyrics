@@ -5,7 +5,7 @@ import type { VisualizerMode } from '../types';
 // A lightweight pool contract: importing settings must not import all renderer chunks.
 export const RANDOM_VISUALIZER_POOL_STORAGE_KEY = 'random_visualizer_modes';
 export const RANDOM_VISUALIZER_SESSION_SEED = Math.random().toString(36).slice(2);
-export type SongVisualizerPolicy = { enabled: boolean; modes: VisualizerMode[]; seed: string; initialSongKey: string; workshopDefaultAll?: boolean };
+export type SongVisualizerPolicy = { enabled: boolean; modes: VisualizerMode[]; seed: string; initialSongKey: string; workshopDefaultAll?: boolean; workshopExtensionIds?: string[]; workshopOnly?: boolean };
 
 /** Manual style changes take effect for the current song; random selection resumes on the next song. */
 export class SongVisualizerPolicyTracker {

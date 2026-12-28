@@ -43,6 +43,35 @@ class WorkshopRearAutomationTest {
         s.put("supportedTargets",JSONArray(listOf("front")))
         assertTrue(WorkshopRearAutomation.candidates(policy(true),s).isEmpty())
     }
+    @Test fun explicitRearPoolIncludesOnlyCurrentApprovedIdsAndNoHardcodedList(){
+        val s=snapshot();val newId="ext:local.future"
+        s.getJSONArray("installed").put(JSONObject().put("available",true).put("manifest",JSONObject()
+            .put("id",newId).put("targets",JSONArray(listOf("rear")))))
+        val p=policy(false).put("workshopExtensionIds",JSONArray(listOf(ids[2],newId,ids[2],"ext:invalid/path")))
+        assertEquals(listOf(ids[2],newId),WorkshopRearAutomation.candidates(p,s))
+        s.getJSONArray("installed").getJSONObject(2).put("availability",JSONObject().put("rear",JSONObject().put("canUse",false)))
+        assertEquals(listOf(newId),WorkshopRearAutomation.candidates(p,s))
+        assertEquals(ids.filter{it!=ids[2]}+newId,WorkshopRearAutomation.candidates(policy(true),s))
+        // Removing an installed stage changes only the effective pool, never the saved request.
+        assertEquals(4,p.getJSONArray("workshopExtensionIds").length())
+    }
+    @Test fun onlyWorkshopFallsBackWithoutChangingSavedIntentAndBackendsHaveIndependentLedgers(){
+        val p=policy(false).put("workshopOnly",true).put("seed","rear-profile:rear")
+            .put("workshopExtensionIds",JSONArray(ids))
+        val builtins=listOf("classic","monet")
+        for(backend in listOf("shizuku","lsp","theme")){
+            val scoped=JSONObject(p.toString()).put("seed",WorkshopRearAutomation.selectionSeed(p,backend))
+                .put("modes",JSONArray(WorkshopRearAutomation.selectionModes(p,builtins,ids)))
+            val drawn=(1..ids.size).map{RearRandomVisualizer.select(scoped,"synthetic-$it","classic")}
+            assertEquals(ids.toSet(),drawn.toSet());assertEquals(ids.size,drawn.distinct().size)
+            assertEquals(drawn.last(),RearRandomVisualizer.select(scoped,"synthetic-${ids.size}","monet"))
+        }
+        assertEquals(3,listOf("lsp","shizuku","theme").map{WorkshopRearAutomation.selectionSeed(p,it)}.distinct().size)
+        assertEquals(builtins,WorkshopRearAutomation.selectionModes(p,builtins,emptyList()))
+        assertEquals("monet",WorkshopRearAutomation.builtinFallback(builtins,"monet"))
+        assertEquals("classic",WorkshopRearAutomation.builtinFallback(builtins,"invalid"))
+        assertTrue(p.optBoolean("workshopOnly"));assertEquals(ids.size,p.getJSONArray("workshopExtensionIds").length())
+    }
     private fun director(mode:String, configured:Boolean=true, installed:Boolean=true)=JSONObject()
         .put("installed",installed).put("screens",JSONObject().put("rear",JSONObject().put("mode",mode).put("configured",configured)))
     @Test fun coldDirectorSnapshotDoesNotOwnOrSettleARealPaidUsersManualStage(){

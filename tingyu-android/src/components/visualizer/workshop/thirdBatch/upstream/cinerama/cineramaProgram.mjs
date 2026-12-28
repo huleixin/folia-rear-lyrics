@@ -42,7 +42,12 @@ export const compileCineramaProgram = (lines, seed = 'cinerama', meta = {}) => {
     let previousTransition = null;
     let previousStyle = null;
 
-    const plans = (lines ?? []).map((line, index) => {
+    // An empty marker is a gap, not a replacement lyric layer. Keep indices and
+    // the previous/next chain coherent when providers send empty word arrays.
+    const visibleLines = (lines ?? []).filter(line => [line?.fullText, line?.translation,
+        line?.romanization, ...(Array.isArray(line?.words) ? line.words : []).map(word => word?.text)]
+        .some(text => typeof text === 'string' && text.trim()));
+    const plans = visibleLines.map((line, index) => {
         const raw = resolveCineramaLineWindow(line);
         /*
          * Never let the visual tail run into the next line's start.
@@ -52,7 +57,7 @@ export const compileCineramaProgram = (lines, seed = 'cinerama', meta = {}) => {
          * 的窗口也塌成 NaN，`findCineramaPlanAtTime` 从此跳过它、画面停在上一行。
          * 这里按「取不到有限值就当没有下一行」处理，与 resolveCineramaLineWindow 同一口径。
          */
-        const nextStart = Number.isFinite(lines[index + 1]?.startTime) ? lines[index + 1].startTime : Number.POSITIVE_INFINITY;
+        const nextStart = Number.isFinite(visibleLines[index + 1]?.startTime) ? visibleLines[index + 1].startTime : Number.POSITIVE_INFINITY;
         const clampedEnd = Math.min(raw.endTime, nextStart);
         const window = {
             startTime: raw.startTime,

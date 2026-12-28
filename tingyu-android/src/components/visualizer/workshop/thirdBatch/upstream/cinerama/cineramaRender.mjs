@@ -8,7 +8,7 @@ import {
     resolveCineramaStyleKind,
     ribbonRelaySeed,
 } from './cineramaTreatment.mjs';
-import { resolveCineramaUnitProgress } from './cineramaAnimation.mjs';
+import { resolveCineramaHeroChunkFrame, resolveCineramaUnitProgress } from './cineramaAnimation.mjs';
 import { resolveCineramaLayout } from './cineramaLayout.mjs';
 import {
     ribbonBoxLength,
@@ -562,12 +562,15 @@ const buildSmallType = ({ plan, style, palette, set, readOptions }) => {
         root: host,
         update: (time) => {
             const { unitStagger } = readOptions();
+            let presence = 0;
             spans.forEach((span, index) => {
                 const progress = resolveCineramaUnitProgress(plan.units[index], time, { enter: 0.3 * unitStagger });
                 const jitter = cineramaHash01(plan.seed, index, 7);
+                presence = Math.max(presence, progress);
                 set(span, 'opacity', progress.toFixed(3));
                 set(span, 'transform', `translate3d(0, ${((1 - progress) * (8 + jitter * 10)).toFixed(2)}%, 0) scale(${(0.94 + 0.06 * progress).toFixed(3)})`);
             });
+            return presence;
         },
     };
 };
@@ -589,7 +592,7 @@ const buildSmallType = ({ plan, style, palette, set, readOptions }) => {
  * 所有层的盒子都收紧到字身（`left/top:50%` + 静态 `translate(-50%,-50%)`），
  * 蒙版量的是**字**而不是整屏——否则字只占屏宽中间一段，两头会有大半程空扫。
  */
-const buildHero = ({ plan, style, palette, set, readOptions }) => {
+const buildHero = ({ plan, style, palette, set, readOptions, retainTail }) => {
     const host = createDiv([
         'position:absolute', 'inset:0', 'overflow:hidden', ...skinOf(palette),
     ].join(';'));
@@ -661,16 +664,18 @@ const buildHero = ({ plan, style, palette, set, readOptions }) => {
             const { unitStagger } = readOptions();
             const enter = 0.18 * unitStagger;
             const exit = 0.12 * unitStagger;
-            chunks.forEach(({ element, outline, fill, chunk }) => {
-                if (time < chunk.startTime || time > chunk.endTime) {
+            let presence = 0;
+            chunks.forEach(({ element, outline, fill, chunk }, index) => {
+                const span = Math.max(0.001, chunk.endTime - chunk.startTime);
+                const frame = resolveCineramaHeroChunkFrame(chunk, time, {
+                    last: index === chunks.length - 1, retainTail, enter, exit,
+                });
+                if (!frame.visible) {
                     set(element, 'opacity', '0');
                     return;
                 }
-                // 窗口给到 enter 的两倍：resolveCineramaUnitProgress 内部会把时长钳到窗口的一半，
-                // 传一倍时长等于把闪入压到 enter/2，读起来是硬切而不是闪现。
-                const fadeIn = resolveCineramaUnitProgress({ startTime: chunk.startTime, endTime: chunk.startTime + enter * 2 }, time, { enter });
-                const fadeOut = resolveCineramaUnitProgress({ startTime: chunk.endTime - exit * 2, endTime: chunk.endTime }, time, { enter: exit });
-                const visible = fadeIn * (1 - fadeOut);
+                const { sample, fadeIn, opacity: visible } = frame;
+                presence = Math.max(presence, visible);
                 set(element, 'opacity', visible.toFixed(3));
                 /*
                  * **块级持续运动**：挂住的那一段里字一直在放大/缩小/移动，落位后不是死字。
@@ -682,8 +687,7 @@ const buildHero = ({ plan, style, palette, set, readOptions }) => {
                  * 幅度按窗口长度归一到 `motionRefSec`：短闪没时间"持续"，走少一点；
                  * 长窗口也不会走过界。**不带旋转**：大字报可以有斜体，不能有偏转角度。
                  */
-                const span = Math.max(0.001, chunk.endTime - chunk.startTime);
-                const u = Math.min(1, Math.max(0, (time - chunk.startTime) / span));
+                const u = Math.min(1, Math.max(0, (sample - chunk.startTime) / span));
                 const { motion } = chunk;
                 const amount = Math.min(1, span / CINERAMA_TUNING.hero.motionRefSec);
                 const driftX = motion ? motion.xFrom * (1 - u) * amount : 0;
@@ -750,6 +754,7 @@ const buildHero = ({ plan, style, palette, set, readOptions }) => {
                     }
                 }
             });
+            return presence;
         },
     };
 };
@@ -2152,6 +2157,7 @@ const buildRibbon = ({ plan, style, palette, set, readOptions, relay }) => {
         root: host,
         update: (time) => {
             const { ribbonDrift } = readOptions();
+            let presence = 0;
             relayout.nextFrame();
             const canMeasure = relayout.allowed();
             strips.forEach((entry) => {
@@ -2205,6 +2211,7 @@ const buildRibbon = ({ plan, style, palette, set, readOptions, relay }) => {
                  */
                 set(outer, 'transform', `translate3d(0, ${drift.toFixed(3)}px, 0) rotate(${(strip.angleDeg + swing).toFixed(2)}deg) translateX(${axial.toFixed(3)}px)`);
                 if (!laid) return;
+                presence = Math.max(presence, opacity);
                 /*
                  * 原点统一取本行起始：接力继承的丝带文字换过（内容从头排起），
                  * 交接那一刻本来就要整段换内容，从 0 起滚正好。
@@ -2214,6 +2221,7 @@ const buildRibbon = ({ plan, style, palette, set, readOptions, relay }) => {
                 const offset = Math.min(elapsed * entry.pxPerSec, entry.maxTravelPx);
                 set(inner, 'transform', `translateX(${(-offset).toFixed(3)}px)`);
             });
+            return presence;
         },
         dispose: () => {
             dead = true;
@@ -2228,17 +2236,17 @@ const CINERAMA_STYLE_BUILDERS = {
     'ribbon-collage': buildRibbon,
 };
 
-const buildStyleLayer = ({ kind, plan, style, palette, set, readOptions, relay }) => {
+const buildStyleLayer = ({ kind, plan, style, palette, set, readOptions, relay, retainTail }) => {
     /*
      * 斜切丝带**一条带都没有**就整层不画：空行（既无原文也无译文）排不出内容，
      * 而它又是「只留丝带权重」时唯一能抽到的样式——那种情况下屏上该是干净的屏体，
      * 不是几条空胶带（`ribbonTextsOf` 返回空数组，解算层因此给出空 strips）。
      */
     if (kind === 'ribbon-collage' && !(style?.strips?.length > 0)) {
-        return { root: createDiv('position:absolute;inset:0;'), update: () => {}, kind };
+        return { root: createDiv('position:absolute;inset:0;'), update: () => 0, kind };
     }
     const build = CINERAMA_STYLE_BUILDERS[kind] ?? buildSmallType;
-    return build({ plan, style, palette, set, readOptions, relay });
+    return build({ plan, style, palette, set, readOptions, relay, retainTail });
 };
 
 /*
@@ -2269,7 +2277,7 @@ export const cineramaOutgoingKeepsMoving = (layer) => layer?.kind === 'ribbon-co
  *
  * 组合顺序：样式（正片）→ 叠加的跑马灯带。
  */
-export const buildCineramaLayer = ({ plan, palette, options, getOptions, getBandOptions, contentBounds = null, relay = null }) => {
+export const buildCineramaLayer = ({ plan, palette, options, getOptions, getBandOptions, contentBounds = null, relay = null, retainTail = false }) => {
     const set = createStyleWriter();
     const readOptions = getOptions ?? (() => options ?? resolveCineramaOptions());
     const resolved = options ?? readOptions();
@@ -2308,7 +2316,7 @@ export const buildCineramaLayer = ({ plan, palette, options, getOptions, getBand
      */
     const envelope = createDiv('position:absolute;inset:0;');
 
-    const main = buildStyleLayer({ kind, plan, style, palette, set, readOptions, relay });
+    const main = buildStyleLayer({ kind, plan, style, palette, set, readOptions, relay, retainTail });
     envelope.append(main.root);
 
     // 四边走 SVG textPath 环（自带 ResizeObserver，随层销毁），双带保持整条字带平移。
@@ -2336,8 +2344,9 @@ export const buildCineramaLayer = ({ plan, palette, options, getOptions, getBand
     if (bands) root.append(bands.root);
 
     const update = (time) => {
-        main.update(time);
+        const presence = main.update(time);
         if (bands) bands.update(time);
+        return typeof presence === 'number' ? presence : 1;
     };
     update(plan.window.startTime);
 
