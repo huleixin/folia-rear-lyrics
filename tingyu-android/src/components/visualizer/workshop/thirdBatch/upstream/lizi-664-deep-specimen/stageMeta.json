@@ -95,7 +95,7 @@
   },
   "metadata": {
     "slug": "lizi-664-deep-specimen",
-    "name": "深渊标本",
+    "name": "深潜",
     "version": "1.0.0",
     "author": "听屿原创同风格实现（非原版移植）",
     "sourceUrl": "https://github.com/furry-maimai-fork/lizi-mods",
@@ -108,7 +108,8 @@
       "dynamic"
     ],
     "audioReactive": true,
-    "originalAlternative": true
+    "originalAlternative": true,
+    "englishName": "Deep Scan"
   },
   "labels": {
     "transparentBackground": "透明背景",

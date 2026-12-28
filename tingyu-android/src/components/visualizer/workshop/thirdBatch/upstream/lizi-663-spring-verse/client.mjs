@@ -59,6 +59,14 @@ export function emphasisFor(text,glyphs,seed,idx){
  if(!scored.length)return {whole:true,from:0,to:glyphs.length};
  const chosen=scored.sort((a,b)=>b.score-a.score)[0];
  let from=chosen.from,to=chosen.to;
+ // Long phrases sometimes use a broad emphasis group after a quiet lead-in.
+ // Keep the phrase stable, preserve complete language units rather than
+ // resizing the active character, and avoid forcing a group on all rows.
+ if(count>=9&&hash(seed+':broad')%4===0){
+   const candidates=tokens.filter(t=>t.from>=2&&t.from<=glyphs.length-3);
+   const start=candidates.find(t=>glyphs.length-t.from>=4&&glyphs.length-t.from<=7);
+   if(start){from=start.from;to=glyphs.length;}
+ }
  // When the line is a compact phrase, the emphasis can contain the adjacent
  // meaningful token, creating a two/three-character focal phrase.
  if(to-from===1 && count>=6 && hash(seed+':compound')%3===0){
@@ -146,28 +154,37 @@ export function makeLayout(g,f,line,glyphs,idx){
   placeRun(items,run,originX,originY,'main',weight,0);
  }else{
   const head=stripSpaces(glyphs.slice(0,emphasis.from)),hero=stripSpaces(glyphs.slice(emphasis.from,emphasis.to)),tail=stripSpaces(glyphs.slice(emphasis.to));
-  const desired=Math.min(w*(narrow?.39:.18),h*(hero.length===1?.225:.165))*sz;
+  const variation=[.135,.165,.195,.215][hash(seed+':hero-scale')%4];
+  const desired=Math.min(w*(narrow?.39:.20),h*(hero.length===1?variation*1.14:variation))*sz;
   const heroBox=safeFit(g,hero,w*(narrow?.76:.67),h*.34,desired,weight,theme.font,0,2);
   const heroSize=heroBox.size;
-  const prefixSize=Math.max(smallPhysical?8:10,Math.min(heroSize*.28,h*.049))*Math.min(1.3,sz);
-  const suffixSize=Math.max(smallPhysical?9:12,Math.min(heroSize*.30,h*.063))*Math.min(1.3,sz);
-  const prefix=safeFit(g,head,w*.69,h*.14,prefixSize,normal,theme.font,prefixSize*.10,2);
-  const suffix=safeFit(g,tail,w*.62,h*.18,suffixSize,normal,theme.font,suffixSize*.06,2);
-  const gap=Math.max(4,heroSize*.08);
-  // Different sentence types make small text above, left and below. A long
-  // suffix or narrow safe area gets its own row; no clipping and no duplicate
-  // whole-line trace at the bottom.
-  const sideMode=!narrow&&heroBox.width+gap+suffix.width<w*.85&&idx%3!==2;
-  const leftMode=!narrow&&head.length<=2&&head.length>0&&idx%4===1&&heroBox.width+gap+prefix.width<w*.85;
+  const compact=!narrow&&head.length>=3&&hero.length<=3&&idx%3!==2;
+  // The reference uses three independent small-text placements on some lines:
+  // a quiet upper lead-in, the last lead-in unit left of the emphasis, and a
+  // smaller tail below it. Other lines remain ordinary upper/side captions.
+  const above=compact?head.slice(0,-(head.length>5?2:1)):head;
+  const left=compact?head.slice(above.length):[];
+  const prefixSize=Math.max(smallPhysical?7:9,Math.min(heroSize*.18,h*.032))*Math.min(1.3,sz);
+  const sideSize=Math.max(smallPhysical?8:10,Math.min(heroSize*.25,h*.044))*Math.min(1.3,sz);
+  const suffixSize=Math.max(smallPhysical?8:10,Math.min(heroSize*.27,h*.050))*Math.min(1.3,sz);
+  const prefix=safeFit(g,above,w*.65,h*.14,prefixSize,normal,theme.font,prefixSize*.14,2);
+  const side=safeFit(g,left,w*.20,h*.11,sideSize,normal,theme.font,sideSize*.05,1);
+  const suffix=safeFit(g,tail,w*.58,h*.16,suffixSize,normal,theme.font,suffixSize*.06,2);
+  const gap=Math.max(3,heroSize*.055);
+  const sideMode=!narrow&&!compact&&heroBox.width+gap+suffix.width<w*.85&&idx%3!==2;
+  const leftMode=!compact&&!narrow&&head.length<=2&&head.length>0&&idx%4===1&&heroBox.width+gap+prefix.width<w*.85;
   const upperH=prefix.height&&!leftMode?prefix.height+gap:0;
   const lowerH=suffix.height&&!sideMode?suffix.height+gap:0;
-  const leftW=leftMode?prefix.width+gap:0;
+  const leftW=compact&&side.width?side.width+gap:leftMode?prefix.width+gap:0;
   totalWidth=Math.max(leftW+heroBox.width+(sideMode?gap+suffix.width:0),!leftMode?prefix.width:0,!sideMode?leftW+suffix.width:0);
   totalHeight=upperH+heroBox.height+lowerH;
   originX=clamp(originX,r.left+pad,r.left+r.width-pad-totalWidth);
   originY=clamp(originY-totalHeight*.38,r.top+pad,r.top+r.height-pad-totalHeight);
   const heroX=originX+leftW,heroY=originY+upperH;
-  if(head.length)placeRun(items,prefix,leftMode?originX:heroX, leftMode?heroY+heroBox.height*.58-prefix.height*.5:originY,'context',normal,prefixSize*.10);
+  // Small lead-in starts on its own anchor, rather than enforcing all text
+  // left-aligned to a single giant hero. Compact layout leaves clear gaps.
+  if(above.length)placeRun(items,prefix,compact?originX:leftMode?originX:heroX, leftMode?heroY+heroBox.height*.58-prefix.height*.5:originY,'context',normal,prefixSize*.14);
+  if(left.length)placeRun(items,side,originX,heroY+heroBox.height*.62-side.height*.5,'context',normal,sideSize*.05);
   placeRun(items,heroBox,heroX,heroY,'hero',weight,0);
   if(tail.length)placeRun(items,suffix,sideMode?heroX+heroBox.width+gap:heroX,sideMode?heroY+heroBox.height*.57-suffix.height*.5:heroY+heroBox.height+gap,'context',normal,suffixSize*.06);
  }
@@ -194,10 +211,10 @@ function glyphTone(f,item,idx,fromCurrent){
  if(fromCurrent&&f.glyphs[idx]?.keyword)return {...item,keyword:f.glyphs[idx].keyword};
  return item;
 }
-function renderPlan(f,plan,items,{role,transition=1,time=f.time,current=false}){
+function renderPlan(f,plan,items,{role,transition=1,time=f.time,current=false,exitStart=Infinity}){
  const {g,safe:r,cfg,theme,still,bass}=f;
  const dim=clamp(cfg.dim,0,1),baseOpacity=clamp(cfg.opacity,.2,1);
- const previewGhost=.035+dim*.13;
+ const previewGhost=.12+dim*.23;
  const stiffness=clamp(cfg.stiffness,80,420),damping=clamp(cfg.damping,6,32);
  for(const p of plan.items){
   const raw=items[p.index];if(!raw)continue;
@@ -205,31 +222,41 @@ function renderPlan(f,plan,items,{role,transition=1,time=f.time,current=false}){
   const age=time-item.start,hero=p.kind!=='context';
   // A blurred suggestion of future words appears just ahead of the real
   // syllable; prior and sung words remain crisp at their stable anchor.
-  let opacity=1,blur=0,dy=0,scale=1,dx=0;
+  let opacity=1,blur=0,dy=0,scale=1,dx=0,tint=0;
   if(!still){
    if(age<0){
     if(!cfg.bg)continue;
-    const anticipation=smooth((age+.52)/.52);
-    opacity=previewGhost*(.3+.7*anticipation);
-    blur=Math.max(.15,Math.min(14,p.size*.16)*(1-.32*anticipation));
-    dy=p.size*.08*(1-anticipation);
-    scale=.96;
+    // A blurred large word is present before its turn, while tiny context
+    // letters stay unprinted until just before their own timing.
+    if(!hero&&age<-.16)continue;
+    const anticipation=smooth((age+.46)/.46);
+    opacity=(hero?previewGhost:.08)*(.43+.57*anticipation);
+    blur=Math.max(.15,Math.min(20,p.size*.18)*(1-.32*anticipation));
+    dy=-p.size*.055*(1-anticipation);
+    scale=1.035;
    }else{
     const appear=smooth(age/(hero?.18:.13));
-    opacity=previewGhost+(1-previewGhost)*appear;
+    opacity=(hero?previewGhost:.06)+(1-(hero?previewGhost:.06))*appear;
     blur=Math.min(13,p.size*.17)*(1-appear)**1.8;
     const response=spring(age,stiffness,damping);
     const offset=1-response;
-    dy=-p.size*(hero?.20:.10)*Math.max(-.36,Math.min(1,offset));
-    scale=1+Math.max(-.24,Math.min(.25,offset*(hero?.17:.095)));
+    dy=-p.size*(hero?.27:.10)*Math.max(-.36,Math.min(1,offset));
+    scale=1+Math.max(-.24,Math.min(.25,offset*(hero?.23:.095)));
     if(cfg.liquid){dy+=p.size*.016*Math.sin(f.time*2.2+p.index*.58)*Math.max(0,1-age*.24);}
     if(cfg.shake&&hero)dy-=bass*p.size*.015*Math.max(0,1-age/.25);
    }
   }
   if(role==='previous'){
-   const outgoing=clamp(transition);
-   opacity*=outgoing;
-   if(!still){blur+=Math.min(11,p.size*.12)*(1-outgoing);dy-=p.size*.09*(1-outgoing);}
+   if(!cfg.bg)continue;
+   // Clear the quiet context first and let the emphasized letters depart in
+   // reading order.  The remaining tail is briefly crisp while its neighbors
+   // soften towards the host accent, observed on both short and wide lines.
+   const progressIndex=p.index/Math.max(1,items.length-1);
+   const start=exitStart+(hero?(p.kind==='main'?0:.065)+progressIndex*.14:progressIndex*.045);
+   const elapsed=Math.max(0,time-start);
+   const outgoing=1-smooth(elapsed/(hero?.21:.15));
+   opacity*=outgoing*clamp(transition);
+   if(!still){tint=smooth(elapsed/.095)*.72;blur+=Math.min(18,p.size*.17)*smooth(elapsed/.18);dy-=p.size*.07*(1-outgoing);}
   }
   if(role==='next'){opacity*=transition;blur=Math.max(blur,Math.min(12,p.size*.14));}
   if(opacity*baseOpacity<.012)continue;
@@ -239,7 +266,9 @@ function renderPlan(f,plan,items,{role,transition=1,time=f.time,current=false}){
   g.save();g.translate(x,y);g.scale(scale,scale);
   setFont(g,p.size,p.weight,theme.font);
   g.textAlign='center';g.textBaseline='middle';g.globalAlpha=opacity*baseOpacity;
-  g.fillStyle=ink(paintTextColor(theme,item),1);
+  const foreground=paintTextColor(theme,item);
+  const accent=Array.isArray(theme.accent)?theme.accent:foreground;
+  g.fillStyle=ink(item.keyword?foreground:foreground.map((c,i)=>mix(c,accent[i]??c,tint)),1);
   g.shadowColor='rgba(22,17,17,.32)';
   g.shadowBlur=Math.max(.2,Math.min(2.5,p.size*.026)*clamp(cfg.glow,.2,1));
   // Chromium Android supports Canvas2D filter; bounded fallback shadow if absent.
@@ -275,21 +304,17 @@ function createPainter(){
      // briefly; no flash to a giant duplicate line during gap/seek.
      const previous=planFor(idx-1);
      if(previous&&current&&cfg.bg){
-       const since=t-current.l.startTime;
-       if(since>=0&&since<.48){
-        const a=.30*(1-smooth(since/.48));
-        renderPlan(f,previous.plan,previous.items,{role:'previous',time:Math.max(previous.l.endTime,t),transition:a});
-       }
+       const exitStart=Math.max(previous.l.endTime,previous.items.at(-1)?.finish??0)+.025;
+       if(t-exitStart<.50)renderPlan(f,previous.plan,previous.items,{role:'previous',time:t,exitStart});
      }
      if(current){
       const nextStart=lines[idx+1]?.startTime??Infinity;
-      const after=Math.max(0,t-current.l.endTime);
-      const hold=after<=.20?1:mix(1,cfg.bg?.10:0,smooth((after-.20)/.55));
-      const role=after>.20?'previous':'current';
-      renderPlan(f,current.plan,current.items,{role,transition:hold,current:true});
+      const exitStart=Math.max(current.l.endTime,current.items.at(-1)?.finish??0)+.025;
+      const role=t>exitStart?'previous':'current';
+      if(t-exitStart<.50)renderPlan(f,current.plan,current.items,{role,current:true,exitStart});
       const nxt=planFor(idx+1);
-      if(nxt&&cfg.bg&&nextStart-t<=.38&&nextStart-t>0){
-       const a=.28+.42*smooth(1-(nextStart-t)/.38);
+      if(nxt&&cfg.bg&&nextStart-t<=.46&&nextStart-t>0){
+       const a=.40+.45*smooth(1-(nextStart-t)/.46);
        renderPlan(f,nxt.plan,nxt.items,{role:'next',transition:a});
       }
      }else{

@@ -77,7 +77,7 @@ export function lyricCompositor(){
     const fg=isLight?[42,31,31]:[250,246,241],base=isLight?[46,39,38]:[242,226,206];
     g.save();g.globalAlpha*=clamp(alpha);const baseAlpha=g.globalAlpha;
     // Calm typographic arrival: the outgoing line isn't removed before this frame exists.
-    if(enter>0){const dy=enter*px*(strip?.25:kind==='center'?.30:.18);g.translate(kind==='vertical'?(layout.side==='right'?1:-1)*enter*px*.24:0,kind==='vertical'?0:dy);}
+    // Fixed editorial anchors: line exchanges crossfade without a drifting translation.
     if(strip){
       g.fillStyle=ink([252,249,244],.97);g.fillRect(box.x,box.y,box.w,box.h);
       g.fillStyle=ink(accent,.76);g.fillRect(box.x-3,box.y,2,Math.max(2,px*.20));
@@ -115,9 +115,9 @@ export function lyricCompositor(){
     // The host owns clock/source and sends document changes; layout only consumes projected text.
     if(!glyphs.length)return layoutFor(-1);
     const current=geom(g,glyphs,r,theme.font,theme.weight,scale,index,rear);
-    const age=Math.max(0,time-(+line.startTime||0)),arrival=staticMode?1:ease(age/.22),previous=index>0?lines[index-1]:null;
+    const age=Math.max(0,time-(+line.startTime||0)),arrival=staticMode?1:ease(age/.18),previous=index>0?lines[index-1]:null;
     clip(g,r,()=>{
-      if(previous&&!staticMode&&age<.22){
+      if(previous&&!staticMode&&age<.18){
         const outgoing=decorate(lyricGlyphs(previous,time),previous,wordColors);
         const old=geom(g,outgoing,r,theme.font,theme.weight,scale,index-1,rear);
         if(old?.kind!==current?.kind)draw(g,outgoing,old,theme,accent,(1-arrival)*.62,0,isLight);

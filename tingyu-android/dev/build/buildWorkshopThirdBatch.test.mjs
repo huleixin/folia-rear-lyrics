@@ -15,3 +15,18 @@ for(const id of Object.keys(THIRD_BATCH_SCHEMAS))test(id+' immutable parameter p
   await assert.rejects(()=>validateStage(bytes));
  }
 });
+
+test('three original renderers keep stable IDs and short independent display names',async()=>{
+ const names={
+  'ext:tingyu.lizi-665-color-gazette':['墨刊','Ink Folio','彩色刊报'],
+  'ext:tingyu.lizi-663-spring-verse':['跃字','Kinetic Type','弹簧诗行'],
+  'ext:tingyu.lizi-664-deep-specimen':['深潜','Deep Scan','深渊标本'],
+ };
+ for(const [id,[chinese,english,old]] of Object.entries(names)){
+  const {manifest}=await buildThirdBatchArtifact(id,'a'.repeat(40));
+  assert.equal(manifest.id,id);assert.equal(manifest.name,chinese);
+  assert(manifest.description.startsWith(english+' · '));
+  assert(!manifest.name.includes(old)&&!manifest.description.includes(old));
+  assert.equal(manifest.access,'pro');assert.equal(manifest.minAppVersionCode,618);
+ }
+});

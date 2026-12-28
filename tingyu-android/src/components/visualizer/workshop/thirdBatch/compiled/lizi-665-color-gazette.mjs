@@ -407,131 +407,166 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 	}
 
 // src/components/visualizer/workshop/thirdBatch/upstream/lizi-665-color-gazette/broadsheet.mjs
-	const templates = [[
+	const templates = [
 		[
-			.076,
-			.225,
-			.37,
-			.17,
-			0,
-			1.22,
-			1.82,
-			-.061
+			[
+				.076,
+				.225,
+				.37,
+				.17,
+				0,
+				1.22,
+				1.82,
+				-.061
+			],
+			[
+				.124,
+				.435,
+				.34,
+				.17,
+				.72,
+				.91,
+				1,
+				.041
+			],
+			[
+				.079,
+				.66,
+				.365,
+				.18,
+				0,
+				.99,
+				1,
+				-.037
+			],
+			[
+				.545,
+				.475,
+				.395,
+				.17,
+				.22,
+				1.18,
+				1.56,
+				.062
+			],
+			[
+				.585,
+				.745,
+				.355,
+				.16,
+				.74,
+				.88,
+				1,
+				-.053
+			]
 		],
 		[
-			.124,
-			.435,
-			.34,
-			.17,
-			.72,
-			.91,
-			1,
-			.041
+			[
+				.105,
+				.217,
+				.352,
+				.17,
+				.62,
+				.94,
+				1,
+				.044
+			],
+			[
+				.077,
+				.43,
+				.39,
+				.17,
+				0,
+				1.18,
+				1.78,
+				-.06
+			],
+			[
+				.106,
+				.671,
+				.36,
+				.16,
+				.45,
+				1.02,
+				1,
+				.032
+			],
+			[
+				.544,
+				.47,
+				.392,
+				.16,
+				0,
+				1.1,
+				1.45,
+				-.039
+			],
+			[
+				.565,
+				.745,
+				.375,
+				.16,
+				.54,
+				.94,
+				1,
+				.057
+			]
 		],
 		[
-			.079,
-			.66,
-			.365,
-			.18,
-			0,
-			.99,
-			1,
-			-.037
-		],
-		[
-			.545,
-			.465,
-			.395,
-			.15,
-			.22,
-			1.18,
-			1.56,
-			.062
-		],
-		[
-			.585,
-			.655,
-			.355,
-			.16,
-			.74,
-			.88,
-			1,
-			-.053
-		],
-		[
-			.543,
-			.83,
-			.38,
-			.13,
-			0,
-			1.06,
-			1.16,
-			.025
+			[
+				.536,
+				.205,
+				.392,
+				.17,
+				0,
+				1.19,
+				1.74,
+				-.051
+			],
+			[
+				.558,
+				.44,
+				.38,
+				.16,
+				.46,
+				.97,
+				1,
+				.058
+			],
+			[
+				.54,
+				.69,
+				.396,
+				.18,
+				.15,
+				1.08,
+				1.15,
+				-.038
+			],
+			[
+				.075,
+				.54,
+				.39,
+				.17,
+				.52,
+				.95,
+				1,
+				.043
+			],
+			[
+				.085,
+				.775,
+				.375,
+				.16,
+				0,
+				1.02,
+				1.2,
+				-.053
+			]
 		]
-	], [
-		[
-			.105,
-			.217,
-			.352,
-			.17,
-			.62,
-			.94,
-			1,
-			.044
-		],
-		[
-			.077,
-			.43,
-			.39,
-			.17,
-			0,
-			1.18,
-			1.78,
-			-.06
-		],
-		[
-			.106,
-			.671,
-			.36,
-			.16,
-			.45,
-			1.02,
-			1,
-			.032
-		],
-		[
-			.544,
-			.46,
-			.392,
-			.16,
-			0,
-			1.1,
-			1.45,
-			-.039
-		],
-		[
-			.565,
-			.656,
-			.375,
-			.16,
-			.54,
-			.94,
-			1,
-			.057
-		],
-		[
-			.538,
-			.825,
-			.402,
-			.13,
-			.12,
-			1.19,
-			1.52,
-			-.028
-		]
-	]];
-	const editionSize = 6;
-	const slotAt = (index) => templates[Math.floor(Math.max(0, index) / 6) % templates.length][Math.max(0, index) % 6];
+	];
+	const editionSize = 5;
+	const slotAt = (index) => templates[Math.floor(Math.max(0, index) / 5) % templates.length][Math.max(0, index) % 5];
 	function focusAt(index, lines) {
 		const a = slotAt(index), line = lines[Math.max(0, index)], len = split(line?.fullText || line?.text || "").length;
 		const k = clamp((Math.min(14, len) + a[6] - 1) * .026 * a[5] / (a[2] * 1.46), .15, 1);
@@ -691,7 +726,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		const maxScale = clamp(lyricsScale, .5, 2);
 		g.textBaseline = "alphabetic";
 		g.textAlign = "left";
-		for (let k = 0; k < 6; k++) {
+		for (let k = 0; k < 5; k++) {
 			const row = lines[start + k];
 			if (!row) continue;
 			const i = start + k, live = i === idx, past = i < idx, a = slotAt(i), x = a[0] * w, y = a[1] * h, bw = a[2] * w, bh = a[3] * h;
@@ -728,7 +763,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			const startX = x + Math.max(0, (bw - glyphWidth) * a[4]);
 			let rowX = startX, base = y + fs * 1.58;
 			for (const thing of widths) {
-				const { ch, s, width } = thing;
+				const { ch, s, width, j } = thing;
 				if (rowX > startX && rowX + width > x + bw) {
 					rowX = x;
 					base += fs * 1.37;
@@ -748,7 +783,8 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 					g.restore();
 				}
 				setFont(g, s, weight, theme.font);
-				g.fillStyle = ink(live && progress > 0 || past ? p.dark : p.muted, live ? progress > 0 ? .95 : .49 : past ? .7 : .43);
+				const retained = !live && past && j === 0 && a[6] > 1.4 ? rgbMix(p.sand, p.dark, .1) : null;
+				g.fillStyle = ink(retained || (live && progress > 0 || past ? p.dark : p.muted), retained ? .94 : live ? progress > 0 ? .95 : .49 : past ? .7 : .43);
 				g.fillText(ch.char, rowX, base);
 				rowX += width;
 			}
@@ -759,17 +795,17 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		}
 	}
 	function sheetInk(f) {
-		const { g, w, h, theme, cfg, song, showText, lines, start } = f, p = colors(f);
+		const { g, w, h, theme, cfg, song, showText, lines, start } = f, p = colors(f), edition = Math.floor(start / 5), leftArt = edition % templates.length === 2, tx = (leftArt ? .535 : .075) * w, artX = (leftArt ? .075 : .535) * w;
 		g.textBaseline = "alphabetic";
 		g.textAlign = "left";
-		typography(g, "Folio / Sound", w * .074, h * .087, h * .06, w * .4, 500, "Georgia, Times New Roman, serif", ink(p.dark, .9));
-		typography(g, "MUSIC IN PRINT", w * .075, h * .107, h * .012, w * .4, 500, theme.font, ink(p.muted, .8));
-		typography(g, String(song.title || "听屿") + " / " + String(song.artist || ""), w * .075, h * .148, h * .025, w * .4, 650, theme.font, ink(p.dark, .86));
-		rule(g, w * .072, h * .158, w * .465, h * .158, ink(p.dark, .58), 1);
-		rule(g, w * .072, h * .162, w * .465, h * .162, ink(p.dark, .22), .55);
-		typography(g, String(Math.max(1, Math.floor(start / 6) + 1)).padStart(2, "0") + "  /  LYRICS PRESS", w * .535, h * .065, h * .017, w * .41, 600, theme.font, ink(p.muted, .88));
-		rule(g, w * .535, h * .079, w * .94, h * .079, ink(p.dark, .3));
-		const bx = w * .535, by = h * .092, bw = w * .405, bh = h * .307;
+		typography(g, "Folio / Sound", tx, h * .087, h * .06, w * .4, 500, "Georgia, Times New Roman, serif", ink(p.dark, .9));
+		typography(g, "MUSIC IN PRINT", tx, h * .107, h * .012, w * .4, 500, theme.font, ink(p.muted, .8));
+		typography(g, String(song.title || "听屿") + " / " + String(song.artist || ""), tx, h * .148, h * .025, w * .4, 650, theme.font, ink(p.dark, .86));
+		rule(g, tx, h * .158, tx + w * .39, h * .158, ink(p.dark, .58), 1);
+		rule(g, tx, h * .162, tx + w * .39, h * .162, ink(p.dark, .22), .55);
+		typography(g, String(edition + 1).padStart(2, "0") + "  /  LYRICS PRESS", artX, h * .065, h * .017, w * .41, 600, theme.font, ink(p.muted, .88));
+		rule(g, artX, h * .079, artX + w * .405, h * .079, ink(p.dark, .3));
+		const bx = artX, by = h * .092, bw = w * .405, bh = h * .307;
 		const source = (Array.isArray(f.swatches) && f.swatches.length ? f.swatches : [
 			p.hero,
 			p.sand,
@@ -779,7 +815,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			source[1] || p.sand,
 			source[2] || p.rose,
 			p.dark
-		], issue = Math.floor(start / 6) + 1;
+		], issue = Math.floor(start / 5) + 1;
 		const variant = hash(String(song.id || song.title || "field-notes") + ":" + issue) % 3;
 		const paper = [
 			245,
@@ -839,13 +875,55 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		typography(g, "COLOUR STUDY  /  ARCHIVE NO. " + String(issue).padStart(2, "0"), bx + bw * .41, by + bh + h * .035, h * .012, bw * .57, 500, theme.font, ink(p.muted, .8));
 		const sx = bx + bw * .01, sy = by + bh + h * .043;
 		for (let j = 0; j < 8; j++) rect(g, sx + j * bw * .029, sy, bw * .019, h * .004, ink(marks[j % 4], .75));
-		rule(g, w * .075, h * .91, w * .465, h * .91, ink(p.dark, .23));
-		typography(g, "VOL. " + String(issue).padStart(2, "0") + " / TYPE REGISTER", w * .075, h * .93, h * .013, w * .38, 550, theme.font, ink(p.muted, .75));
+		rule(g, tx, h * .91, tx + w * .39, h * .91, ink(p.dark, .23));
+		typography(g, "VOL. " + String(issue).padStart(2, "0") + " / TYPE REGISTER", tx, h * .93, h * .013, w * .38, 550, theme.font, ink(p.muted, .75));
 		for (let j = 0; j < 72; j++) {
 			const ht = h * (.009 + (.5 + .5 * Math.sin(j * 1.7 + j * j * .013)) * .024);
-			rect(g, w * .075 + j * w * .00535, h * .973 - ht, w * .0028, ht, ink(marks[j % 4], .48));
+			rect(g, tx + j * w * .00535, h * .973 - ht, w * .0028, ht, ink(marks[j % 4], .48));
 		}
 		if (showText) renderLyrics(f, lines, start);
+	}
+
+// src/components/visualizer/workshop/thirdBatch/upstream/lizi-665-color-gazette/pageTurn.mjs
+	function pageTurn(lines, idx, time, still) {
+		if (still || idx < 0) return null;
+		const start = Math.floor(idx / 5) * 5;
+		const boundary = idx % 5 === 0 && start > 0 ? start : (idx + 1) % 5 === 0 ? idx + 1 : -1;
+		if (boundary <= 0 || !lines[boundary]) return null;
+		const point = Number(lines[boundary].startTime);
+		if (!Number.isFinite(point)) return null;
+		const previousEnd = Number(lines[boundary - 1]?.endTime), begin = Math.max(point - .74, Math.min(Number.isFinite(previousEnd) ? previousEnd : point - .12, point - .05)), end = begin + .68, pullStart = begin - .64;
+		if (time < pullStart || time > end && idx >= boundary || idx < boundary - 1 || idx > boundary) return null;
+		return {
+			boundary,
+			begin,
+			end,
+			pullStart,
+			pull: ease((time - pullStart) / (begin - pullStart)),
+			phase: clamp((time - begin) / (end - begin)),
+			active: time >= begin && time <= end
+		};
+	}
+	function curledLeaf(phase, pageWorldWidth, columns = 32, rows = 20) {
+		const t = ease(phase), wave = Math.sin(Math.PI * t), points = [];
+		for (let j = 0; j <= rows; j++) {
+			const v = j / rows;
+			const twist = (v - .5) * 1.16;
+			let x = 0, z = 0;
+			for (let i = 0; i <= columns; i++) {
+				const u = i / columns, theta = Math.PI * t + wave * ((u - .42) * 1.36 + twist);
+				if (i) {
+					const mid = (i - .5) / columns, ang = Math.PI * t + wave * ((mid - .42) * 1.36 + twist);
+					x += Math.cos(ang) * .5 / columns;
+					z += Math.sin(ang) * .5 / columns * pageWorldWidth;
+				}
+				const lighting = .8 + .16 * Math.abs(Math.cos(theta)) + .04 * Math.sin(Math.PI * v) * wave;
+				const paperU = clamp(x + .5);
+				const lift = .045 * Math.sin(paperU * Math.PI) + .018 * Math.sin(v * Math.PI) - .038 * Math.exp(-(((paperU - .91) * 17) ** 2)) + .035 * Math.pow(paperU, 10) + .024 * Math.sin(Math.PI * u) * wave + .007;
+				points.push(x, .5 - v, z + lift, .5 + .5 * u, v, clamp(lighting, .64, 1));
+			}
+		}
+		return new Float32Array(points);
 	}
 
 // src/components/visualizer/workshop/thirdBatch/upstream/lizi-665-color-gazette/gazetteScene3d.mjs
@@ -1022,7 +1100,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		return multiply(translation(cx, cy, z), multiply(rotationZ(angles[2]), multiply(rotationY(angles[1]), multiply(rotationX(angles[0]), scale(rect.width * u, rect.height * u, 1)))));
 	}
 	const vertex = "#version 300 es\nprecision highp float;\nlayout(location=0) in vec3 aPosition;layout(location=1) in vec2 aUv;layout(location=2) in float aShade;uniform mat4 uMvp;out vec2 vUv;out float vShade;void main(){gl_Position=uMvp*vec4(aPosition,1.0);vUv=aUv;vShade=aShade;}";
-	const fragment = "#version 300 es\nprecision mediump float;\nin vec2 vUv;in float vShade;uniform sampler2D uTexture;uniform float uOpacity;uniform float uLight;out vec4 outColor;void main(){vec4 c=texture(uTexture,vUv);outColor=vec4(c.rgb*vShade*uLight,c.a*uOpacity);}";
+	const fragment = "#version 300 es\nprecision mediump float;\nin vec2 vUv;in float vShade;uniform sampler2D uTexture;uniform sampler2D uBackTexture;uniform float uTwoSided;uniform float uOpacity;uniform float uLight;uniform float uShadow;out vec4 outColor;void main(){if(uShadow>=0.0){float t=uShadow;float shift=0.5+cos(t*3.14159265)*0.22;float spread=0.09+sin(t*3.14159265)*0.13;float alpha=exp(-pow((vUv.x-shift)/spread,2.0))*sin(t*3.14159265)*0.30;outColor=vec4(0.16,0.12,0.09,alpha*uOpacity);return;}bool back=uTwoSided>0.5&&!gl_FrontFacing;vec4 c=back?texture(uBackTexture,vec2(1.0-vUv.x,vUv.y)):texture(uTexture,vUv);outColor=vec4(c.rgb*vShade*uLight*(back?0.91:1.0),c.a*uOpacity);}";
 	function makeProgram(gl) {
 		const shaders = [];
 		let p;
@@ -1048,10 +1126,10 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			for (const s of shaders) gl.deleteShader(s);
 		}
 	}
-	function mesh(gl, curved = false) {
-		const n = curved ? 18 : 1, m = curved ? 10 : 1, verts = [], indices = [];
+	function mesh(gl, curved = false, half = 0, leaf = false) {
+		const n = leaf ? 32 : curved ? half ? 9 : 18 : 1, m = leaf ? 20 : curved ? 10 : 1, verts = [], indices = [];
 		for (let j = 0; j <= m; j++) for (let i = 0; i <= n; i++) {
-			const u = i / n, v = j / m;
+			const u = half < 0 ? i / n * .5 : half > 0 ? .5 + i / n * .5 : i / n, v = j / m;
 			const z = curved ? .045 * Math.sin(u * Math.PI) + .018 * Math.sin(v * Math.PI) - .038 * Math.exp(-(((u - .91) * 17) ** 2)) + .035 * Math.pow(u, 10) : 0;
 			const shade = curved ? .972 + .026 * Math.cos((u - .31) * Math.PI) - .095 * Math.exp(-(((u - .91) * 26) ** 2)) : 1;
 			verts.push(u - .5, .5 - v, z, u, v, shade);
@@ -1064,7 +1142,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		if (!vao || !vbo || !ibo) throw Error("gazette_mesh");
 		gl.bindVertexArray(vao);
 		gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-		gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+		gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), leaf ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
 		gl.enableVertexAttribArray(0);
 		gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
 		gl.enableVertexAttribArray(1);
@@ -1148,7 +1226,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			canvas.remove();
 			throw Error("gazette_webgl2_unavailable");
 		}
-		let program, flat, curved, prints = [], dead = false, subscriptions = [], palette = null, swatches = [], coverUrl = "", coverRevision = 0, coverImage = null, noise = makeNoise("color-gazette-3d"), rw = 0, rh = 0, checkedFrame = false;
+		let program, flat, curved, leftHalf, rightHalf, leaf, prints = [], dead = false, subscriptions = [], palette = null, swatches = [], coverUrl = "", coverRevision = 0, coverImage = null, noise = makeNoise("color-gazette-3d"), rw = 0, rh = 0, checkedFrame = false;
 		const dispose = () => {
 			if (dead) return;
 			dead = true;
@@ -1165,7 +1243,13 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				p.canvas.height = 1;
 			}
 			prints = [];
-			for (const m of [flat, curved]) if (m) {
+			for (const m of [
+				flat,
+				curved,
+				leftHalf,
+				rightHalf,
+				leaf
+			]) if (m) {
 				gl.deleteVertexArray(m.vao);
 				gl.deleteBuffer(m.vbo);
 				gl.deleteBuffer(m.ibo);
@@ -1188,13 +1272,18 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			program = makeProgram(gl);
 			flat = mesh(gl, false);
 			curved = mesh(gl, true);
+			leftHalf = mesh(gl, true, -1);
+			rightHalf = mesh(gl, true, 1);
+			leaf = mesh(gl, false, 1, true);
 			prints = [
 				"backing",
 				"print",
-				"poster"
+				"poster",
+				"next"
 			].map((name) => createPrint(gl, name));
 			gl.useProgram(program);
 			gl.uniform1i(gl.getUniformLocation(program, "uTexture"), 0);
+			gl.uniform1i(gl.getUniformLocation(program, "uBackTexture"), 1);
 			gl.enable(gl.DEPTH_TEST);
 			gl.depthFunc(gl.LEQUAL);
 			gl.enable(gl.BLEND);
@@ -1206,7 +1295,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			dispose();
 			throw e;
 		}
-		const matrixUniform = gl.getUniformLocation(program, "uMvp"), opacityUniform = gl.getUniformLocation(program, "uOpacity"), lightUniform = gl.getUniformLocation(program, "uLight"), depthBits = gl.getParameter(gl.DEPTH_BITS);
+		const matrixUniform = gl.getUniformLocation(program, "uMvp"), opacityUniform = gl.getUniformLocation(program, "uOpacity"), lightUniform = gl.getUniformLocation(program, "uLight"), twoSided = gl.getUniformLocation(program, "uTwoSided"), shadowUniform = gl.getUniformLocation(program, "uShadow"), depthBits = gl.getParameter(gl.DEPTH_BITS);
 		function refreshCover(url) {
 			if (url === coverUrl) return;
 			coverUrl = url;
@@ -1292,7 +1381,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			};
 		}
 		function upload(p, rect, frame, key, quality) {
-			const pw = p.name === "poster" ? quality === "low" ? 850 : quality === "mid" ? 1140 : 1600 : 640, ph = Math.round(pw * rect.height / rect.width), state = p.name + ":" + pw + ":" + ph + ":" + key;
+			const pw = p.name === "poster" || p.name === "next" ? quality === "low" ? 850 : quality === "mid" ? 1140 : 1600 : 640, ph = Math.round(pw * rect.height / rect.width), state = p.name + ":" + pw + ":" + ph + ":" + key;
 			if (state === p.key) return;
 			if (p.canvas.width !== pw || p.canvas.height !== ph) {
 				p.canvas.width = pw;
@@ -1310,7 +1399,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				h: ph,
 				noise
 			};
-			if (p.name === "poster") sheetInk(data);
+			if (p.name === "poster" || p.name === "next") sheetInk(data);
 			else sheetPaper(data);
 			gl.activeTexture(gl.TEXTURE0);
 			gl.bindTexture(gl.TEXTURE_2D, p.texture);
@@ -1380,7 +1469,8 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			]);
 			if (!force && lastDrawKey === visualKey) return;
 			lastDrawKey = visualKey;
-			const rects = makeRects(safe, w, h), start = Math.max(0, Math.floor(Math.max(0, idx) / 6) * 6);
+			const turn = pageTurn(lines, idx, time, still);
+			const rects = makeRects(safe, w, h), start = Math.max(0, Math.floor(Math.max(0, idx) / 5) * 5);
 			const frame = {
 				ctx,
 				cfg,
@@ -1411,7 +1501,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				lyricsScale,
 				idx,
 				start,
-				lines.slice(start, start + 6).map((l) => [
+				lines.slice(start, start + 5).map((l) => [
 					sampleText(l),
 					l.translation,
 					l.romanization
@@ -1426,26 +1516,60 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				song.title,
 				song.artist
 			]);
-			for (const p of prints) upload(p, rects[p.name], frame, p.name === "poster" ? staticKey : JSON.stringify([
+			const paperKey = JSON.stringify([
 				cfg.paperTone,
 				q,
 				cfg.grain
-			]), q);
+			]);
+			const priorStart = turn ? turn.boundary - 5 : start, nextStartEdition = turn ? turn.boundary : start;
+			const priorFrame = priorStart !== start ? {
+				...frame,
+				start: priorStart,
+				idx: turn.boundary - 1,
+				time: Math.max(time, Number(lines[turn.boundary - 1]?.endTime) || time)
+			} : frame;
+			const nextFrame = {
+				...frame,
+				start: nextStartEdition,
+				idx: idx >= nextStartEdition ? idx : nextStartEdition - 1
+			};
+			for (const p of prints) if (p.name === "poster") upload(p, rects.poster, priorFrame, staticKey + ":prev:" + priorStart, q);
+			else if (p.name === "next") {
+				if (turn && turn.phase > 0) upload(p, rects.poster, nextFrame, JSON.stringify([
+					cfg,
+					themeKey,
+					coverRevision,
+					showText,
+					lyricsScale,
+					nextStartEdition,
+					idx,
+					glyphs.map((ch) => Math.round(ch.progress * 12)),
+					song.title,
+					song.artist,
+					lines.slice(nextStartEdition, nextStartEdition + 5).map((l) => [
+						sampleText(l),
+						l.translation,
+						l.romanization
+					]),
+					song.id
+				]), q);
+			} else upload(p, rects[p.name], frame, paperKey, q);
 			const baseDistance = 5.15, fov = Math.PI * 41 / 180, worldH = 2 * baseDistance * Math.tan(fov / 2), cinema = cfg.camStyle === "cinema";
 			const scaleWorld = worldH / h, page = rects.print, pageW = page.width * scaleWorld, pageH = page.height * scaleWorld;
 			const slot = slotAt(Math.max(0, idx)), prior = slotAt(Math.max(0, idx - 1));
 			const center = ([x, y]) => [(x - .5) * pageW, (.5 - y) * pageH];
 			const currCenter = center(focusAt(Math.max(0, idx), lines)), prevCenter = idx > 0 ? center(focusAt(idx - 1, lines)) : [0, 0];
-			const first = idx < 0 || idx % 6 === 0, transition = cinema ? 1.26 : .88;
+			const first = idx < 0 || idx % 5 === 0, transition = first ? cinema ? .94 : .7 : cinema ? .66 : .48;
 			const lineLength = Math.max(.55, Number(line?.endTime || 0) - Number(line?.startTime || 0));
-			const enter = still ? 1 : ease(age / Math.min(transition, lineLength * .68));
+			const previousTurn = first && idx > 0 ? pageTurn(lines, idx, Number(line?.startTime) || 0, false) : null, pushDelay = previousTurn ? Math.max(0, previousTurn.end - (Number(line?.startTime) || 0)) + .1 : 0;
+			const enter = idx < 0 ? 0 : still ? 1 : ease(Math.max(0, age - pushDelay) / Math.min(transition, lineLength * .68));
 			const from = first ? [0, 0] : prevCenter;
-			const nextStart = Number(lines[idx + 1]?.startTime);
-			const turning = !still && idx >= 0 && (idx + 1) % 6 === 0 && Number.isFinite(nextStart) ? ease((time - (nextStart - .92)) / .92) : 0;
+			const turning = turn ? turn.pull : 0;
 			const tCenter = [(from[0] + (currCenter[0] - from[0]) * enter) * (1 - turning), (from[1] + (currCenter[1] - from[1]) * enter) * (1 - turning)];
 			const desiredScale = Math.min(safe.width / (page.width * .405) * .91, safe.height / (page.height * .19) * .85);
 			const zoom = 1 + (first ? enter : 1) * (Math.max(1.24, Math.min(cinema ? 3.2 : 2.65, desiredScale)) - 1) * (1 - turning);
-			const distance = baseDistance / zoom * (1 - (still ? 0 : .065) * ease(progress));
+			const flip = turn?.phase || 0;
+			const distance = baseDistance / zoom * (1 - (still ? 0 : .065) * ease(progress) * (1 - turning)) * (1 + Math.sin(flip * Math.PI) * .56);
 			const screenScale = scaleWorld * distance / baseDistance, safeCx = safe.left + safe.width / 2, safeCy = safe.top + safe.height / 2;
 			const sx = (safeCx - w / 2) * screenScale, sy = (h / 2 - safeCy) * screenScale;
 			const xPose = first ? 0 : prior[0] < .5 ? 1 : -1;
@@ -1454,14 +1578,15 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			const yaw = (cinema ? rear ? .14 : .24 : .08) * (xPose + ((slot[0] < .5 ? 1 : -1) - xPose) * enter) * (1 - turning);
 			const pitch = (cinema ? rear ? .085 : .155 : .055) * (yPose + ((slot[1] < .42 ? -1 : 1) - yPose) * enter) * (1 - turning);
 			const shake = cfg.shake && !still ? bass * .012 * Math.sin(time * 42) : 0;
+			const drift = still || idx < 0 ? 0 : (ease(progress) - .5) * .034 * pageW * (slot[4] > .5 ? -1 : 1) * (1 - turning);
 			const target = [
-				tCenter[0] - sx + shake,
-				tCenter[1] - sy,
+				tCenter[0] - sx * (1 - turning) + shake * (1 - turning) + drift,
+				tCenter[1] - sy * (1 - turning),
 				0
 			];
 			const eye = [
 				target[0] + Math.sin(yaw) * distance,
-				target[1] + Math.sin(pitch) * distance,
+				target[1] + Math.sin(pitch + .08 * Math.sin(flip * Math.PI)) * distance,
 				Math.cos(yaw) * Math.cos(pitch) * distance
 			];
 			const roll = (first ? 0 : prior[7]) + ((slot[7] || 0) - (first ? 0 : prior[7])) * enter;
@@ -1516,9 +1641,12 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				}
 			};
 			const models = {};
-			function draw(name, alpha) {
-				const p = prints.find((x) => x.name === name), def = definitions[name];
-				if (!p) return;
+			function draw(name, alpha, override = {}, backName = null, shadow = -1) {
+				const p = prints.find((x) => x.name === (override.texture || name)), def = {
+					...definitions[override.base || name],
+					...override
+				};
+				if (!p || !def.mesh) return;
 				const model = modelMatrix(def.rect, w, h, worldH, def.z, def.angles), mvp = multiply(vp, model);
 				models[name] = {
 					z: def.z,
@@ -1528,6 +1656,11 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				};
 				gl.activeTexture(gl.TEXTURE0);
 				gl.bindTexture(gl.TEXTURE_2D, p.texture);
+				gl.activeTexture(gl.TEXTURE1);
+				gl.bindTexture(gl.TEXTURE_2D, backName ? prints.find((x) => x.name === backName).texture : p.texture);
+				gl.activeTexture(gl.TEXTURE0);
+				gl.uniform1f(twoSided, backName ? 1 : 0);
+				gl.uniform1f(shadowUniform, shadow);
 				gl.uniformMatrix4fv(matrixUniform, false, mvp);
 				gl.uniform1f(opacityUniform, alpha);
 				gl.uniform1f(lightUniform, def.light);
@@ -1538,12 +1671,69 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			draw("print", opacity);
 			const x = Math.max(0, Math.floor(safe.left * rw / w)), y = Math.max(0, Math.floor((h - safe.top - safe.height) * rh / h));
 			const sw = Math.max(1, Math.min(rw - x, Math.ceil(safe.width * rw / w))), sh = Math.max(1, Math.min(rh - y, Math.ceil(safe.height * rh / h)));
-			gl.enable(gl.SCISSOR_TEST);
-			gl.scissor(x, y, sw, sh);
-			gl.depthMask(false);
-			draw("poster", opacity);
-			gl.depthMask(true);
-			gl.disable(gl.SCISSOR_TEST);
+			const scissorOn = () => {
+				gl.enable(gl.SCISSOR_TEST);
+				gl.scissor(x, y, sw, sh);
+			};
+			const scissorOff = () => gl.disable(gl.SCISSOR_TEST);
+			const flipping = !!turn && flip > 0 && flip < 1;
+			if (!flipping) {
+				scissorOn();
+				gl.depthMask(false);
+				draw("poster", opacity, flip >= 1 ? { texture: "next" } : {});
+				gl.depthMask(true);
+				scissorOff();
+			} else {
+				scissorOn();
+				gl.depthMask(false);
+				draw("poster", opacity, { mesh: leftHalf });
+				draw("newRight", opacity, {
+					base: "poster",
+					texture: "next",
+					mesh: rightHalf
+				});
+				scissorOff();
+				draw("turnShadow", opacity, {
+					base: "print",
+					texture: "print",
+					z: .006
+				}, null, flip);
+				gl.depthMask(true);
+				const verts = curledLeaf(flip, pageW);
+				gl.bindBuffer(gl.ARRAY_BUFFER, leaf.vbo);
+				gl.bufferSubData(gl.ARRAY_BUFFER, 0, verts);
+				draw("turnLeaf", opacity, {
+					base: "print",
+					texture: "print",
+					mesh: leaf,
+					z: .032
+				}, "print");
+				scissorOn();
+				gl.depthMask(false);
+				draw("turnInk", opacity, {
+					base: "poster",
+					texture: "poster",
+					mesh: leaf,
+					z: .034
+				}, "next");
+				scissorOff();
+				gl.depthMask(true);
+				let maxZ = 0, minX = 0, maxX = 0;
+				for (let j = 0; j < verts.length; j += 6) {
+					maxZ = Math.max(maxZ, verts[j + 2]);
+					minX = Math.min(minX, verts[j]);
+					maxX = Math.max(maxX, verts[j]);
+				}
+				models.turnLeaf = {
+					...models.turnLeaf,
+					phase: flip,
+					maxZ,
+					minX,
+					maxX,
+					front: "old-right",
+					back: "new-left"
+				};
+			}
 			gl.bindVertexArray(null);
 			if (!checkedFrame) {
 				const error = gl.getError();
@@ -1556,9 +1746,15 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			canvas.dataset.gazetteRenderer = "webgl2-3d";
 			canvas.dataset.gazetteCamera = JSON.stringify({
 				edition: start,
-				slot: Math.max(0, idx) % 6,
+				slot: Math.max(0, idx) % 5,
 				zoom,
 				enter,
+				pageTurn: turn ? {
+					phase: flip,
+					pull: turn.pull,
+					boundary: turn.boundary,
+					active: flipping
+				} : null,
 				roll: bank,
 				swatches: swatches.map((c) => c.map(Math.round)),
 				eye: eye.map((v) => +v.toFixed(5)),
@@ -1619,11 +1815,17 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 	});
 	function painter(f) {
 		const { g, w, h, safe, cfg, theme, idx, time, age, still, ctx, transparent, showText } = f;
-		const lines = Array.isArray(ctx.lines) ? ctx.lines : [], start = Math.max(0, Math.floor(Math.max(0, idx) / 6) * 6), slot = slotAt(Math.max(0, idx)), prior = slotAt(Math.max(0, idx - 1));
+		const lines = Array.isArray(ctx.lines) ? ctx.lines : [], start = Math.max(0, Math.floor(Math.max(0, idx) / 5) * 5), slot = slotAt(Math.max(0, idx)), prior = slotAt(Math.max(0, idx - 1));
 		const pageW = Math.min(w * .9, h * .88 * 1.46), pageH = pageW / 1.46, center = ([x, y]) => [(x - .5) * pageW, (y - .5) * pageH];
-		const curr = center(focusAt(Math.max(0, idx), lines)), first = idx < 0 || idx % 6 === 0, prev = first ? [0, 0] : center(focusAt(idx - 1, lines)), cinema = cfg.camStyle === "cinema";
-		const enter = still ? 1 : ease(age / Math.min(cinema ? 1.26 : .88, Math.max(.55, Number(lines[idx]?.endTime || 0) - Number(lines[idx]?.startTime || 0)) * .68));
-		const next = Number(lines[idx + 1]?.startTime), turning = !still && idx >= 0 && (idx + 1) % 6 === 0 && Number.isFinite(next) ? ease((time - (next - .92)) / .92) : 0;
+		const curr = center(focusAt(Math.max(0, idx), lines)), first = idx < 0 || idx % 5 === 0, prev = first ? [0, 0] : center(focusAt(idx - 1, lines)), cinema = cfg.camStyle === "cinema";
+		const earlier = first && idx > 0 ? pageTurn(lines, idx, Number(lines[idx]?.startTime) || 0, false) : null, pushDelay = earlier ? Math.max(0, earlier.end - (Number(lines[idx]?.startTime) || 0)) + .1 : 0;
+		const enter = idx < 0 ? 0 : still ? 1 : ease(Math.max(0, age - pushDelay) / Math.min(first ? cinema ? .94 : .7 : cinema ? .66 : .48, Math.max(.55, Number(lines[idx]?.endTime || 0) - Number(lines[idx]?.startTime || 0)) * .68));
+		const turn = pageTurn(lines, idx, time, still), turning = turn ? turn.pull : 0, phase = turn?.phase || 0;
+		g.canvas.dataset.gazettePageTurn = JSON.stringify(turn ? {
+			phase,
+			active: phase > 0 && phase < 1,
+			boundary: turn.boundary
+		} : null);
 		const focus = Math.max(1.24, Math.min(cinema ? 3.2 : 2.65, safe.width / (pageW * .405) * .91, safe.height / (pageH * .19) * .85));
 		const zoom = 1 + (first ? enter : 1) * (focus - 1) * (1 - turning), tx = (prev[0] + (curr[0] - prev[0]) * enter) * (1 - turning), ty = (prev[1] + (curr[1] - prev[1]) * enter) * (1 - turning);
 		if (!transparent && !ctx.getSurface?.()?.hostBackground) {
@@ -1639,9 +1841,10 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			showText
 		};
 		const transform = () => {
-			g.translate(safe.left + safe.width / 2, safe.top + safe.height / 2);
+			g.translate((safe.left + safe.width / 2) * (1 - turning) + w * .5 * turning, (safe.top + safe.height / 2) * (1 - turning) + h * .5 * turning);
 			g.rotate(((first ? 0 : prior[7]) + ((slot[7] || 0) - (first ? 0 : prior[7])) * enter) * (cinema ? 1 : .45) * (1 - turning) - .01);
-			g.scale(zoom, zoom);
+			const scale = zoom / (1 + Math.sin(Math.PI * phase) * .18);
+			g.scale(scale, scale);
 			g.translate(-pageW / 2 - tx, -pageH / 2 - ty);
 		};
 		g.globalAlpha = clamp(cfg.opacity, .2, 1);
@@ -1651,21 +1854,128 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		g.fillRect(2, 4, pageW, pageH);
 		sheetPaper(scene);
 		g.restore();
+		if (!turn || phase === 0) {
+			clip(g, safe, () => {
+				g.save();
+				transform();
+				sheetInk(scene);
+				g.restore();
+			});
+			return;
+		}
+		const nextScene = {
+			...scene,
+			start: turn.boundary,
+			idx: idx >= turn.boundary ? idx : turn.boundary - 1
+		}, oldScene = {
+			...scene,
+			start: turn.boundary - 5,
+			idx: Math.min(idx, turn.boundary - 1)
+		};
+		if (phase >= 1) {
+			clip(g, safe, () => {
+				g.save();
+				transform();
+				sheetInk(nextScene);
+				g.restore();
+			});
+			return;
+		}
 		clip(g, safe, () => {
 			g.save();
 			transform();
-			sheetInk(scene);
+			clip(g, {
+				left: 0,
+				top: 0,
+				width: pageW * .5,
+				height: pageH
+			}, () => sheetInk(oldScene));
+			clip(g, {
+				left: pageW * .5,
+				top: 0,
+				width: pageW * .5,
+				height: pageH
+			}, () => sheetInk(nextScene));
 			g.restore();
 		});
+		const cache = f.pageCache;
+		function image(which, whichScene, paper) {
+			const key = which + ":" + Math.round(pageW) + ":" + Math.round(pageH) + ":" + whichScene.song.id + ":" + whichScene.start + ":" + whichScene.idx + ":" + whichScene.theme.accent + ":" + whichScene.cfg.palette + ":" + whichScene.cfg.paperTone + ":" + whichScene.showText + ":" + whichScene.lyricsScale;
+			let item = cache.get(which);
+			if (!item) {
+				item = {
+					canvas: document.createElement("canvas"),
+					key: ""
+				};
+				cache.set(which, item);
+			}
+			if (item.key === key) return item.canvas;
+			const c = item.canvas;
+			c.width = Math.max(110, Math.round(pageW));
+			c.height = Math.max(80, Math.round(pageH));
+			const g = c.getContext("2d");
+			g.clearRect(0, 0, c.width, c.height);
+			const data = {
+				...whichScene,
+				g,
+				w: c.width,
+				h: c.height
+			};
+			if (paper) sheetPaper(data);
+			else sheetInk(data);
+			item.key = key;
+			return c;
+		}
+		const paper = image("paper", scene, true), oldInk = image("oldInk", oldScene, false), newInk = image("newInk", nextScene, false);
+		const p = ease(phase), wave = Math.sin(Math.PI * p), n = 24, strip = pageW / 2 / n, segments = [];
+		let dx = 0;
+		for (let i = 0; i < n; i++) {
+			const u = (i + .5) / n, ang = Math.PI * p + wave * (u - .42) * 1.36, c = Math.cos(ang), end = dx + c * strip;
+			segments.push({
+				i,
+				x: Math.min(dx, end) + pageW * .5,
+				w: Math.max(.1, Math.abs(end - dx)),
+				back: c < 0,
+				shade: .78 + .2 * Math.abs(c),
+				lift: Math.sin(ang) * wave * pageH * .025
+			});
+			dx = end;
+		}
+		function strips(oldImage, newImage, paintShadow) {
+			g.save();
+			transform();
+			for (const b of segments) {
+				const image = b.back ? newImage : oldImage, sw = image.width / 48, sx = b.back ? image.width * .5 - (b.i + 1) * sw : image.width * .5 + b.i * sw;
+				g.drawImage(image, sx, 0, sw, image.height, b.x, -b.lift, b.w + .6, pageH + b.lift);
+				if (paintShadow) {
+					g.fillStyle = "rgba(37,29,24," + (1 - b.shade) * .46 + ")";
+					g.fillRect(b.x, -b.lift, b.w + .6, pageH + b.lift);
+				}
+			}
+			g.restore();
+		}
+		g.save();
+		transform();
+		const gradient = g.createLinearGradient(pageW * .22, 0, pageW * .78, 0);
+		gradient.addColorStop(0, "rgba(42,25,19,0)");
+		gradient.addColorStop(.5, "rgba(42,25,19," + wave * .24 + ")");
+		gradient.addColorStop(1, "rgba(42,25,19,0)");
+		g.fillStyle = gradient;
+		g.fillRect(pageW * .22, 0, pageW * .56, pageH);
+		g.restore();
+		strips(paper, paper, true);
+		clip(g, safe, () => strips(oldInk, newInk, false));
 	}
 	function activate(host) {
 		const makeFallback = (ctx) => {
 			let entry;
+			const pageCache = /* @__PURE__ */ new Map();
 			createOriginalStage({ registries: { visualizers: { register: (v) => {
 				entry = v;
 			} } } }, "lizi-665-color-gazette", defaults, (f) => painter({
 				...f,
-				ctx
+				ctx,
+				pageCache
 			}), { cover: true });
 			return entry;
 		};

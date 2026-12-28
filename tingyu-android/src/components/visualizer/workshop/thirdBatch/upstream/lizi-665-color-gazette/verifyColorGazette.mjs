@@ -13,7 +13,7 @@ const html='<!doctype html><meta charset=utf-8><style>*{box-sizing:border-box}bo
 const server=createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://127.0.0.1');if(u.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});res.end(html);return}
-  if(!/^\/upstream\/lizi-66[345]-[^/]+\/(client|runtime|gazetteScene3d|broadsheet)\.mjs$/.test(u.pathname)&&u.pathname!=='/readingSurface.mjs')throw new Error('forbidden');
+  if(!/^\/upstream\/lizi-66[345]-[^/]+\/(client|runtime|gazetteScene3d|broadsheet|pageTurn)\.mjs$/.test(u.pathname)&&u.pathname!=='/readingSurface.mjs')throw new Error('forbidden');
   const path=resolve(root,'.'+u.pathname);if(relative(root,path).startsWith('..'))throw new Error('escape');
   const bytes=await readFile(path);res.writeHead(200,{'Content-Type':'text/javascript;charset=utf-8'});res.end(bytes);
  }catch(e){res.writeHead(404);res.end('not found')}
@@ -24,16 +24,17 @@ const browser=await chromium.launch({headless:true});const results=[];
 const sizes=[['portrait',393,852,{left:0,top:0,width:393,height:852}],['landscape',852,393,{left:0,top:0,width:852,height:393}],['recording',1064,694,{left:0,top:0,width:1064,height:694}],['rear',526,462,{left:140,top:86,width:366,height:270}],['tiny-rear',230,200,{left:64,top:40,width:162,height:124}]];
 try {
  for(const slug of slugs) for(const [target,width,height,safe] of sizes){
-  const capture=process.env.GAZETTE_CAPTURE==='1';if(capture&&![process.env.GAZETTE_CAPTURE_TARGET||'recording'].includes(target))continue;
+  const capture=process.env.GAZETTE_CAPTURE==='1',turnOnly=process.env.GAZETTE_TURN_ONLY==='1',quickTurn=process.env.GAZETTE_QUICK_TURN==='1',fullAudit=process.env.GAZETTE_FULL_AUDIT==='1';if(capture&&![process.env.GAZETTE_CAPTURE_TARGET||'recording'].includes(target))continue;
   const page=await browser.newPage({viewport:{width,height}}),errors=[],key=slug+'-'+target;
   const folder=resolve(output,key);await mkdir(folder,{recursive:true});
   page.on('pageerror',e=>errors.push(e.message));await page.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
   try {
    if(process.env.GAZETTE_FORCE_2D==='1')await page.addInitScript(()=>{const get=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(kind,...args){return kind==='webgl2'?null:get.call(this,kind,...args)}});
    await page.goto(url);
-   await page.evaluate(async({slug,width,height,safe,target})=>{
+   await page.evaluate(async({slug,width,height,safe,target,fullAudit})=>{
     const lyrics=['纸飞机沿着晨风旅行','山岚吹醒寂静的窗','新的地图没有方向也不怕漫长的雨和路'];const line=(text,start,end)=>({fullText:text,startTime:start,endTime:end,translation:'A quiet morning before the journey',words:Array.from(text).map((char,i,a)=>({text:char,startTime:start+(end-start)*i/a.length,endTime:start+(end-start)*(i+1)/a.length}))});
-    let lines=[line(lyrics[0],1,4.8),line(lyrics[1],7,9.4),line(lyrics[2],11,15),line('风在窗前翻开新的故事',16,19),line('远方留着一页空白',20,23),line('旧纸藏着浅浅的晨光',24,27),line('又走进下一段旅程',28,32),line('海风吹过安静的街口',33,36)];
+    let lines=[line(lyrics[0],1,4.8),line(lyrics[1],7,9.4),line(lyrics[2],11,15),line('风在窗前翻开新的故事',16,19),line('远方留着一页空白',20,23),line('旧纸藏着浅浅的晨光',24,27),line('又走进下一段旅程',28,32),line('海风吹过安静的街口',33,36),line('伞面接住初夏细雨',37,40),line('石阶旁的灯还亮着',41,43),line('远灯慢慢落入港湾',44,46),line('明信片寄往明日',47,49),line('沿着山脊看晨雾',50,52),line('窗外终于响起雨声',53,55),line('让风带走尘埃',56,58)];
+    if(fullAudit){const verses=lines.map(x=>x.fullText);lines=verses.map((text,j)=>line(text,.7+j*1.8,.7+j*1.8+(j%5===4?.80:1.53)))}
     let hasCover=true,t=0,paused=false,hidden=false,staticMode=false,config={},showText=true,fontScale=1,themeColor='#81e8e0',song={id:'test-A',title:'Examination fixture',artist:'Synthetic only'};
     const sets={onFrame:new Set(),onResize:new Set(),onChange:new Set()};
     let paints=0,printCalls=0,processHostBackground=true;
@@ -46,7 +47,7 @@ try {
       getSurface:()=>({safeArea:safe,target:target.includes('rear')?'rear':'front',dprLimit:1.25,transparent:false,hostBackground:config.transparentBackground===true||processHostBackground}),
       getTheme:()=>({accentColor:themeColor,textColor:'#f4f7ff',backgroundColor:'#132232',fontFamily:'Microsoft YaHei, sans-serif',fontWeight:700,wordColors:[{word:'晨风',color:'#ffd57a'}]}),
       getDisplay:()=>({showText,showSubtitleTranslation:true,subtitleContentMode:'translation',lyricsFontScale:fontScale,subtitleFontScale:1}),
-      getSettings:()=>config,getCoverUrl:()=>hasCover?cover:null,isPaused:()=>paused,getDuration:()=>36,
+      getSettings:()=>config,getCoverUrl:()=>hasCover?cover:null,isPaused:()=>paused,getDuration:()=>fullAudit?28:60,
       audio:{getPower:()=>paused?0:.42+.24*Math.sin(t*5),getBands:()=>({bass:paused?0:.37+.22*Math.sin(t*9),lowMid:.6,mid:.5,vocal:.6,treble:.4})},
       requestFrame:()=>step(t),
     };
@@ -69,25 +70,25 @@ try {
        const corners=[[1,1],[c.width-2,1],[1,c.height-2],[c.width-2,c.height-2]].map(([x,y])=>d[(y*c.width+x)*4+3]);
        const lyricSet=new Set(Array.from(lines.map(x=>x.fullText).join('')));
        const outside=[]; // Both engines apply explicit scissor/clip before drawing ink.
-       return {mode,depth,camera,printCalls,w:c.width,h:c.height,hash:hash>>>0,alpha,corners,line:c.dataset.originalLine,clock:c.dataset.originalClock,painted:c.dataset.rendererPainted,lyricCalls:track.filter(x=>lyricSet.has(x.text)).length,outside};
+       return {mode,depth,camera,fallbackTurn:JSON.parse(c.dataset.gazettePageTurn||'null'),printCalls,w:c.width,h:c.height,hash:hash>>>0,alpha,corners,line:c.dataset.originalLine,clock:c.dataset.originalClock,painted:c.dataset.rendererPainted,lyricCalls:track.filter(x=>lyricSet.has(x.text)).length,outside};
       }};
-   },{slug,width,height,safe,target});
+   },{slug,width,height,safe,target,fullAudit});
    await page.waitForTimeout(80);
    const sample=async(t,label)=>{const info=await page.evaluate(t=>{window.fixture.step(t);window.fixture.change();return window.fixture.probe()},t);if(!info?.alpha||info.painted!=='true')throw Error('blank frame '+t);if(info.outside.length)throw Error('lyric anchor escaped safe area '+JSON.stringify(info.outside));
     if(label)await page.screenshot({path:resolve(folder,label+'.png')});return info};
-   const frames=[];for(let i=0;i<(capture?320:55);i++){const t=capture?(i<140?1+i/20:24.8+(i-140)/20):1+i*.14;
-    frames.push({t,...await sample(t,capture?'frame-'+String(i).padStart(3,'0'):i===1?'01-enter':i===14?'02-mid':i===33?'03-gap':i===50?'04-next':null)});
+   const frames=[];for(let i=0;i<(fullAudit?550:turnOnly?(quickTurn?120:180):capture?320:55);i++){const t=fullAudit?i/20:turnOnly?21.4+i/(quickTurn?20:30):capture?(i<140?1+i/20:20.8+(i-140)/20):1+i*.14;
+    frames.push({t,...await sample(t,capture&&!quickTurn?'frame-'+String(i).padStart(3,'0'):i===1?'01-enter':i===14?'02-mid':i===33?'03-gap':i===50?'04-next':null)});
    }
    if(new Set(frames.map(f=>f.hash)).size<20||!frames.some(f=>f.corners.some(a=>a===0)))throw Error('static or partially unpainted physical background');
    const expect3d=process.env.GAZETTE_FORCE_2D!=='1';if(expect3d){
     if(frames.some(f=>f.mode!=='webgl2-3d'||f.depth.bits<=0||!f.depth.enabled||!f.depth.layers.print||f.depth.layers.print.vertices<=4||f.depth.layers.poster.z<=f.depth.layers.print.z||f.depth.layers.poster.mvp.join()===f.depth.layers.print.mvp.join()))throw Error('not real spatial layered WebGL geometry');
-    if(new Set(frames.map(f=>JSON.stringify(f.camera.viewProjection))).size<40||!frames.some(f=>f.printCalls>0))throw Error('static camera or no real printed text');if(capture){const pull=frames.find(f=>f.t>27.5&&f.t<28&&f.camera.zoom<1.35);const second=frames.find(f=>f.t>=28&&f.t<29&&f.camera.edition===6&&f.camera.zoom<1.4);const focused=frames.find(f=>f.t>29&&f.t<32&&f.camera.edition===6&&f.camera.zoom>1.4);if(!pull||!second||!focused)throw Error('edition overview / next page push missing');await writeFile(resolve(folder,'motion-keyframes.json'),JSON.stringify(frames.map(f=>({t:f.t,line:f.line,hash:f.hash,camera:f.camera,corners:f.corners})),null,2))}
+    if(new Set(frames.map(f=>JSON.stringify(f.camera.viewProjection))).size<40||!frames.some(f=>f.printCalls>0))throw Error('static camera or no real printed text');if(fullAudit){for(const boundary of [5,10]){const flips=frames.filter(f=>f.camera.pageTurn?.active&&f.camera.pageTurn.boundary===boundary);if(flips.length<10||!flips.some(f=>f.depth.layers.turnLeaf?.maxZ>.4)||!flips.some(f=>f.depth.layers.turnLeaf?.minX<-.15)||!flips.some(f=>f.depth.layers.turnLeaf?.maxX>.15))throw Error('missing recurrent physical page turn '+boundary);const after=frames.find(f=>f.camera.edition===boundary&&f.camera.zoom>1.40);if(!after)throw Error('missing push after recurring page turn '+boundary)}await writeFile(resolve(folder,'motion-keyframes.json'),JSON.stringify(frames.map(f=>({t:f.t,line:f.line,hash:f.hash,camera:f.camera,corners:f.corners})),null,2))}else if(capture||turnOnly){const flips=frames.filter(f=>f.camera.pageTurn?.active);if(flips.length<10||!flips.some(f=>f.depth.layers.turnLeaf?.maxZ>.4&&f.depth.layers.turnLeaf.vertices>200)||!flips.some(f=>f.depth.layers.turnLeaf?.minX<-.15)||!flips.some(f=>f.depth.layers.turnLeaf?.maxX>.15)||flips.some(f=>f.depth.layers.turnLeaf?.front!=='old-right'||f.depth.layers.turnLeaf?.back!=='new-left'))throw Error('physical page curl geometry not proven');const pull=frames.find(f=>f.t>23.5&&f.t<24&&f.camera.zoom<1.35);const second=frames.find(f=>f.t>=24&&f.t<25&&f.camera.edition===5&&f.camera.zoom<1.4);const focused=frames.find(f=>f.t>25&&f.t<27&&f.camera.edition===5&&f.camera.zoom>1.4);if(!pull||!second||!focused)throw Error('edition overview / next page push missing');await writeFile(resolve(folder,'motion-keyframes.json'),JSON.stringify(frames.map(f=>({t:f.t,line:f.line,hash:f.hash,camera:f.camera,corners:f.corners})),null,2))}
     for(const frame of frames){const sc=frame.depth.scissor;if(sc.x<safe.left*frame.w/width-2||sc.width+sc.x>(safe.left+safe.width)*frame.w/width+2||sc.y<(height-safe.top-safe.height)*frame.h/height-2||sc.height+sc.y>(height-safe.top)*frame.h/height+2)throw Error('actual scissor escaped reading bounds')}
-   }else if(frames.some(f=>f.mode!=='canvas2d-fallback'))throw Error('fallback not explicitly marked');
-   if(frames.find(f=>f.t>5&&f.t<6)?.line!=='0'||!frames.find(f=>f.t>7.2&&f.t<8&&f.line==='1'))throw Error('line gap/next selection failed');
-   await page.evaluate(()=>window.fixture.setPaused(true));const paused1=await sample(7.8),paused2=await sample(7.8);if(paused1.hash!==paused2.hash)throw Error('same paused clock changed');
-   if(expect3d){const coverFrame=await sample(1);if((coverFrame.camera.swatches||[]).length<2)throw Error('cover swatches not extracted');await page.evaluate(()=>window.fixture.setCover(false));const noCover=await sample(1,'12-no-cover');if(noCover.camera.swatches.length!==0||noCover.hash===coverFrame.hash)throw Error('no-cover fallback failed');await page.evaluate(()=>window.fixture.setCover(true));}const seek=await sample(2.3,'05-seek');if(seek.line!=='0')throw Error('backseek line mismatch');
-   if(expect3d){await page.evaluate(()=>window.fixture.setStatic(true));const staticA=await sample(2.3),staticB=await sample(2.5);if(JSON.stringify(staticA.camera.viewProjection)!==JSON.stringify(staticB.camera.viewProjection))throw Error('reduced motion camera moved');await page.evaluate(()=>window.fixture.setStatic(false))}
+   }else if(frames.some(f=>f.mode!=='canvas2d-fallback'))throw Error('fallback not explicitly marked');else if(turnOnly&&frames.filter(f=>f.fallbackTurn?.active).length<10)throw Error('2D page curl transition missing');
+   if(!turnOnly&&!fullAudit&&(frames.find(f=>f.t>5&&f.t<6)?.line!=='0'||!frames.find(f=>f.t>7.2&&f.t<8&&f.line==='1')))throw Error('line gap/next selection failed');
+   if(turnOnly){await page.evaluate(()=>window.fixture.setPaused(true));const turnA=await sample(23.61),turnB=await sample(23.61),turnAway=await sample(22.2),turnBack=await sample(23.61);if(turnA.hash!==turnB.hash||turnA.hash!==turnBack.hash||turnAway.camera?.pageTurn?.active||turnAway.fallbackTurn?.active)throw Error('pause or seek during physical turn is non-deterministic');await page.evaluate(()=>window.fixture.setPaused(false));}await page.evaluate(()=>window.fixture.setPaused(true));const paused1=await sample(7.8),paused2=await sample(7.8);if(paused1.hash!==paused2.hash)throw Error('same paused clock changed');
+   if(expect3d){const coverFrame=await sample(fullAudit?.7:1);if((coverFrame.camera.swatches||[]).length<2)throw Error('cover swatches not extracted');await page.evaluate(()=>window.fixture.setCover(false));const noCover=await sample(fullAudit?.7:1,'12-no-cover');if(noCover.camera.swatches.length!==0||noCover.hash===coverFrame.hash)throw Error('no-cover fallback failed');await page.evaluate(()=>window.fixture.setCover(true));}if(expect3d){const pre=await sample(.25);if(pre.camera.zoom!==1||pre.line!=='-1')throw Error('pre-lyric page prematurely zoomed')}const seek=await sample(2.3,'05-seek');if(seek.line!=='0')throw Error('backseek line mismatch');
+   if(expect3d){await page.evaluate(()=>window.fixture.setStatic(true));const staticA=await sample(fullAudit?2.0:2.3),staticB=await sample(fullAudit?2.2:2.5);if(JSON.stringify(staticA.camera.viewProjection)!==JSON.stringify(staticB.camera.viewProjection))throw Error('reduced motion camera moved');await page.evaluate(()=>window.fixture.setStatic(false))}
    await page.evaluate(()=>{window.fixture.setScale(1.8);window.fixture.setTheme('#ec83ad')});await sample(13.6,'06-long-large-font');
    await page.evaluate(()=>window.fixture.setText(false));const hidden=await sample(13.6,'07-hide-text');
    if(hidden.lyricCalls!==0)throw Error('hidden lyrics still painted');

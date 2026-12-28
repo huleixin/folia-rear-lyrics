@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {layoutFor} from '../archiveLyrics.mjs';
-import {lineAtTime} from '../client.mjs';
+import {lineAtTime,scanPosition} from '../client.mjs';
 import {analyzePixels,proceduralSample} from '../archiveSample.mjs';
 test('four actual layouts repeat with alternating vertical side',()=>{
  assert.deepEqual(Array.from({length:8},(_,i)=>{let x=layoutFor(i);return x.kind+(x.kind==='vertical'?'-'+x.side:'')}),
@@ -32,4 +32,8 @@ test('explicit program sample is deterministic for seed, not falsely a cover',()
  const a=proceduralSample('synthetic'),b=proceduralSample('synthetic'),c=proceduralSample('different');
  assert.deepEqual(a.luminance,b.luminance);
  assert.notDeepEqual(a.luminance,c.luminance);
+});
+
+ test('downward scan cycles in 3.2 seconds and preview is stable',()=>{
+ assert.ok(scanPosition(.5)>scanPosition(0));assert.ok(Math.abs(scanPosition(3.2)-scanPosition(0))<1e-8);assert.equal(scanPosition(0,true),scanPosition(40,true));
 });

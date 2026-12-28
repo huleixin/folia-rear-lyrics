@@ -16,7 +16,7 @@ export async function buildThirdBatchArtifact(id,sourceCommit){
  if(!schema||!record||!/^[a-f0-9]{40}$/.test(sourceCommit))throw Error('source_provenance');
  const stage=json({renderer:schema.renderer});
  const manifest={schemaVersion:2,id,versionCode:1,versionName:'1.0.0',hostApi:2,minAppVersionCode:thirdBatchMinHost(id),entryType:'declarative-v2',entryPath:'stage.json',targets:['front','rear'],backends:['web'],access:'pro',name:record.name,
-  description:record.originalAlternative?record.name+' · 听屿独立实现，非原版直接移植；保留原创同风格的动态效果。':`${record.name} · 原版 ${record.version} 固定源码适配，独立舞台实例、听屿歌词时钟与正背屏配置。`,author:record.originalAlternative?'听屿原创适配 / 灵感及来源见对应源码':`听屿 / ${record.author}`,sourceUrl:'https://github.com/huleixin/folia-rear-lyrics',license:schema.license,sourceCommit,reviewed:true,
+  description:record.originalAlternative?(record.englishName??record.name)+' · 听屿独立实现，非原版直接移植；保留原创同风格的动态效果。':`${record.name} · 原版 ${record.version} 固定源码适配，独立舞台实例、听屿歌词时钟与正背屏配置。`,author:record.originalAlternative?'听屿原创适配 / 灵感及来源见对应源码':`听屿 / ${record.author}`,sourceUrl:'https://github.com/huleixin/folia-rear-lyrics',license:schema.license,sourceCommit,reviewed:true,
   files:[{path:'stage.json',sha256:hash(stage),size:stage.length}],settings:schema.settings,visual:{styles:record.styles,audioReactive:record.audioReactive},quality:['low','normal'],changelog:'新增原版舞台，沿用统一 Pro、独立正背屏参数和本机固定渲染器。外部头像文件不进入远程参数包。'};
  const zip=deterministicStageZip([['manifest.json',json(manifest)],['stage.json',stage]]);
  const checked=await validateStage(zip);if(checked.sha256!==hash(zip))throw Error('artifact_validation');

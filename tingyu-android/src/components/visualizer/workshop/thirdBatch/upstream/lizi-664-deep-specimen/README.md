@@ -1,4 +1,6 @@
-# 深渊标本 · 听屿原创同风格实现
+# 深潜 · Deep Scan · 听屿原创实现
+
+灵感参考：深渊标本（LIZI）。以下来源和许可记录保留原作者信息。
 
 不是 LIZI 原版移植，不声称逐帧或像素级一致。独立使用听屿已审阅宿主契约、Canvas 2D、媒体时钟和程序绘制。本目录未复制 LIZI stage.mjs、bridge.mjs、预览图、字体或 Shader。
 
@@ -13,3 +15,6 @@
 独立背景与字幕读取区域分开，保留真实逐字时序、暂停冻结、Seek、间奏持有最近有效行，读区长句必要时换行不截字，缩小背屏时采用专用字号和省略非必要 HUD。无有版权歌曲/录音/参考视频像素进代码。源文件 AGPL-3.0-or-later（参见 LICENSE）；所复用的听屿已审阅基础时钟与 Canvas 工具位于同批次 lizi-663-spring-verse/runtime.mjs。
 
 验证可执行 `node src/components/visualizer/workshop/thirdBatch/upstream/lizi-664-deep-specimen/tests/visual.mjs <输出目录>`；同分辨率静默实际渲染录像加 `--video`，仅使用原创合成歌词、数值音频与独立模拟暖色宿主背景。未宣称原版授权、原版逐像素一致或真实背屏已验收；真机验证仍需进行。
+
+### Second time-axis verification
+The independently authored scanner moves downward across the upper half, one cycle every 3.2 seconds. Lyric layouts remain anchored rather than sliding; adjacent readings briefly crossfade at line boundaries. The archive status stays centered on large displays (compact center lyrics receive extra clearance). Previous-line HUD remains separate from the host translation fallback. The synthetic test fixture can run a matched timing-only sequence with fresh text, no music or original assets. Reference source indexing/cover was not demonstrably successful, so the renderer tests real cover data, unavailable, absent and explicit program sample separately. No claim of pixel-identical rendering or physical-device acceptance is made.

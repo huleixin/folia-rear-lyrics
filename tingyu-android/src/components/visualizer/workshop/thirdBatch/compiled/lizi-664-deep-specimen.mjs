@@ -521,10 +521,6 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			g.save();
 			g.globalAlpha *= clamp(alpha);
 			const baseAlpha = g.globalAlpha;
-			if (enter > 0) {
-				const dy = enter * px * (strip ? .25 : kind === "center" ? .3 : .18);
-				g.translate(kind === "vertical" ? (layout.side === "right" ? 1 : -1) * enter * px * .24 : 0, kind === "vertical" ? 0 : dy);
-			}
 			if (strip) {
 				g.fillStyle = ink([
 					252,
@@ -582,9 +578,9 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			const glyphs = decorate(lyricGlyphs(line, time), line, wordColors);
 			if (!glyphs.length) return layoutFor(-1);
 			const current = geom(g, glyphs, r, theme.font, theme.weight, scale, index, rear);
-			const age = Math.max(0, time - (+line.startTime || 0)), arrival = staticMode ? 1 : ease(age / .22), previous = index > 0 ? lines[index - 1] : null;
+			const age = Math.max(0, time - (+line.startTime || 0)), arrival = staticMode ? 1 : ease(age / .18), previous = index > 0 ? lines[index - 1] : null;
 			clip(g, r, () => {
-				if (previous && !staticMode && age < .22) {
+				if (previous && !staticMode && age < .18) {
 					const outgoing = decorate(lyricGlyphs(previous, time), previous, wordColors);
 					const old = geom(g, outgoing, r, theme.font, theme.weight, scale, index - 1, rear);
 					if (old?.kind !== current?.kind) draw(g, outgoing, old, theme, accent, (1 - arrival) * .62, 0, isLight);
@@ -740,6 +736,9 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		const source = data?.color ?? theme.accent;
 		return rgbMix(base, source, cfg.tint === "deep" ? .63 : .2);
 	}
+	function scanPosition(time, staticMode = false) {
+		return staticMode ? .18 : ((time / 3.2 + .36) % 1 + 1) % 1;
+	}
 	function overlayPainter() {
 		let particles = [], seedKey = "";
 		function motion(seed, count) {
@@ -799,9 +798,9 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				g.arc(x, y, size, 0, Math.PI * 2);
 				g.fill();
 			}
-			const scan = staticMode ? .18 : ((t * .218 + .095) % 1 + 1) % 1;
+			const scan = scanPosition(t, staticMode);
 			const micro = cfg.shake && !staticMode ? Math.sin(t * 23) * bass * min * .0016 : 0;
-			const y = h * (.067 + scan * .53) + micro, x0 = w * .058, x1 = w * .943;
+			const y = h * (.024 + scan * .49) + micro, x0 = w * .058, x1 = w * .943;
 			const gl = Math.max(.7, min * .006), grad = g.createLinearGradient(0, y - gl, 0, y + gl);
 			grad.addColorStop(0, ink(fg, 0));
 			grad.addColorStop(.43, ink(accent, .05));
@@ -824,9 +823,13 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			}
 		};
 	}
-	function badge(g, label, x, y, fs, fg, { align = "left", maxW = Infinity, secondary = "" } = {}) {
+	function badge(g, label, x, y, fs, fg, { align = "left", maxW = Infinity, secondary = "", fill = null } = {}) {
 		setFont(g, fs, 600, "monospace");
 		const w = Math.min(maxW, Math.max(g.measureText(label).width, secondary ? g.measureText(secondary).width : 0) + fs * .65), h = fs * (secondary ? 2.35 : 1.68), xx = align === "right" ? x - w : align === "center" ? x - w * .5 : x;
+		if (fill) {
+			g.fillStyle = ink(fill, .83);
+			g.fillRect(xx + .5, y + .5, Math.max(1, w - 1), Math.max(1, h - 1));
+		}
 		g.strokeStyle = ink(fg, .65);
 		g.lineWidth = Math.max(.55, fs * .057);
 		g.strokeRect(xx + .5, y + .5, Math.max(1, w - 1), Math.max(1, h - 1));
@@ -896,7 +899,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			const status = cfg.subject === "specimen" ? "FIELD SAMPLE" : source.state === "ready" ? "COVER SAMPLE" : source.state === "sampling" ? "READING COVER" : source.state === "unavailable" ? "COVER UNAVAILABLE" : "NO COVER";
 			const tile = raster(cfg, source, mode, accent, seed), tileSide = tile ? Math.min(r.height * .135, r.width * .16, 105) : 0;
 			const centerX = r.left + r.width * .5;
-			const panelY = r.top + r.height * (layout?.kind === "center" ? .23 : layout?.kind === "strip" ? .45 : .48) - (tileSide ? tileSide * .57 : 0) - micro * .46;
+			const panelY = r.top + r.height * ((r.width < 540 || r.height < 320) && layout?.kind === "center" ? .23 : .49) - (tileSide ? tileSide * .57 : 0) - micro * .46;
 			const statusFs = micro * (compact ? .93 : .92);
 			if (tile) {
 				const tx = centerX - tileSide * .5, ty = panelY;
@@ -916,12 +919,21 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			}
 			badge(g, status, centerX, panelY + tileSide + (tileSide ? micro * .25 : 0), statusFs, fg, {
 				align: "center",
-				maxW: r.width * .61
+				maxW: r.width * .61,
+				fill: isLight ? [
+					244,
+					235,
+					221
+				] : [
+					37,
+					26,
+					22
+				]
 			});
 			if (!compact) {
 				const fs = micro * .94;
 				if (showText && (caption || previous)) {
-					const sub = caption || previous;
+					const sub = previous || caption;
 					g.textAlign = "left";
 					g.textBaseline = "bottom";
 					g.fillStyle = ink(fg, caption ? .63 : .35);
@@ -1082,7 +1094,6 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				previous,
 				seed
 			};
-			const status = panel.paint(fg, hudFrame);
 			if (showText && line) layout = lyrics.paint(fg, {
 				safe,
 				line,
@@ -1097,6 +1108,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				wordColors,
 				rear: surf.target === "rear"
 			});
+			const status = panel.paint(fg, hudFrame);
 			root.dataset.deepLayout = layout.kind + (layout.kind === "vertical" ? "-" + layout.side : "");
 			root.dataset.deepArchiveStatus = status;
 			root.dataset.deepSource = source.state;
@@ -1151,6 +1163,7 @@ exports.default = activate;
 exports.defaults = defaults;
 exports.lineAtTime = lineAtTime;
 exports.mountDeepArchive = mountDeepArchive;
+exports.scanPosition = scanPosition;
 return exports;
 })({});
 return ReviewedStage.default;

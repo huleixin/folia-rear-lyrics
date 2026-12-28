@@ -6,13 +6,16 @@ import {clamp,ease,ink,rgbMix,texture,setFont,fitFont,split,hash,lyricGlyphs,sel
 const templates=[
  [
   [.076,.225,.37,.17,0,1.22,1.82,-.061],[.124,.435,.34,.17,.72,.91,1,.041],[.079,.66,.365,.18,0,.99,1,-.037],
-  [.545,.465,.395,.15,.22,1.18,1.56,.062],[.585,.655,.355,.16,.74,.88,1,-.053],[.543,.83,.38,.13,0,1.06,1.16,.025],
+  [.545,.475,.395,.17,.22,1.18,1.56,.062],[.585,.745,.355,.16,.74,.88,1,-.053],
  ],[
   [.105,.217,.352,.17,.62,.94,1,.044],[.077,.43,.39,.17,0,1.18,1.78,-.060],[.106,.671,.36,.16,.45,1.02,1,.032],
-  [.544,.46,.392,.16,0,1.10,1.45,-.039],[.565,.656,.375,.16,.54,.94,1,.057],[.538,.825,.402,.13,.12,1.19,1.52,-.028],
+  [.544,.47,.392,.16,0,1.10,1.45,-.039],[.565,.745,.375,.16,.54,.94,1,.057],
+ ],[
+  [.536,.205,.392,.17,0,1.19,1.74,-.051],[.558,.44,.38,.16,.46,.97,1,.058],[.54,.69,.396,.18,.15,1.08,1.15,-.038],
+  [.075,.54,.39,.17,.52,.95,1,.043],[.085,.775,.375,.16,0,1.02,1.20,-.053],
  ],
 ];
-export const editionSize=6;
+export const editionSize=5;
 export const slotAt=index=>templates[Math.floor(Math.max(0,index)/editionSize)%templates.length][Math.max(0,index)%editionSize];
 // Exact printed line addresses are fixed per edition. Estimate optical center from
 // actual grapheme length and alignment; layout & camera use the same slot metadata.
@@ -35,7 +38,7 @@ function renderLyrics(f,lines,start){const {g,w,h,theme,cfg,idx,time,lyricsScale
   let fs=Math.min(h*.026*maxScale*a[5],bh*.30,bw*.18),weight=Math.max(a[6]>1.36?740:590,theme.weight-85+(a[6]>1.36?125:0)), widths=[];
   for(let trial=0;trial<18;trial++){widths=glyphs.map((ch,j)=>{let s=fs*(j===0?a[6]:1);setFont(g,s,weight,theme.font);return {ch,j,s,width:g.measureText(ch.char).width+s*.01}});let total=widths.reduce((a,b)=>a+b.width,0);if(total<bw*1.8)break;fs*=.91}
   const glyphWidth=widths.reduce((sum,ch)=>sum+ch.width,0);const startX=x+Math.max(0,(bw-glyphWidth)*a[4]);let rowX=startX,base=y+fs*1.58;
-  for(const thing of widths){const {ch,s,width}=thing;if(rowX>startX&&rowX+width>x+bw){rowX=x;base+=fs*1.37}
+  for(const thing of widths){const {ch,s,width,j}=thing;if(rowX>startX&&rowX+width>x+bw){rowX=x;base+=fs*1.37}
    // Completed portions retain a subdued press mark, active characters progress left-to-right.
    const progress=live?ch.progress:0;
    if(live&&progress>0&&cfg.markStyle!=='none'){
@@ -43,23 +46,23 @@ function renderLyrics(f,lines,start){const {g,w,h,theme,cfg,idx,time,lyricsScale
     g.save();g.beginPath();g.rect(rowX,base-s*.86,width*progress,s*1.0);g.clip();
     if(cfg.markStyle==='stamp'){g.strokeStyle=mark;g.lineWidth=1.5;g.strokeRect(rowX,base-s*.80,width,s*.9)}else rect(g,rowX,base-s*.82,width,s*.91,mark);g.restore();
    }
-   setFont(g,s,weight,theme.font);g.fillStyle=ink(live&&progress>0||past?p.dark:p.muted,live?(progress>0?.95:.49):past?.70:.43);g.fillText(ch.char,rowX,base);rowX+=width;
+   setFont(g,s,weight,theme.font);const retained=(!live&&past&&j===0&&a[6]>1.4)?rgbMix(p.sand,p.dark,.10):null;g.fillStyle=ink(retained||(live&&progress>0||past?p.dark:p.muted),retained?.94:live?(progress>0?.95:.49):past?.70:.43);g.fillText(ch.char,rowX,base);rowX+=width;
   }
   if(live){const caption=selectCaption(row,d);if(caption){typography(g,caption,startX,Math.min(y+bh,base+fs*.80),h*.013,bw,500,theme.font,ink(p.muted,.82))}}
  }
 }
-export function sheetInk(f){const {g,w,h,theme,cfg,song,showText,lines,start}=f,p=colors(f);
+export function sheetInk(f){const {g,w,h,theme,cfg,song,showText,lines,start}=f,p=colors(f),edition=Math.floor(start/editionSize),leftArt=edition%templates.length===2,tx=(leftArt?.535:.075)*w,artX=(leftArt?.075:.535)*w;
  g.textBaseline='alphabetic';g.textAlign='left';
  // Original restrained newspaper masthead, issue number and tiny registration marks.
- typography(g,'Folio / Sound',w*.074,h*.087,h*.060,w*.40,500,'Georgia, Times New Roman, serif',ink(p.dark,.90));
- typography(g,'MUSIC IN PRINT',w*.075,h*.107,h*.012,w*.40,500,theme.font,ink(p.muted,.80));
- typography(g,String(song.title||'听屿')+' / '+String(song.artist||''),w*.075,h*.148,h*.025,w*.40,650,theme.font,ink(p.dark,.86));
- rule(g,w*.072,h*.158,w*.465,h*.158,ink(p.dark,.58),1);rule(g,w*.072,h*.162,w*.465,h*.162,ink(p.dark,.22),.55);
- typography(g,String(Math.max(1,Math.floor(start/editionSize)+1)).padStart(2,'0')+'  /  LYRICS PRESS',w*.535,h*.065,h*.017,w*.41,600,theme.font,ink(p.muted,.88));
- rule(g,w*.535,h*.079,w*.94,h*.079,ink(p.dark,.30));
+ typography(g,'Folio / Sound',tx,h*.087,h*.060,w*.40,500,'Georgia, Times New Roman, serif',ink(p.dark,.90));
+ typography(g,'MUSIC IN PRINT',tx,h*.107,h*.012,w*.40,500,theme.font,ink(p.muted,.80));
+ typography(g,String(song.title||'听屿')+' / '+String(song.artist||''),tx,h*.148,h*.025,w*.40,650,theme.font,ink(p.dark,.86));
+ rule(g,tx,h*.158,tx+w*.39,h*.158,ink(p.dark,.58),1);rule(g,tx,h*.162,tx+w*.39,h*.162,ink(p.dark,.22),.55);
+ typography(g,String(edition+1).padStart(2,'0')+'  /  LYRICS PRESS',artX,h*.065,h*.017,w*.41,600,theme.font,ink(p.muted,.88));
+ rule(g,artX,h*.079,artX+w*.405,h*.079,ink(p.dark,.30));
  // The upper facing-page is our own feature illustration. Extracted actual
  // cover swatches drive the palette; no protected art is copied to this layout.
- const bx=w*.535,by=h*.092,bw=w*.405,bh=h*.307;
+ const bx=artX,by=h*.092,bw=w*.405,bh=h*.307;
  const source=(Array.isArray(f.swatches)&&f.swatches.length?f.swatches:[p.hero,p.sand,p.rose]).slice(0,4),marks=[source[0]||p.hero,source[1]||p.sand,source[2]||p.rose,p.dark],issue=Math.floor(start/editionSize)+1;
  const seed=hash(String(song.id||song.title||'field-notes')+':'+issue),variant=seed%3;
  const paper=[245,239,222],bg=rgbMix(marks[0],paper,.45),tone=rgbMix(marks[1],paper,.12);
@@ -82,7 +85,7 @@ export function sheetInk(f){const {g,w,h,theme,cfg,song,showText,lines,start}=f,
  typography(g,'COLOUR STUDY  /  ARCHIVE NO. '+String(issue).padStart(2,'0'),bx+bw*.41,by+bh+h*.035,h*.012,bw*.57,500,theme.font,ink(p.muted,.80));
  // registration strip: small spot-colour plates rather than generic graph labels.
  const sx=bx+bw*.01,sy=by+bh+h*.043;for(let j=0;j<8;j++){rect(g,sx+j*bw*.029,sy,bw*.019,h*.004,ink(marks[j%4],.75))}
- rule(g,w*.075,h*.91,w*.465,h*.91,ink(p.dark,.23));typography(g,'VOL. '+String(issue).padStart(2,'0')+' / TYPE REGISTER',w*.075,h*.93,h*.013,w*.38,550,theme.font,ink(p.muted,.75));
- for(let j=0;j<72;j++){const ht=h*(.009+(.5+.5*Math.sin(j*1.7+j*j*.013))*.024);rect(g,w*.075+j*w*.00535,h*.973-ht,w*.0028,ht,ink(marks[j%4],.48))}
+ rule(g,tx,h*.91,tx+w*.39,h*.91,ink(p.dark,.23));typography(g,'VOL. '+String(issue).padStart(2,'0')+' / TYPE REGISTER',tx,h*.93,h*.013,w*.38,550,theme.font,ink(p.muted,.75));
+ for(let j=0;j<72;j++){const ht=h*(.009+(.5+.5*Math.sin(j*1.7+j*j*.013))*.024);rect(g,tx+j*w*.00535,h*.973-ht,w*.0028,ht,ink(marks[j%4],.48))}
  if(showText)renderLyrics(f,lines,start);
 }

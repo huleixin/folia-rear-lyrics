@@ -44,6 +44,10 @@ function accentOf(cfg,data,theme){
  const source=data?.color??theme.accent;
  return rgbMix(base,source,cfg.tint==='deep'?.63:.20);
 }
+export function scanPosition(time,staticMode=false){
+  // Independently authored repeating downward reticle, 3.2s across the upper half.
+  return staticMode?.18:((time/3.2+.36)%1+1)%1;
+}
 function overlayPainter(){
  let particles=[],seedKey='';
  function motion(seed,count){
@@ -76,9 +80,9 @@ function overlayPainter(){
     g.fillStyle=ink(fg,a);g.beginPath();g.arc(x,y,size,0,Math.PI*2);g.fill();
   }
   // One narrow horizontal scan with restrained glow; beat only affects the scanner's subpixel motion.
-  const scan=staticMode?.18:((t*.218+.095)%1+1)%1;
+  const scan=scanPosition(t,staticMode);
   const micro=cfg.shake&&!staticMode?Math.sin(t*23)*bass*min*.0016:0;
-  const y=h*(.067+scan*.53)+micro,x0=w*.058,x1=w*.943;
+  const y=h*(.024+scan*.49)+micro,x0=w*.058,x1=w*.943;
   const gl=Math.max(.7,min*.006),grad=g.createLinearGradient(0,y-gl,0,y+gl);
   grad.addColorStop(0,ink(fg,0));grad.addColorStop(.43,ink(accent,.05));grad.addColorStop(.5,ink(fg,.18+audio*.07));grad.addColorStop(.57,ink(accent,.05));grad.addColorStop(1,ink(fg,0));
   g.fillStyle=grad;g.fillRect(x0,y-gl,x1-x0,gl*2);
@@ -86,8 +90,9 @@ function overlayPainter(){
  }
  return {paint,dispose(){particles=[];}};
 }
-function badge(g,label,x,y,fs,fg,{align='left',maxW=Infinity,secondary=''}={}){
+function badge(g,label,x,y,fs,fg,{align='left',maxW=Infinity,secondary='',fill=null}={}){
  setFont(g,fs,600,'monospace');const w=Math.min(maxW,Math.max(g.measureText(label).width,secondary?g.measureText(secondary).width:0)+fs*.65),h=fs*(secondary?2.35:1.68),xx=align==='right'?x-w:align==='center'?x-w*.5:x;
+ if(fill){g.fillStyle=ink(fill,.83);g.fillRect(xx+.5,y+.5,Math.max(1,w-1),Math.max(1,h-1));}
  g.strokeStyle=ink(fg,.65);g.lineWidth=Math.max(.55,fs*.057);g.strokeRect(xx+.5,y+.5,Math.max(1,w-1),Math.max(1,h-1));
  g.textAlign='center';g.textBaseline='middle';g.fillStyle=ink(fg,.87);
  fitFont(g,label,Math.max(1,w-fs*.48),fs,610,'monospace');g.fillText(label,xx+w*.5,y+fs*.80);
@@ -125,7 +130,7 @@ function instrumentPanel(doc){
   const tile=raster(cfg,source,mode,accent,seed),tileSide=tile?Math.min(r.height*.135,r.width*.16,105):0;
   // A tiny honest archive status, never a fake success or fixed large subject.
   const centerX=r.left+r.width*.5;
-  const centerY=r.top+r.height*(layout?.kind==='center'?.23:layout?.kind==='strip'?.45:.48);
+  const centerY=r.top+r.height*((r.width<540||r.height<320)&&layout?.kind==='center'?.23:.49);
   const panelY=centerY-(tileSide?tileSide*.57:0)-micro*.46;
   const statusFs=micro*(compact?.93:.92);
   if(tile){
@@ -134,11 +139,11 @@ function instrumentPanel(doc){
     g.strokeStyle=ink(fg,.36);g.lineWidth=.7;g.strokeRect(tx+.5,ty+.5,tileSide-1,tileSide-1);
     const y=ty+tileSide*(staticMode?.32:((time*.35)%1+1)%1);g.strokeStyle=ink(accent,.54);g.beginPath();g.moveTo(tx,y);g.lineTo(tx+tileSide,y);g.stroke();
   }
-  badge(g,status,centerX,panelY+tileSide+(tileSide?micro*.25:0),statusFs,fg,{align:'center',maxW:r.width*.61});
+  badge(g,status,centerX,panelY+tileSide+(tileSide?micro*.25:0),statusFs,fg,{align:'center',maxW:r.width*.61,fill:isLight?[244,235,221]:[37,26,22]});
   if(!compact){
     const fs=micro*.94;
     if(showText&&(caption||previous)){
-      const sub=caption||previous;g.textAlign='left';g.textBaseline='bottom';g.fillStyle=ink(fg,caption?.63:.35);
+      const sub=previous||caption;g.textAlign='left';g.textBaseline='bottom';g.fillStyle=ink(fg,caption?.63:.35);
       fitFont(g,sub,r.width*.81,fs,500,theme.font);g.fillText(sub,left,bottom-micro*1.88);
     }
     badge(g,'DEEP ARCHIVE / '+String(Math.max(0,index)+1).padStart(2,'0'),left,bottom-micro*1.65,micro*.94,fg,{maxW:r.width*.46});
@@ -198,8 +203,8 @@ export function mountDeepArchive(container,ctx){
   let layout=descriptor;
   // The status indicator is offset away from the oversized central lyric and stays muted.
   const hudFrame={safe,cfg,time,staticMode,source,song,mode,layout:descriptor,index,theme,accent,isLight,showText,caption,previous,seed};
-  const status=panel.paint(fg,hudFrame);
   if(showText&&line)layout=lyrics.paint(fg,{safe,line,lines,index,time,staticMode,theme,scale,accent,isLight,wordColors,rear:surf.target==='rear'});
+  const status=panel.paint(fg,hudFrame);
   root.dataset.deepLayout=layout.kind+(layout.kind==='vertical'?'-'+layout.side:'');
   root.dataset.deepArchiveStatus=status;root.dataset.deepSource=source.state;root.dataset.deepHostBackground=String(surf.hostBackground===true);
   background.dataset.rendererPainted='true';background.dataset.originalLine=String(index);background.dataset.originalClock=time.toFixed(3);

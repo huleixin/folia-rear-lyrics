@@ -17,11 +17,12 @@ let mode='wide',time=.65,paused=false,power=.2,transparent=false,hostBackground=
 const sets={frame:new Set(),change:new Set(),resize:new Set()};
 const on=(k,f)=>{sets[k].add(f);return()=>sets[k].delete(f)};
 const texts=['样本沿着晨雾缓缓漂移','仪表记录微尘的方向','每个坐标都在发出自己的光芒','当静默穿过透明边界','远航磁带留下轻盈刻痕','在微亮折线下寻找新的标记','微小记号连接宽阔不息的回廊','流动线条轻轻贴近窗边','细碎白光落在空荡的观测台','所有阴影都留在这页纸上','一道温柔的长弧跨过淡蓝色的城市','未知样本开启另一段时序','观测记录停在宁静时刻'];
-function makeLine(s,i){
- const start=.2+i*3.12,end=start+2.73,chars=Array.from(s),dt=(end-start)/chars.length;
+const comparisonStarts=[0,1.61,4.61,8.04,11.19,14.44,17.62,20.94,24.20,27.35,30.64,33.95,37.08,40.26,41.5];
+function makeLine(s,i,matched=false){
+ const start=matched?comparisonStarts[i]:.2+i*3.12,end=matched?comparisonStarts[i+1]-.19:start+2.73,chars=Array.from(s),dt=(end-start)/chars.length;
  return {fullText:s,startTime:start,endTime:end,translation:'Original synthetic test '+(i+1),words:chars.map((char,j)=>({text:char,startTime:start+j*dt,endTime:start+(j+1)*dt}))};
 }
-let lines=texts.map(makeLine),song={title:'静默样本 · 合成测试',id:'synthetic',artist:'Demo'};
+let lines=texts.map((s,i)=>makeLine(s,i)),song={title:'静默样本 · 合成测试',id:'synthetic',artist:'Demo'};
 function bounds(){
  return mode==='rear'||mode==='tiny'?{left:innerWidth*.34,top:innerHeight*.18,width:innerWidth*.66,height:innerHeight*.62}:{left:0,top:0,width:innerWidth,height:innerHeight};
 }
@@ -48,7 +49,7 @@ window.fixture={
  mount(o={}){
   dispose?.();dispose=null;mode=o.mode??'wide';time=o.time??.65;paused=o.paused??false;power=o.power??.2;
   transparent=o.transparent??false;hostBackground=o.hostBackground??true;showText=o.showText??true;cover=o.cover??'';settings=o.settings??{};
-  lines=o.empty?[]:texts.map(makeLine);song={title:'静默样本 · 合成测试',id:o.songId??'synthetic',artist:'Demo'};
+  lines=o.empty?[]:(o.matched?[...texts,'观察继续照见新坐标']:texts).map((s,i)=>makeLine(s,i,o.matched));song={title:'静默样本 · 合成测试',id:o.songId??'synthetic',artist:'Demo'};
   paintHost(time);dispose=entry.mount(stage,ctx);fire('resize');fire('frame');
  },
  set(o={}){
@@ -100,7 +101,7 @@ try{
     const recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:2400000}),chunks=[];
     recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
     const stop=new Promise((resolve,reject)=>{recorder.onstop=resolve;recorder.onerror=reject;});
-    window.fixture.mount({time:0,mode:'wide'});window.fixture.composite(canvas);recorder.start();
+    window.fixture.mount({time:0,mode:'wide',matched:true});window.fixture.composite(canvas);recorder.start();
     const began=performance.now();let count=0;
     await new Promise(resolve=>{
       const step=setInterval(()=>{
