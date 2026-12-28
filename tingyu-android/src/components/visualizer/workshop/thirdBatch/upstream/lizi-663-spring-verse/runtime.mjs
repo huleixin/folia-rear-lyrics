@@ -117,13 +117,13 @@ export function createOriginalStage(folium,id,defaults,painter,{cover=false}={})
    const rw=Math.max(1,Math.round(width*dpr)),rh=Math.max(1,Math.round(height*dpr));
    if(rw!==rasterW||rh!==rasterH){canvas.width=rw;canvas.height=rh;rasterW=rw;rasterH=rh;lastKey=''}
    const time=Math.max(0,Number(ctx.lyricTime?.get?.())||0),paused=ctx.isPaused?.()===true,still=ctx.staticMode===true||ctx.isPreview===true;
-   const lines=Array.isArray(ctx.lines)?ctx.lines:[],idx=lineAt(lines,time,ctx.getLineIndex?.()??-1),line=lines[idx]||null;
+   const lines=Array.isArray(ctx.lines)?ctx.lines:[],idx=still&&Number.isInteger(ctx.staticLineIndex)&&ctx.staticLineIndex>=0&&ctx.staticLineIndex<lines.length?ctx.staticLineIndex:lineAt(lines,time,ctx.getLineIndex?.()??-1),line=lines[idx]||null;
    const song=ctx.song||{},part=selectCaption(line,d),safe=readingBounds(ctx,width,height);
    const audio=paused||still?0:clamp(ctx.audio?.getPower?.()??0),bass=paused||still?0:clamp(ctx.audio?.getBands?.()?.bass??0);
    const transparent=!!(cfg.transparentBackground||surf.transparent),showText=d.showText!==false,lyricsScale=clamp(d.lyricsFontScale??1,.5,2);
    updateCover(ctx.getCoverUrl?.()||'');
    const wordColors=Array.isArray(th.raw.wordColors)?th.raw.wordColors.slice(0,128):[];
-   const key=JSON.stringify([rw,rh,time,still,paused,idx,song.id,rowText(line),part,th.accent,th.bg,th.text,th.font,th.weight,wordColors,safe,cfg,transparent,showText,lyricsScale,coverRev,palette,audio,bass]);
+   const key=JSON.stringify([rw,rh,time,still,paused,idx,song.id,ctx.lyricDocumentKey??JSON.stringify(lines),rowText(line),part,th.accent,th.bg,th.text,th.font,th.weight,wordColors,safe,cfg,transparent,showText,lyricsScale,coverRev,palette,audio,bass]);
    if(!force&&key===lastKey)return;lastKey=key;
    const glyphs=lyricGlyphs(line,time);
    const lyricText=rowText(line);let offset=0;const spans=[];
@@ -135,7 +135,7 @@ export function createOriginalStage(folium,id,defaults,painter,{cover=false}={})
    const age=Math.max(0,time-(+line?.startTime||0)),next=lines[idx+1],prev=idx>0?lines[idx-1]:null;
    g.setTransform(rw/width,0,0,rh/height,0,0);g.globalAlpha=1;g.globalCompositeOperation='source-over';g.clearRect(0,0,width,height);
    painter({g,w:width,h:height,safe,cfg,d,theme:th,transparent,time,still,paused,audio,bass,line,idx,age,glyphs,active,
-    text:rowText(line),previous:rowText(prev),next:rowText(next),part,song,lyricsScale,showText,noise:tile,cover:img,palette,
+    text:rowText(line),previous:rowText(prev),next:rowText(next),lines,part,song,lyricsScale,showText,noise:tile,cover:img,palette,
     seed:String(song.id||song.title||'preview')+':'+idx});
    canvas.dataset.rendererPainted='true';canvas.dataset.originalLine=String(idx);canvas.dataset.originalClock=time.toFixed(3);
   }

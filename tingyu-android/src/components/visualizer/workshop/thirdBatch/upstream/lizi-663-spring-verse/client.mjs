@@ -1,101 +1,315 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Original kinetic type based on independently implemented analytic damped motion.
-import {createOriginalStage,clamp,ease,cubic,mix,ink,rgbMix,grid,radial,texture,setFont,fitFont,clip} from './runtime.mjs';
+// Independent visual re-implementation based on observations of user-supplied
+// visual reference. No third-party engine code, recorded lyrics, music, assets,
+// or backdrop imagery is used. The playback host owns the backdrop.
+import {createOriginalStage,clamp,ease,ink,hash,split,setFont,clip,lyricGlyphs} from './runtime.mjs';
+
 export const defaults=Object.freeze({transparentBackground:false,opacity:1,stiffness:210,damping:14.5,stagger:42,glow:.65,size:1,liquid:false,bg:true,dim:.55,shake:true});
-function spring(t,k,c){
+const zhWords=typeof Intl?.Segmenter==='function'?new Intl.Segmenter('zh',{granularity:'word'}):null;
+const weak=/^[\s\p{P}\p{S}的地得了着过是与和在也而就又不我你他她它这那有把被到从令]/u;
+const isLatin=s=>/^[\p{L}\p{N}]+$/u.test(s)&&!/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(s);
+const whitespace=/^\s+$/u;
+const visible=s=>!!s&&!whitespace.test(s)&&!/^[\p{P}\p{S}]+$/u.test(s);
+const mix=(a,b,p)=>a+(b-a)*clamp(p);
+const smooth=(x)=>ease(clamp(x));
+const anchors=[
+ [.06,.45],[.29,.48],[.48,.35],[.16,.32],[.43,.58],[.09,.59],[.34,.28],[.22,.56],[.49,.47]
+];
+// Analytic spring, evaluated against the authoritative lyric clock, never wall time.
+export function spring(t,k,c){
  t=Math.max(0,t);const omega=Math.sqrt(clamp(k,80,420)),z=clamp(c,6,32)/(2*omega);
  if(z>=1)return 1-Math.exp(-omega*t)*(1+omega*t);
  const wd=omega*Math.sqrt(1-z*z);
  return 1-Math.exp(-z*omega*t)*(Math.cos(wd*t)+z*omega*Math.sin(wd*t)/wd);
 }
-function focalGlyph(f){
- if(!f.glyphs.length)return {i:0,elapsed:0};
- let live=f.glyphs.filter(x=>x.progress>0&&x.progress<1);
- if(live.length>1){const i=Math.min(live.length-1,Math.floor(clamp(live[0].progress)*live.length)),g=live[i];return {i:g.index,elapsed:Math.max(0,f.time-g.start-(g.finish-g.start)*i/live.length)}}
- const g=live[0]||f.glyphs.filter(x=>x.progress>=1).slice(-1)[0]||f.glyphs[0];
- return {i:g.index,elapsed:Math.max(0,f.time-g.start)};
-}
-function background(f){
- const {g,w,h,cfg,theme,time,still,audio,transparent,noise}=f,t=still?0:time;
- const a=theme.accent,plum=rgbMix([153,128,201],a,.12),sky=rgbMix([115,190,203],a,.18),rose=rgbMix([219,139,180],a,.09),honey=rgbMix([237,193,125],a,.08);
- if(!transparent){
-  const grad=g.createLinearGradient(0,h,w,0);
-  grad.addColorStop(0,ink(rgbMix(plum,[83,91,151],.24)));grad.addColorStop(.49,ink(rgbMix(rose,[146,136,175],.38)));grad.addColorStop(1,ink(rgbMix(sky,[148,194,205],.32)));
-  g.fillStyle=grad;g.fillRect(0,0,w,h);
-  if(cfg.bg){
-   radial(g,w*(.12+.06*Math.sin(t*.17)),h*(.14+.06*Math.cos(t*.17)),Math.max(w,h)*.63,ink(rose,.83));
-   radial(g,w*(.83+.05*Math.sin(t*.15)),h*(.12+.08*Math.sin(t*.19)),Math.max(w,h)*.66,ink(sky,.88));
-   radial(g,w*(.03+.10*Math.sin(t*.21)),h*(.93+.03*Math.cos(t*.19)),Math.max(w,h)*.68,ink(plum,.92));
-   radial(g,w*(.90+.06*Math.sin(t*.14)),h*(.94+.04*Math.cos(t*.24)),Math.max(w,h)*.69,ink(honey,.87+audio*.09));
+export function groupsFor(text, glyphs){
+ const offsets=[];let n=0;
+ for(const item of glyphs){offsets.push(n);n+=item.char.length;}
+ const endOf=i=>i<glyphs.length?offsets[i]:n;
+ const list=[];
+ if(zhWords){
+  for(const token of zhWords.segment(text)){
+   const first=offsets.findIndex(v=>v===token.index);if(first<0)continue;
+   let end=first+1;while(end<glyphs.length&&endOf(end)<token.index+token.segment.length)end++;
+   list.push({from:first,to:end,text:token.segment,word:token.isWordLike===true});
   }
-  g.fillStyle='rgba(16,20,48,'+clamp(cfg.dim,0,1)*.16+')';g.fillRect(0,0,w,h);
- }
- grid(g,w,h,Math.max(33,Math.min(w,h)/11),'rgba(244,246,255,.11)',t*.4);
- texture(g,noise,w,h,.24);
- if(cfg.liquid){
-  for(let layer=1;layer>=0;layer--){
-   let y=h-h*(.045+layer*.032+audio*.02),amp=h*.02*(.5+audio);
-   g.beginPath();g.moveTo(0,h);g.lineTo(0,y);
-   for(let x=0;x<=w+5;x+=5)g.lineTo(x,y+amp*Math.sin(x/w*9+t*(.85+layer*.18)+layer*1.6)+.4*amp*Math.sin(x/w*19-t*.55));
-   g.lineTo(w,h);g.closePath();g.fillStyle=ink(layer?plum:sky,.32);g.fill();
+ }else{
+  for(let i=0;i<glyphs.length;i++){
+   const start=i;let token=glyphs[i].char;
+   if(isLatin(token))while(i+1<glyphs.length&&isLatin(glyphs[i+1].char)){token+=glyphs[++i].char;}
+   else if(visible(token)&&i+1<glyphs.length&&visible(glyphs[i+1].char)&&!isLatin(glyphs[i+1].char))token+=glyphs[++i].char;
+   list.push({from:start,to:i+1,text:token,word:visible(token)});
   }
  }
+ return list;
 }
-function painter(f){
- const {g,safe:r,cfg,theme,showText,glyphs,part,still,time,bass,lyricsScale,previous,next,song}=f;
- g.globalAlpha=clamp(cfg.opacity,.2,1);background(f);if(!showText||!glyphs.length)return;
- const min=Math.min(r.width,r.height),pd=Math.max(4,min*.045),wide=r.width>=r.height*1.2;
- const focus=focalGlyph(f),current=glyphs[focus.i],elapsed=still?1.5:focus.elapsed;
- const response=still?1:spring(elapsed,clamp(cfg.stiffness,80,420),clamp(cfg.damping,6,32));
- const overshoot=still?0:Math.max(-.23,Math.min(.23,response-1)),motion=still?0:(1-response);
- const beat=cfg.shake&&!still?bass*min*.014:0,margin=r.left+pd;
- clip(g,r,()=>{
-  // A dominant current character, with smaller time-adjacent text suspended nearby.
-  // This is a kinetic layout built from the real media clock, not a uniform lyric line.
-  const desired=Math.min(r.width*(wide?.31:.55),r.height*(wide?.47:.36))*clamp(cfg.size,.75,1.3)*lyricsScale;
-  const hero=Math.min(desired,r.width*(wide?.40:.63),r.height*.54),side=Math.max(8,hero*.29);
-  const before=glyphs.slice(Math.max(0,focus.i-(wide?3:2)),focus.i),after=glyphs.slice(focus.i+1,focus.i+1+(wide?4:2));
-  let cx=r.left+r.width*(wide?.47:.46),cy=r.top+r.height*(wide?.52:.46);
-  if(!wide&&focus.i===glyphs.length-1)cx=r.left+r.width*.50;
-  const centerX=cx+Math.sin((focus.i+1)*1.4)*r.width*.045,centerY=cy-motion*hero*.12-beat;
-  let heroSize=fitFont(g,current.char,r.width*(wide?.34:.55),hero,Math.max(theme.weight,820),theme.font);
-  g.save();g.translate(centerX,centerY);g.scale(1+overshoot*.34,1+overshoot*.6);g.textAlign='center';g.textBaseline='middle';
-  g.font=Math.max(theme.weight,820)+' '+heroSize+'px '+theme.font;
-  g.shadowColor='rgba(34,22,59,.43)';g.shadowBlur=Math.max(1,heroSize*clamp(cfg.glow,.2,1)*.19);
-  g.lineWidth=Math.max(.8,heroSize*.018);g.strokeStyle='rgba(65,48,81,.34)';g.strokeText(current.char,0,0);
-  g.fillStyle=ink(current.keyword||[255,255,251],.98);g.fillText(current.char,0,0);g.restore();
-  const delay=clamp(cfg.stagger,12,95)/1000;
-  function satellites(items,beforeSide){
-   if(!items.length)return;
-   const text=items.map(x=>x.char).join(''),maxW=wide?r.width*.23:r.width*.29;
-   let fs=fitFont(g,text,maxW,side,Math.max(550,theme.weight-70),theme.font);
-   const stepW=g.measureText(text).width/Math.max(1,items.length);
-   const base=beforeSide?Math.max(margin+stepW*.5,centerX-heroSize*.55-maxW*.35):Math.min(r.left+r.width-pd-maxW,centerX+heroSize*.55);
-   const y=beforeSide?centerY-heroSize*.48:centerY+heroSize*.17;
-   g.textBaseline='middle';g.textAlign=beforeSide?'right':'left';
-   // Separate glyph anchors rise/fall with their own delayed damped response; even in
-   // narrow layouts they stay inside the safe reading rectangle.
-   let x=beforeSide?Math.min(centerX-heroSize*.53,r.left+r.width-padSafe()):base;
-   if(beforeSide){items=items.slice().reverse()}
-   for(let j=0;j<items.length;j++){
-    const ch=items[j],k=still?1:spring(Math.max(0,elapsed-j*delay),clamp(cfg.stiffness,80,420),clamp(cfg.damping,6,32));
-    const alpha=beforeSide?(.28+.17*(1-j/items.length)):(.72-.12*(j/items.length));
-    const dy=still?0:(1-k)*fs*(beforeSide?-.6:.6),xx=clamp(x,r.left+pd+fs*.50,r.left+r.width-pd-fs*.50);
-    g.save();g.translate(xx,clamp(y+dy+(j%2?fs*.13:0),r.top+pd+fs*.48,r.top+r.height-pd-fs*.48));setFont(g,fs*(1-j*.045),Math.max(570,theme.weight-50),theme.font);g.fillStyle=ink(ch.keyword||[255,255,251],alpha);g.shadowColor='rgba(40,21,56,.44)';g.shadowBlur=2;g.fillText(ch.char,0,0);g.restore();
-    x+=(beforeSide?-1:1)*stepW;
+// Pick one or two semantically coherent emphasized words, not a moving hero for
+// every individual character. Score uses segmentation, actual time and position.
+export function emphasisFor(text,glyphs,seed,idx){
+ const tokens=groupsFor(text,glyphs).filter(t=>t.word&&visible(t.text));
+ const count=glyphs.filter(g=>visible(g.char)).length;
+ if(count<4||!tokens.length||idx===0||hash(seed+':wide')%4===0)return {whole:true,from:0,to:glyphs.length};
+ const scored=tokens.map((t,i)=>{
+   const elapsed=Math.max(.02,(glyphs[t.to-1]?.finish??0)-(glyphs[t.from]?.start??0));
+   const center=(t.from+t.to)/2/Math.max(glyphs.length,1);
+   const size=t.to-t.from;
+   const valid=!weak.test(t.text)||size>1;
+   return {...t,score:(valid?2.3:.2)+Math.min(1.5,elapsed*.65)+Math.min(1,size*.26)+(1-Math.abs(center-.55))*.55+(hash(seed+':'+i)%257)/257*.21};
+ }).filter(t=>t.to-t.from<=Math.max(5,Math.ceil(glyphs.length*.6)));
+ if(!scored.length)return {whole:true,from:0,to:glyphs.length};
+ const chosen=scored.sort((a,b)=>b.score-a.score)[0];
+ let from=chosen.from,to=chosen.to;
+ // When the line is a compact phrase, the emphasis can contain the adjacent
+ // meaningful token, creating a two/three-character focal phrase.
+ if(to-from===1 && count>=6 && hash(seed+':compound')%3===0){
+   const forward=tokens.find(t=>t.from===to&&t.to-from<=3&&!weak.test(t.text));
+   if(forward)to=forward.to;
+ }
+ return {whole:false,from,to};
+}
+function paintTextColor(theme,item){
+ if(item.keyword)return item.keyword;
+ const light=theme.raw?.isDaylight===true||theme.raw?.isLight===true;
+ // On the familiar dark host theme the reference typography is unbroken ivory
+ // white. Respect the actual foreground chosen by light themes.
+ return light&&Array.isArray(theme.text)?theme.text:[255,254,251];
+}
+function measured(g,items,size,weight,font,tracking=0){
+ setFont(g,size,weight,font);
+ let width=0;
+ const units=items.map(item=>{const advance=g.measureText(item.char).width+tracking;width+=advance;return {item,advance};});
+ return {width:Math.max(0,width),units};
+}
+function stripSpaces(items){
+ let a=0,b=items.length;while(a<b&&whitespace.test(items[a].char))a++;while(b>a&&whitespace.test(items[b-1].char))b--;return items.slice(a,b);
+}
+function rowsFor(g,items,maxW,size,weight,font,tracking,maxRows){
+ let run=[],width=0,rows=[];
+ const m=measured(g,items,size,weight,font,tracking);
+ for(const u of m.units){
+  if(u.item.char==='\n'||(run.length&&width+u.advance>maxW)){
+   rows.push({units:run,width});run=[];width=0;
+   if(u.item.char==='\n')continue;
+  }
+  if(!run.length&&whitespace.test(u.item.char))continue;
+  run.push(u);width+=u.advance;
+ }
+ if(run.length)rows.push({units:run,width});
+ return rows.length>maxRows?null:rows;
+}
+function safeFit(g,items,maxW,maxH,size,weight,font,tracking,maxRows=2){
+ const count=items.length;
+ if(!count)return {size,rows:[],width:0,height:0};
+ let rows=null;
+ for(let i=0;i<24;i++){
+  rows=rowsFor(g,items,maxW,size,weight,font,tracking,maxRows);
+  if(rows&&rows.every(r=>r.width<=maxW+1)&&rows.length*size*1.13<=maxH+.1)break;
+  rows=null;size*=.89;
+ }
+ if(!rows){size=Math.max(1,Math.min(size,maxW/Math.max(1,count)));rows=rowsFor(g,items,maxW,size,weight,font,0,Math.max(3,maxRows))||[];}
+ return {size,rows,width:Math.max(0,...rows.map(r=>r.width)),height:rows.length*size*1.14};
+}
+function placeRun(plan,rowSpec,x,y,kind,weight,tracking){
+ let rowY=y;
+ for(const row of rowSpec.rows){
+  let px=x;
+  for(const {item,advance} of row.units){
+   if(!whitespace.test(item.char)){
+    plan.push({index:item.index,x:px+advance/2,y:rowY+rowSpec.size*.53,size:rowSpec.size,weight,kind,tracking});
+   }
+   px+=advance;
+  }
+  rowY+=rowSpec.size*1.14;
+ }
+}
+export function makeLayout(g,f,line,glyphs,idx){
+ const r=f.safe,cfg=f.cfg,theme=f.theme,text=line?.fullText??line?.text??'',seed=String(f.song.id||f.song.title||'track')+':'+idx;
+ if(!glyphs.length)return {items:[],bounds:{left:r.left,top:r.top,width:0,height:0}};
+ const narrow=r.width<r.height*.9;
+ const smallPhysical=Math.min(r.width,r.height)<300;
+ const pad=Math.max(4,Math.min(r.width,r.height)*.055),w=Math.max(1,r.width-2*pad),h=Math.max(1,r.height-2*pad);
+ const sz=clamp(cfg.size,.75,1.3)*clamp(f.lyricsScale,.5,2);
+ const weight=Math.max(theme.weight,780),normal=Math.max(510,theme.weight-170);
+ const emphasis=emphasisFor(text,glyphs,seed,idx), layout=anchors[(idx*3+hash(seed+':layout')%anchors.length)%anchors.length];
+ // The anchors are stable for an entire sentence. When words reveal, the
+ // neighboring text stays anchored, exactly unlike an every-character hero.
+ let originX=r.left+pad+w*layout[0],originY=r.top+pad+h*layout[1];
+ const items=[];
+ let totalWidth=0,totalHeight=0;
+ if(emphasis.whole){
+  const desired=Math.min(w*(narrow?.25:.107),h*(narrow?.125:.136))*sz;
+  const maxW=w*(narrow?.93:.93),maxH=h*.42;
+  const run=safeFit(g,glyphs,maxW,maxH,desired,weight,theme.font,0,Math.max(2,Math.min(4,Math.ceil(glyphs.length/10))));
+  totalWidth=run.width;totalHeight=run.height;
+  originX=clamp(originX,r.left+pad,r.left+r.width-pad-totalWidth);
+  originY=clamp(originY-totalHeight*.48,r.top+pad,r.top+r.height-pad-totalHeight);
+  placeRun(items,run,originX,originY,'main',weight,0);
+ }else{
+  const head=stripSpaces(glyphs.slice(0,emphasis.from)),hero=stripSpaces(glyphs.slice(emphasis.from,emphasis.to)),tail=stripSpaces(glyphs.slice(emphasis.to));
+  const desired=Math.min(w*(narrow?.39:.18),h*(hero.length===1?.225:.165))*sz;
+  const heroBox=safeFit(g,hero,w*(narrow?.76:.67),h*.34,desired,weight,theme.font,0,2);
+  const heroSize=heroBox.size;
+  const prefixSize=Math.max(smallPhysical?8:10,Math.min(heroSize*.28,h*.049))*Math.min(1.3,sz);
+  const suffixSize=Math.max(smallPhysical?9:12,Math.min(heroSize*.30,h*.063))*Math.min(1.3,sz);
+  const prefix=safeFit(g,head,w*.69,h*.14,prefixSize,normal,theme.font,prefixSize*.10,2);
+  const suffix=safeFit(g,tail,w*.62,h*.18,suffixSize,normal,theme.font,suffixSize*.06,2);
+  const gap=Math.max(4,heroSize*.08);
+  // Different sentence types make small text above, left and below. A long
+  // suffix or narrow safe area gets its own row; no clipping and no duplicate
+  // whole-line trace at the bottom.
+  const sideMode=!narrow&&heroBox.width+gap+suffix.width<w*.85&&idx%3!==2;
+  const leftMode=!narrow&&head.length<=2&&head.length>0&&idx%4===1&&heroBox.width+gap+prefix.width<w*.85;
+  const upperH=prefix.height&&!leftMode?prefix.height+gap:0;
+  const lowerH=suffix.height&&!sideMode?suffix.height+gap:0;
+  const leftW=leftMode?prefix.width+gap:0;
+  totalWidth=Math.max(leftW+heroBox.width+(sideMode?gap+suffix.width:0),!leftMode?prefix.width:0,!sideMode?leftW+suffix.width:0);
+  totalHeight=upperH+heroBox.height+lowerH;
+  originX=clamp(originX,r.left+pad,r.left+r.width-pad-totalWidth);
+  originY=clamp(originY-totalHeight*.38,r.top+pad,r.top+r.height-pad-totalHeight);
+  const heroX=originX+leftW,heroY=originY+upperH;
+  if(head.length)placeRun(items,prefix,leftMode?originX:heroX, leftMode?heroY+heroBox.height*.58-prefix.height*.5:originY,'context',normal,prefixSize*.10);
+  placeRun(items,heroBox,heroX,heroY,'hero',weight,0);
+  if(tail.length)placeRun(items,suffix,sideMode?heroX+heroBox.width+gap:heroX,sideMode?heroY+heroBox.height*.57-suffix.height*.5:heroY+heroBox.height+gap,'context',normal,suffixSize*.06);
+ }
+ return {items,bounds:{left:originX,top:originY,width:totalWidth,height:totalHeight}};
+}
+function timelineGlyphs(line,time,cfg){
+ // Use the existing host timing projection, then redistribute actual grapheme
+ // reveal onset within a true timed word. A syllabic word still respects its end.
+ const items=lyricGlyphs(line,time);
+ let i=0;
+ while(i<items.length){
+  let j=i+1;while(j<items.length&&items[j].start===items[i].start&&items[j].finish===items[i].finish)j++;
+  if(j-i>1){
+   const start=items[i].start,end=items[i].finish;
+   const stagger=clamp(cfg.stagger,12,95)/1000,spacing=Math.min(stagger,Math.max(0,(end-start)*.78/(j-i-1)));
+   for(let k=i;k<j;k++)items[k].start=start+(k-i)*spacing;
+  }
+  i=j;
+ }
+ return items;
+}
+function glyphTone(f,item,idx,fromCurrent){
+ // Keyword color survives reveal; lookup uses the host's current lyric projection.
+ if(fromCurrent&&f.glyphs[idx]?.keyword)return {...item,keyword:f.glyphs[idx].keyword};
+ return item;
+}
+function renderPlan(f,plan,items,{role,transition=1,time=f.time,current=false}){
+ const {g,safe:r,cfg,theme,still,bass}=f;
+ const dim=clamp(cfg.dim,0,1),baseOpacity=clamp(cfg.opacity,.2,1);
+ const previewGhost=.035+dim*.13;
+ const stiffness=clamp(cfg.stiffness,80,420),damping=clamp(cfg.damping,6,32);
+ for(const p of plan.items){
+  const raw=items[p.index];if(!raw)continue;
+  const item=glyphTone(f,raw,p.index,current);
+  const age=time-item.start,hero=p.kind!=='context';
+  // A blurred suggestion of future words appears just ahead of the real
+  // syllable; prior and sung words remain crisp at their stable anchor.
+  let opacity=1,blur=0,dy=0,scale=1,dx=0;
+  if(!still){
+   if(age<0){
+    if(!cfg.bg)continue;
+    const anticipation=smooth((age+.52)/.52);
+    opacity=previewGhost*(.3+.7*anticipation);
+    blur=Math.max(.15,Math.min(14,p.size*.16)*(1-.32*anticipation));
+    dy=p.size*.08*(1-anticipation);
+    scale=.96;
+   }else{
+    const appear=smooth(age/(hero?.18:.13));
+    opacity=previewGhost+(1-previewGhost)*appear;
+    blur=Math.min(13,p.size*.17)*(1-appear)**1.8;
+    const response=spring(age,stiffness,damping);
+    const offset=1-response;
+    dy=-p.size*(hero?.20:.10)*Math.max(-.36,Math.min(1,offset));
+    scale=1+Math.max(-.24,Math.min(.25,offset*(hero?.17:.095)));
+    if(cfg.liquid){dy+=p.size*.016*Math.sin(f.time*2.2+p.index*.58)*Math.max(0,1-age*.24);}
+    if(cfg.shake&&hero)dy-=bass*p.size*.015*Math.max(0,1-age/.25);
    }
   }
-  function padSafe(){return pd+heroSize*.04}
-  // Narrow hero layout naturally places the retired words upstream and following words downstream.
-  satellites(before,true);satellites(after,false);
-  const topY=r.top+r.height*.18,bottomY=r.top+r.height*.80;
-  g.textAlign='left';g.textBaseline='middle';
-  const context=previous||String(song.title||'');if(context){fitFont(g,context,r.width*.54,min*.032,530,theme.font);g.shadowBlur=1;g.shadowColor='rgba(48,25,66,.40)';g.fillStyle=ink([255,252,250],.45);g.fillText(context,r.left+pd,topY);}
-  // Compact line trace records the entire current phrase, with the actual active unit marked.
-  const full=glyphs.map(ch=>ch.char).join(''),font=fitFont(g,full,r.width*.78,min*.041,560,theme.font);
-  g.textAlign='left';const fullW=g.measureText(full).width;let pen=r.left+(r.width-fullW)/2;
-  for(const ch of glyphs){setFont(g,font,ch.index===focus.i?710:560,theme.font);const w=g.measureText(ch.char).width;g.shadowBlur=1;g.fillStyle=ink(ch.index===focus.i?ch.keyword||[255,255,255]:[255,251,249],ch.index===focus.i?.94:.42);g.fillText(ch.char,pen,bottomY);pen+=w;}
-  if(part){g.textAlign='center';fitFont(g,part,r.width*.82,min*.035*(f.d.subtitleFontScale??1),500,theme.font);g.fillStyle=ink([255,253,252],.78);g.fillText(part,r.left+r.width*.5,r.top+r.height*.90);}
- });
+  if(role==='previous'){
+   const outgoing=clamp(transition);
+   opacity*=outgoing;
+   if(!still){blur+=Math.min(11,p.size*.12)*(1-outgoing);dy-=p.size*.09*(1-outgoing);}
+  }
+  if(role==='next'){opacity*=transition;blur=Math.max(blur,Math.min(12,p.size*.14));}
+  if(opacity*baseOpacity<.012)continue;
+  // Keep the whole moving anchor and glyph inside the safe reading rectangle.
+  const half=Math.min(p.size*.65,r.width*.075),vhalf=Math.min(p.size*.70,r.height*.13);
+  const x=clamp(p.x+dx,r.left+half,r.left+r.width-half),y=clamp(p.y+dy,r.top+vhalf,r.top+r.height-vhalf);
+  g.save();g.translate(x,y);g.scale(scale,scale);
+  setFont(g,p.size,p.weight,theme.font);
+  g.textAlign='center';g.textBaseline='middle';g.globalAlpha=opacity*baseOpacity;
+  g.fillStyle=ink(paintTextColor(theme,item),1);
+  g.shadowColor='rgba(22,17,17,.32)';
+  g.shadowBlur=Math.max(.2,Math.min(2.5,p.size*.026)*clamp(cfg.glow,.2,1));
+  // Chromium Android supports Canvas2D filter; bounded fallback shadow if absent.
+  if(blur>.25){if('filter' in g)g.filter='blur('+blur.toFixed(2)+'px)';else g.shadowBlur=blur;}
+  g.fillText(item.char,0,0);g.restore();
+ }
 }
-export default function activate(host){createOriginalStage(host,'lizi-663-spring-verse',defaults,painter)}
+function createPainter(){
+ const cache=new Map();let identity='';
+ return function painter(f){
+  const {g,cfg,theme,safe:r,showText,still,idx,line,lines}=f;
+  if(!showText||!Array.isArray(lines)||!lines.length)return;
+  const track=String(f.song.id??f.song.title??'');
+  if(track!==identity){identity=track;cache.clear();}
+  const planFor=(i)=>{
+   if(i<0||i>=lines.length)return null;
+   const l=lines[i],items=timelineGlyphs(l,f.time,cfg);
+   if(!items.length)return null;
+   const key=JSON.stringify([i,l.fullText,l.startTime,l.endTime,items.map(x=>[x.char,x.start,x.finish]),r,f.lyricsScale,cfg.size,cfg.stagger,theme.font,theme.weight]);
+   let plan=cache.get(key);
+   if(!plan){plan=makeLayout(g,f,l,items,i);cache.set(key,plan);if(cache.size>7)cache.delete(cache.keys().next().value);}
+   return {l,items,plan,index:i};
+  };
+  const current=planFor(idx);
+  clip(g,r,()=>{
+   if(still){
+     const picked=current??planFor(0);
+     if(picked)renderPlan(f,picked.plan,picked.items,{role:'current',current:true});
+   }else{
+     const t=f.time;
+     // Keep a tiny fading trace while an upcoming score line emerges. The
+     // current line's geometry is unchanged and its last printed word holds
+     // briefly; no flash to a giant duplicate line during gap/seek.
+     const previous=planFor(idx-1);
+     if(previous&&current&&cfg.bg){
+       const since=t-current.l.startTime;
+       if(since>=0&&since<.48){
+        const a=.30*(1-smooth(since/.48));
+        renderPlan(f,previous.plan,previous.items,{role:'previous',time:Math.max(previous.l.endTime,t),transition:a});
+       }
+     }
+     if(current){
+      const nextStart=lines[idx+1]?.startTime??Infinity;
+      const after=Math.max(0,t-current.l.endTime);
+      const hold=after<=.20?1:mix(1,cfg.bg?.10:0,smooth((after-.20)/.55));
+      const role=after>.20?'previous':'current';
+      renderPlan(f,current.plan,current.items,{role,transition:hold,current:true});
+      const nxt=planFor(idx+1);
+      if(nxt&&cfg.bg&&nextStart-t<=.38&&nextStart-t>0){
+       const a=.28+.42*smooth(1-(nextStart-t)/.38);
+       renderPlan(f,nxt.plan,nxt.items,{role:'next',transition:a});
+      }
+     }else{
+      const first=planFor(0);
+      if(first&&cfg.bg&&first.l.startTime-t<.75)renderPlan(f,first.plan,first.items,{role:'next',transition:.80});
+     }
+   }
+   // The optional true subtitle remains a narrow companion rather than a
+   // duplicate copy of original lyric. Never display romanization/translation
+   // when the host has disabled it.
+   if(current&&f.part){
+    const cap=String(f.part).trim(),font=Math.max(8,Math.min(24,r.height*.035)*clamp(f.d.subtitleFontScale??1,.65,2));
+    const chars=split(cap).map((char,index)=>({char,index}));
+    const spec=safeFit(g,chars,r.width*.80,r.height*.14,font,510,theme.font,0,2);
+    g.save();g.globalAlpha=.60*clamp(cfg.opacity,.2,1);g.fillStyle=ink(paintTextColor(theme,{}));g.shadowColor='rgba(12,11,11,.32)';g.shadowBlur=1;
+    let y=r.top+r.height*.89-spec.height*.5;
+    for(const row of spec.rows){let x=r.left+(r.width-row.width)/2;setFont(g,spec.size,510,theme.font);g.textBaseline='middle';g.textAlign='left';for(const u of row.units){g.fillText(u.item.char,x,y+spec.size*.5);x+=u.advance;}y+=spec.size*1.14;}
+    g.restore();
+   }
+  });
+ };
+}
+export default function activate(host){createOriginalStage(host,'lizi-663-spring-verse',defaults,createPainter());}

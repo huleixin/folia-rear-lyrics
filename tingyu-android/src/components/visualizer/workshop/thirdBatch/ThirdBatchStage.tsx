@@ -7,13 +7,16 @@ import {resolveThemeFontStack,resolveThemeFontWeight} from '../../../../utils/fo
 import {requestVisualizerAnimationFrame,cancelVisualizerAnimationFrame} from '../../../../utils/visualizerFrameChannel';
 import {afterStageDomCommit} from '../../../../utils/stageSurfaceFrame';
 import {getDevicePerformanceTier,getStageRenderScale,subscribeStageQuality} from '../../../../utils/stageQualityRuntime';
+import VisualizerBackgroundRenderer from '../../backgrounds/VisualizerBackgroundRenderer';
+import {thirdBatchBackdrop} from './backdropPolicy';
 import {createReviewedHost,type ReviewedEntry} from './hostBridge';
 import {loadReviewedStage,type ThirdBatchId} from './loaders';
 import {THIRD_BATCH_METADATA,THIRD_BATCH_SCHEMAS} from '../../../../../shared/workshopThirdBatch.mjs';
 // Original engines run in independent closures and consume the one authoritative host clock.
 type Props=Omit<WorkshopStageProps,'descriptor'|'loadFont'|'verifyFont'>&{descriptor:ThirdBatchRuntimeDescriptor;fixedMode?:string};
 const finite=(v:number,lo:number,hi:number)=>Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):lo;
-const transparent=(p:Props)=>p.descriptor.settings.transparentBackground===true||(p.descriptor.target==='front'&&p.background?.transparent===true);
+const backdrop=(p:Props)=>thirdBatchBackdrop(p.descriptor.id,p.descriptor.target,p.descriptor.settings.transparentBackground===true,p.background);
+const transparent=(p:Props)=>backdrop(p).transparent;
 export default React.memo(function ThirdBatchStage(props:Props){
  const root=useRef<HTMLDivElement>(null),host=useRef<HTMLDivElement>(null),empty=useRef<HTMLDivElement>(null),latest=useRef(props);
  const runtime=useRef<StageRuntime|null>(null),resizeNow=useRef<(()=>void)|null>(null),clearChangedTrack=useRef<(()=>void)|null>(null);
@@ -26,7 +29,7 @@ export default React.memo(function ThirdBatchStage(props:Props){
   lyrics:projected,fontFamily:resolveThemeFontStack(props.theme),fontWeight:resolveThemeFontWeight(props.theme,600),lyricsScale:props.lyricsFontScale,subtitleScale:props.subtitleFontScale,
   transparent:transparent(props),showText:props.showText!==false,showTranslation:props.showSubtitleTranslation!==false,staticMode:props.staticMode===true,
   quality:getDevicePerformanceTier()==='low'?'low':'normal',theme:{primary:props.theme.primaryColor,accent:props.theme.accentColor,background:props.theme.backgroundColor}}),
-  [props.descriptor.target,props.trackInstance,props.songTitle,props.songArtist,props.duration,projected,props.theme,props.lyricsFontScale,props.subtitleFontScale,props.staticMode,props.showText,props.showSubtitleTranslation,props.descriptor.settings.transparentBackground,props.background?.transparent]);
+  [props.descriptor.target,props.trackInstance,props.songTitle,props.songArtist,props.duration,projected,props.theme,props.lyricsFontScale,props.subtitleFontScale,props.staticMode,props.showText,props.showSubtitleTranslation,props.descriptor.settings.transparentBackground,props.background?.transparent,props.background?.mode]);
  const current=useRef({context,lines,lyricDocument});current.current={context,lines,lyricDocument};
  useLayoutEffect(()=>{
   const surface=root.current,container=host.current;if(!surface||!container)return;
@@ -151,7 +154,12 @@ export default React.memo(function ThirdBatchStage(props:Props){
  },[props.descriptor.id,props.descriptor.versionCode,props.currentTime,props.frameDriver]);
  useLayoutEffect(()=>{clearChangedTrack.current?.();runtime.current?.update(context,true);runtime.current?.reconcile(true);},[context,props.descriptor.settings,props.paused,props.enabled,props.onSurfaceReady,props.surfaceRequest]);
  useLayoutEffect(()=>{resizeNow.current?.();},[props.rearSafeArea,lines.length]);
- return <div ref={root} role="img" aria-label={THIRD_BATCH_METADATA[props.descriptor.id].name} data-workshop-third={props.descriptor.id} style={{position:'absolute',inset:0,overflow:'hidden',pointerEvents:'none',opacity:props.visualizerOpacity??1,background:transparent(props)?'transparent':props.theme.backgroundColor}}>
+ const background=backdrop(props);
+ return <div ref={root} role="img" aria-label={THIRD_BATCH_METADATA[props.descriptor.id].name} data-workshop-third={props.descriptor.id} style={{position:'absolute',inset:0,overflow:'hidden',pointerEvents:'none',opacity:props.visualizerOpacity??1,background:background.transparentRoot?'transparent':props.theme.backgroundColor}}>
+  {background.render&&<div data-workshop-independent-background style={{position:'absolute',inset:0,pointerEvents:'none'}}>
+   <VisualizerBackgroundRenderer config={props.background} theme={props.theme} isDaylight={props.isDaylight===true} coverUrl={props.coverUrl}
+    audioPower={props.audioPower} audioBands={props.audioBands} seed={props.seed} staticMode={props.backgroundStaticMode===true||props.staticMode===true||!props.enabled} paused={props.paused===true||!props.enabled}/>
+  </div>}
   <div ref={host} style={{position:'absolute',overflow:'hidden',pointerEvents:'none'}}/>
   {!lines.length&&props.showText!==false&&<div ref={empty} data-workshop-empty style={{position:'absolute',padding:'15%',boxSizing:'border-box',display:'grid',placeContent:'center',textAlign:'center',fontFamily:resolveThemeFontStack(props.theme),fontWeight:resolveThemeFontWeight(props.theme,600),color:props.theme.primaryColor}}>{props.songTitle}<small>{props.songArtist}</small></div>}
  </div>;

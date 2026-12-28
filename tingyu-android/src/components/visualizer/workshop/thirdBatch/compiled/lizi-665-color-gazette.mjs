@@ -24,7 +24,6 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		t = clamp(t);
 		return t * t * (3 - 2 * t);
 	};
-	const cubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
 	const mix = (a, b, t) => a + (b - a) * clamp(t);
 	const hash = (s) => {
 		let n = 2166136261;
@@ -164,40 +163,6 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 	function setFont(g, size, weight, font) {
 		g.font = weight + " " + Math.max(1, size) + "px " + font;
 	}
-	function glyphRows(g, glyphs, w, h, preferred, weight, font, gap = .055, maxRows = 3) {
-		let size = Math.max(1, preferred), rows = [];
-		for (let pass = 0; pass < 20; pass++) {
-			setFont(g, size, weight, font);
-			rows = [];
-			let row = [], used = 0;
-			for (const item of glyphs) {
-				const width = g.measureText(item.char).width + size * gap;
-				if (row.length && used + width > w) {
-					rows.push({
-						items: row,
-						width: used
-					});
-					row = [];
-					used = 0;
-				}
-				row.push({
-					...item,
-					width
-				});
-				used += width;
-			}
-			if (row.length) rows.push({
-				items: row,
-				width: used
-			});
-			if (rows.length <= maxRows && size * rows.length * 1.32 <= h && rows.every((r) => r.width <= w + .1)) break;
-			size *= .88;
-		}
-		return {
-			size,
-			rows
-		};
-	}
 	function clip(g, r, fn) {
 		g.save();
 		g.beginPath();
@@ -320,7 +285,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 						lastKey = "";
 					}
 					const time = Math.max(0, Number(ctx.lyricTime?.get?.()) || 0), paused = ctx.isPaused?.() === true, still = ctx.staticMode === true || ctx.isPreview === true;
-					const lines = Array.isArray(ctx.lines) ? ctx.lines : [], idx = lineAt(lines, time, ctx.getLineIndex?.() ?? -1), line = lines[idx] || null;
+					const lines = Array.isArray(ctx.lines) ? ctx.lines : [], idx = still && Number.isInteger(ctx.staticLineIndex) && ctx.staticLineIndex >= 0 && ctx.staticLineIndex < lines.length ? ctx.staticLineIndex : lineAt(lines, time, ctx.getLineIndex?.() ?? -1), line = lines[idx] || null;
 					const song = ctx.song || {}, part = selectCaption(line, d), safe = readingBounds(ctx, width, height);
 					const audio = paused || still ? 0 : clamp(ctx.audio?.getPower?.() ?? 0), bass = paused || still ? 0 : clamp(ctx.audio?.getBands?.()?.bass ?? 0);
 					const transparent = !!(cfg.transparentBackground || surf.transparent), showText = d.showText !== false, lyricsScale = clamp(d.lyricsFontScale ?? 1, .5, 2);
@@ -334,6 +299,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 						paused,
 						idx,
 						song.id,
+						ctx.lyricDocumentKey ?? JSON.stringify(lines),
 						rowText(line),
 						part,
 						th.accent,
@@ -405,6 +371,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 						text: rowText(line),
 						previous: rowText(prev),
 						next: rowText(next),
+						lines,
 						part,
 						song,
 						lyricsScale,
@@ -437,6 +404,448 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				};
 			}
 		});
+	}
+
+// src/components/visualizer/workshop/thirdBatch/upstream/lizi-665-color-gazette/broadsheet.mjs
+	const templates = [[
+		[
+			.076,
+			.225,
+			.37,
+			.17,
+			0,
+			1.22,
+			1.82,
+			-.061
+		],
+		[
+			.124,
+			.435,
+			.34,
+			.17,
+			.72,
+			.91,
+			1,
+			.041
+		],
+		[
+			.079,
+			.66,
+			.365,
+			.18,
+			0,
+			.99,
+			1,
+			-.037
+		],
+		[
+			.545,
+			.465,
+			.395,
+			.15,
+			.22,
+			1.18,
+			1.56,
+			.062
+		],
+		[
+			.585,
+			.655,
+			.355,
+			.16,
+			.74,
+			.88,
+			1,
+			-.053
+		],
+		[
+			.543,
+			.83,
+			.38,
+			.13,
+			0,
+			1.06,
+			1.16,
+			.025
+		]
+	], [
+		[
+			.105,
+			.217,
+			.352,
+			.17,
+			.62,
+			.94,
+			1,
+			.044
+		],
+		[
+			.077,
+			.43,
+			.39,
+			.17,
+			0,
+			1.18,
+			1.78,
+			-.06
+		],
+		[
+			.106,
+			.671,
+			.36,
+			.16,
+			.45,
+			1.02,
+			1,
+			.032
+		],
+		[
+			.544,
+			.46,
+			.392,
+			.16,
+			0,
+			1.1,
+			1.45,
+			-.039
+		],
+		[
+			.565,
+			.656,
+			.375,
+			.16,
+			.54,
+			.94,
+			1,
+			.057
+		],
+		[
+			.538,
+			.825,
+			.402,
+			.13,
+			.12,
+			1.19,
+			1.52,
+			-.028
+		]
+	]];
+	const editionSize = 6;
+	const slotAt = (index) => templates[Math.floor(Math.max(0, index) / 6) % templates.length][Math.max(0, index) % 6];
+	function focusAt(index, lines) {
+		const a = slotAt(index), line = lines[Math.max(0, index)], len = split(line?.fullText || line?.text || "").length;
+		const k = clamp((Math.min(14, len) + a[6] - 1) * .026 * a[5] / (a[2] * 1.46), .15, 1);
+		return [a[0] + a[2] * (a[4] * (1 - k) + k * .5), a[1] + a[3] * .33];
+	}
+	const rect = (g, x, y, w, h, c) => {
+		g.fillStyle = c;
+		g.fillRect(x, y, w, h);
+	};
+	function typography(g, value, x, y, size, max, weight, font, fill) {
+		fitFont(g, value, max, size, weight, font);
+		g.fillStyle = fill;
+		g.fillText(value, x, y);
+	}
+	function rule(g, x, y, x2, y2, color, width = .7) {
+		g.strokeStyle = color;
+		g.lineWidth = width;
+		g.beginPath();
+		g.moveTo(x, y);
+		g.lineTo(x2, y2);
+		g.stroke();
+	}
+	function colors(f) {
+		const accent = f.palette || f.theme.accent, dark = [
+			77,
+			67,
+			61
+		];
+		if (f.cfg.palette === "cobalt") return {
+			dark: [
+				44,
+				57,
+				86
+			],
+			mark: [
+				105,
+				190,
+				222
+			],
+			muted: [
+				103,
+				113,
+				133
+			],
+			hero: [
+				53,
+				97,
+				167
+			],
+			rose: [
+				214,
+				117,
+				159
+			],
+			sand: [
+				235,
+				183,
+				91
+			]
+		};
+		if (f.cfg.palette === "editorial") return {
+			dark: [
+				67,
+				42,
+				45
+			],
+			mark: [
+				237,
+				152,
+				153
+			],
+			muted: [
+				133,
+				98,
+				96
+			],
+			hero: [
+				178,
+				64,
+				78
+			],
+			rose: [
+				228,
+				118,
+				137
+			],
+			sand: [
+				238,
+				186,
+				100
+			]
+		};
+		return {
+			dark: rgbMix(accent, dark, .86),
+			mark: [
+				235,
+				188,
+				99
+			],
+			muted: rgbMix(accent, [
+				129,
+				125,
+				119
+			], .86),
+			hero: rgbMix(accent, [
+				104,
+				142,
+				139
+			], .78),
+			rose: [
+				207,
+				124,
+				132
+			],
+			sand: [
+				222,
+				174,
+				92
+			]
+		};
+	}
+	function sheetPaper(f) {
+		const { g, w, h, cfg, noise } = f, paper = cfg.paperTone === "white" ? [
+			254,
+			254,
+			252
+		] : [
+			250,
+			248,
+			240
+		];
+		const bg = g.createLinearGradient(0, 0, w, h);
+		bg.addColorStop(0, ink(rgbMix(paper, [
+			255,
+			255,
+			254
+		], .55)));
+		bg.addColorStop(.65, ink(paper));
+		bg.addColorStop(1, ink(rgbMix(paper, [
+			234,
+			226,
+			211
+		], .55)));
+		g.fillStyle = bg;
+		g.fillRect(0, 0, w, h);
+		const crease = g.createLinearGradient(w * .477, 0, w * .522, 0);
+		crease.addColorStop(0, "rgba(65,49,39,0)");
+		crease.addColorStop(.48, "rgba(65,49,39,.075)");
+		crease.addColorStop(.56, "rgba(255,255,255,.60)");
+		crease.addColorStop(1, "rgba(255,255,255,0)");
+		g.fillStyle = crease;
+		g.fillRect(w * .477, 0, w * .045, h);
+		texture(g, noise, w, h, clamp(cfg.grain) * .17);
+	}
+	function renderLyrics(f, lines, start) {
+		const { g, w, h, theme, cfg, idx, time, lyricsScale, d } = f, p = colors(f);
+		const maxScale = clamp(lyricsScale, .5, 2);
+		g.textBaseline = "alphabetic";
+		g.textAlign = "left";
+		for (let k = 0; k < 6; k++) {
+			const row = lines[start + k];
+			if (!row) continue;
+			const i = start + k, live = i === idx, past = i < idx, a = slotAt(i), x = a[0] * w, y = a[1] * h, bw = a[2] * w, bh = a[3] * h;
+			const glyphs = lyricGlyphs(row, i === idx ? time : past ? Number(row.endTime) + .01 : -1);
+			if (!glyphs.length) continue;
+			for (const entry of (Array.isArray(theme.raw.wordColors) ? theme.raw.wordColors : []).slice(0, 128)) {
+				const word = String(entry.word || "");
+				if (!word || !/^#[0-9a-f]{6}$/i.test(entry.color || "")) continue;
+				const pos = String(row.fullText || row.text || "").indexOf(word);
+				if (pos >= 0) {
+					let off = 0;
+					for (const ch of glyphs) {
+						if (off >= pos && off < pos + word.length) ch.color = entry.color;
+						off += ch.char.length;
+					}
+				}
+			}
+			let fs = Math.min(h * .026 * maxScale * a[5], bh * .3, bw * .18), weight = Math.max(a[6] > 1.36 ? 740 : 590, theme.weight - 85 + (a[6] > 1.36 ? 125 : 0)), widths = [];
+			for (let trial = 0; trial < 18; trial++) {
+				widths = glyphs.map((ch, j) => {
+					let s = fs * (j === 0 ? a[6] : 1);
+					setFont(g, s, weight, theme.font);
+					return {
+						ch,
+						j,
+						s,
+						width: g.measureText(ch.char).width + s * .01
+					};
+				});
+				if (widths.reduce((a, b) => a + b.width, 0) < bw * 1.8) break;
+				fs *= .91;
+			}
+			const glyphWidth = widths.reduce((sum, ch) => sum + ch.width, 0);
+			const startX = x + Math.max(0, (bw - glyphWidth) * a[4]);
+			let rowX = startX, base = y + fs * 1.58;
+			for (const thing of widths) {
+				const { ch, s, width } = thing;
+				if (rowX > startX && rowX + width > x + bw) {
+					rowX = x;
+					base += fs * 1.37;
+				}
+				const progress = live ? ch.progress : 0;
+				if (live && progress > 0 && cfg.markStyle !== "none") {
+					const mark = ch.color || ink(p.mark, cfg.markStyle === "stamp" ? .45 : .7);
+					g.save();
+					g.beginPath();
+					g.rect(rowX, base - s * .86, width * progress, s * 1);
+					g.clip();
+					if (cfg.markStyle === "stamp") {
+						g.strokeStyle = mark;
+						g.lineWidth = 1.5;
+						g.strokeRect(rowX, base - s * .8, width, s * .9);
+					} else rect(g, rowX, base - s * .82, width, s * .91, mark);
+					g.restore();
+				}
+				setFont(g, s, weight, theme.font);
+				g.fillStyle = ink(live && progress > 0 || past ? p.dark : p.muted, live ? progress > 0 ? .95 : .49 : past ? .7 : .43);
+				g.fillText(ch.char, rowX, base);
+				rowX += width;
+			}
+			if (live) {
+				const caption = selectCaption(row, d);
+				if (caption) typography(g, caption, startX, Math.min(y + bh, base + fs * .8), h * .013, bw, 500, theme.font, ink(p.muted, .82));
+			}
+		}
+	}
+	function sheetInk(f) {
+		const { g, w, h, theme, cfg, song, showText, lines, start } = f, p = colors(f);
+		g.textBaseline = "alphabetic";
+		g.textAlign = "left";
+		typography(g, "Folio / Sound", w * .074, h * .087, h * .06, w * .4, 500, "Georgia, Times New Roman, serif", ink(p.dark, .9));
+		typography(g, "MUSIC IN PRINT", w * .075, h * .107, h * .012, w * .4, 500, theme.font, ink(p.muted, .8));
+		typography(g, String(song.title || "听屿") + " / " + String(song.artist || ""), w * .075, h * .148, h * .025, w * .4, 650, theme.font, ink(p.dark, .86));
+		rule(g, w * .072, h * .158, w * .465, h * .158, ink(p.dark, .58), 1);
+		rule(g, w * .072, h * .162, w * .465, h * .162, ink(p.dark, .22), .55);
+		typography(g, String(Math.max(1, Math.floor(start / 6) + 1)).padStart(2, "0") + "  /  LYRICS PRESS", w * .535, h * .065, h * .017, w * .41, 600, theme.font, ink(p.muted, .88));
+		rule(g, w * .535, h * .079, w * .94, h * .079, ink(p.dark, .3));
+		const bx = w * .535, by = h * .092, bw = w * .405, bh = h * .307;
+		const source = (Array.isArray(f.swatches) && f.swatches.length ? f.swatches : [
+			p.hero,
+			p.sand,
+			p.rose
+		]).slice(0, 4), marks = [
+			source[0] || p.hero,
+			source[1] || p.sand,
+			source[2] || p.rose,
+			p.dark
+		], issue = Math.floor(start / 6) + 1;
+		const variant = hash(String(song.id || song.title || "field-notes") + ":" + issue) % 3;
+		const paper = [
+			245,
+			239,
+			222
+		], bg = rgbMix(marks[0], paper, .45), tone = rgbMix(marks[1], paper, .12);
+		rect(g, bx, by, bw, bh, ink(bg));
+		g.save();
+		g.beginPath();
+		g.rect(bx, by, bw, bh);
+		g.clip();
+		const a = bx + bw * (variant === 1 ? .5 : .37), b = by + bh * .53, r = Math.min(bw, bh) * .46;
+		g.fillStyle = ink(tone, .91);
+		g.beginPath();
+		g.moveTo(bx, by + bh);
+		g.bezierCurveTo(bx + bw * .15, by + bh * .08, bx + bw * .68, by + bh * .35, bx + bw * .8, by);
+		g.lineTo(bx + bw, by);
+		g.lineTo(bx + bw, by + bh);
+		g.closePath();
+		g.fill();
+		g.fillStyle = ink(marks[0], .86);
+		g.beginPath();
+		g.moveTo(a - r * .72, b + r * .53);
+		g.lineTo(a + r * .17, b - r * .92);
+		g.bezierCurveTo(a + r, b - r * .4, a + r * .81, b + r * .66, a + r * .1, b + r * .92);
+		g.closePath();
+		g.fill();
+		g.fillStyle = ink(marks[2], .82);
+		g.beginPath();
+		g.ellipse(a + r * .76, b - r * .22, r * .42, r * .32, -.45, 0, Math.PI * 2);
+		g.fill();
+		const kern = split(String(song.title || "SOUND").trim())[0] || "S";
+		g.save();
+		g.translate(bx + bw * (variant === 2 ? .73 : .24), by + bh * .72);
+		g.rotate((variant - 1) * .11 - .08);
+		setFont(g, bh * .91, 900, theme.font);
+		g.fillStyle = ink(paper, .84);
+		g.textAlign = "center";
+		g.fillText(kern, 0, 0);
+		g.restore();
+		const step = Math.max(4, bh * .024);
+		g.fillStyle = ink(p.dark, .3);
+		for (let y = by + bh * .65; y < by + bh * .95; y += step) for (let x = bx + bw * .68; x < bx + bw * .98; x += step) {
+			g.beginPath();
+			g.arc(x, y, step * .13, 0, Math.PI * 2);
+			g.fill();
+		}
+		rule(g, bx + bw * .055, by + bh * .89, bx + bw * .9, by + bh * .13, ink(p.dark, .4), 1.3);
+		rect(g, bx + bw * .049, by + bh * .046, bw * .39, bh * .075, ink(p.dark, .88));
+		typography(g, "THE LISTENING ISSUE", bx + bw * .065, by + bh * .103, bh * .046, bw * .35, 650, theme.font, ink(paper, .97));
+		typography(g, String(issue).padStart(2, "0"), bx + bw * .86, by + bh * .86, bh * .12, bw * .12, 780, theme.font, ink(p.dark, .87));
+		g.restore();
+		g.strokeStyle = ink(p.dark, .29);
+		g.lineWidth = .8;
+		g.strokeRect(bx, by, bw, bh);
+		for (let j = 0; j < 4; j++) rect(g, bx + j * bw * .09, by + bh + h * .02, bw * .073, h * .016, ink(marks[j], .93));
+		typography(g, "COLOUR STUDY  /  ARCHIVE NO. " + String(issue).padStart(2, "0"), bx + bw * .41, by + bh + h * .035, h * .012, bw * .57, 500, theme.font, ink(p.muted, .8));
+		const sx = bx + bw * .01, sy = by + bh + h * .043;
+		for (let j = 0; j < 8; j++) rect(g, sx + j * bw * .029, sy, bw * .019, h * .004, ink(marks[j % 4], .75));
+		rule(g, w * .075, h * .91, w * .465, h * .91, ink(p.dark, .23));
+		typography(g, "VOL. " + String(issue).padStart(2, "0") + " / TYPE REGISTER", w * .075, h * .93, h * .013, w * .38, 550, theme.font, ink(p.muted, .75));
+		for (let j = 0; j < 72; j++) {
+			const ht = h * (.009 + (.5 + .5 * Math.sin(j * 1.7 + j * j * .013)) * .024);
+			rect(g, w * .075 + j * w * .00535, h * .973 - ht, w * .0028, ht, ink(marks[j % 4], .48));
+		}
+		if (showText) renderLyrics(f, lines, start);
 	}
 
 // src/components/visualizer/workshop/thirdBatch/upstream/lizi-665-color-gazette/gazetteScene3d.mjs
@@ -715,7 +1124,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			offset += ch.char.length;
 		}
 	}
-	function mountGazette3D(container, ctx, defaults, drawPrint, onFailure) {
+	function mountGazette3D(container, ctx, defaults, onFailure) {
 		const canvas = document.createElement("canvas");
 		canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;";
 		canvas.dataset.gazetteRenderer = "webgl2-3d";
@@ -739,7 +1148,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			canvas.remove();
 			throw Error("gazette_webgl2_unavailable");
 		}
-		let program, flat, curved, prints = [], dead = false, subscriptions = [], palette = null, coverUrl = "", coverRevision = 0, coverImage = null, noise = makeNoise("color-gazette-3d"), rw = 0, rh = 0, checkedFrame = false;
+		let program, flat, curved, prints = [], dead = false, subscriptions = [], palette = null, swatches = [], coverUrl = "", coverRevision = 0, coverImage = null, noise = makeNoise("color-gazette-3d"), rw = 0, rh = 0, checkedFrame = false;
 		const dispose = () => {
 			if (dead) return;
 			dead = true;
@@ -782,7 +1191,6 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			prints = [
 				"backing",
 				"print",
-				"shadow",
 				"poster"
 			].map((name) => createPrint(gl, name));
 			gl.useProgram(program);
@@ -804,6 +1212,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			coverUrl = url;
 			coverRevision++;
 			palette = null;
+			swatches = [];
 			if (coverImage) {
 				coverImage.onload = null;
 				coverImage.onerror = null;
@@ -825,7 +1234,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 						0,
 						0,
 						0
-					], weight = 0;
+					], weight = 0, bins = /* @__PURE__ */ new Map();
 					for (let i = 0; i < d.length; i += 4) {
 						const a = [
 							d[i],
@@ -835,9 +1244,27 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 						if (d[i + 3] > 100) {
 							for (let j = 0; j < 3; j++) sum[j] += a[j] * k;
 							weight += k;
+							const key = a.map((x) => Math.floor(x / 48)).join(",");
+							let v = bins.get(key) || {
+								sum: [
+									0,
+									0,
+									0
+								],
+								w: 0
+							};
+							v.sum = v.sum.map((x, j) => x + a[j] * k);
+							v.w += k;
+							bins.set(key, v);
 						}
 					}
 					if (weight > 0) palette = sum.map((a) => a / weight);
+					swatches = [];
+					for (const v of Array.from(bins.values()).sort((x, y) => y.w - x.w)) {
+						const c = v.sum.map((x) => x / v.w);
+						if (swatches.every((x) => Math.hypot(...x.map((a, i) => a - c[i])) > 50)) swatches.push(c);
+						if (swatches.length >= 4) break;
+					}
 				} catch {}
 				coverRevision++;
 				ctx.requestFrame?.();
@@ -846,38 +1273,26 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			image.src = url;
 		}
 		const sampleText = (l) => String(l?.fullText ?? l?.text ?? "").trim();
-		function makeRects(r, w, h, idx) {
-			const k = Math.max(0, idx) % 3, wide = r.width > r.height * 1.18, mirror = k === 1;
-			const R = (x, y, a, b) => ({
-				left: r.left + r.width * x,
-				top: r.top + r.height * y,
-				width: r.width * a,
-				height: r.height * b
-			});
-			const main = wide ? mirror ? R(.3, .025, .76, .96) : R(-.018, .025, .76, .96) : mirror ? R(-.02, .18, 1.04, .8) : R(-.02, -.01, 1.04, 1.02);
-			const poster = wide ? mirror ? R(-.095, .04, .43, .93) : R(.665, .045, .43, .93) : mirror ? R(.28, -.08, .79, .47) : R(.415, .46, .68, .38);
+		function makeRects(r, w, h) {
+			const ratio = 1.46, width = Math.min(w * .9, h * .88 * ratio), height = width / ratio;
+			const paper = {
+				left: (w - width) / 2,
+				top: (h - height) / 2,
+				width,
+				height
+			};
 			return {
-				wide,
-				mirror,
-				main,
-				poster,
-				shadow: {
-					...poster,
-					left: poster.left + Math.min(w, h) * .015,
-					top: poster.top + Math.min(w, h) * .018
-				},
+				print: paper,
+				poster: paper,
 				backing: {
-					left: -w * .34,
-					top: -h * .3,
-					width: w * 1.68,
-					height: h * 1.6
+					...paper,
+					left: paper.left + w * .006,
+					top: paper.top + h * .012
 				}
 			};
 		}
 		function upload(p, rect, frame, key, quality) {
-			const ratio = Math.max(.4, Math.min(quality === "low" ? 1 : quality === "mid" ? 1.12 : 1.4, (quality === "low" ? 640 : quality === "mid" ? 864 : 1088) / Math.max(1, rect.width, rect.height), Math.sqrt(9e5 / Math.max(1, rect.width * rect.height))));
-			const pw = Math.max(32, Math.round(rect.width * ratio)), ph = Math.max(32, Math.round(rect.height * ratio));
-			const state = p.name + ":" + pw + ":" + ph + ":" + key;
+			const pw = p.name === "poster" ? quality === "low" ? 850 : quality === "mid" ? 1140 : 1600 : 640, ph = Math.round(pw * rect.height / rect.width), state = p.name + ":" + pw + ":" + ph + ":" + key;
 			if (state === p.key) return;
 			if (p.canvas.width !== pw || p.canvas.height !== ph) {
 				p.canvas.width = pw;
@@ -888,19 +1303,15 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			g.globalAlpha = 1;
 			g.globalCompositeOperation = "source-over";
 			g.clearRect(0, 0, pw, ph);
-			drawPrint(p.name, {
+			const data = {
 				...frame,
 				g,
 				w: pw,
 				h: ph,
-				safe: {
-					left: 0,
-					top: 0,
-					width: pw,
-					height: ph
-				},
 				noise
-			});
+			};
+			if (p.name === "poster") sheetInk(data);
+			else sheetPaper(data);
 			gl.activeTexture(gl.TEXTURE0);
 			gl.bindTexture(gl.TEXTURE_2D, p.texture);
 			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, p.canvas);
@@ -935,7 +1346,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			const lyricText = sampleText(line), glyphs = lyricGlyphs(line, time), part = selectCaption(line, d), wordColors = Array.isArray(theme.raw.wordColors) ? theme.raw.wordColors.slice(0, 128) : [];
 			colorKeywords(glyphs, lyricText, wordColors);
 			const progress = glyphs.reduce((sum, ch) => sum + ch.progress, 0) / Math.max(1, glyphs.length), active = glyphs.find((ch) => ch.progress > 0 && ch.progress < 1)?.index ?? glyphs.filter((ch) => ch.progress >= 1).at(-1)?.index ?? 0;
-			const age = Math.max(0, time - (+line?.startTime || 0)), transparent = !!(surf.transparent || cfg.transparentBackground), showText = d.showText !== false, safe = readingBounds(ctx, w, h);
+			const age = Math.max(0, time - (+line?.startTime || 0)), transparent = !!(surf.transparent || cfg.transparentBackground || surf.hostBackground), showText = d.showText !== false, safe = readingBounds(ctx, w, h);
 			const audio = paused || still ? 0 : clamp(ctx.audio?.getPower?.() ?? 0), bass = paused || still ? 0 : clamp(ctx.audio?.getBands?.()?.bass ?? 0);
 			const lyricsScale = clamp(d.lyricsFontScale ?? 1, .5, 2);
 			refreshCover(ctx.getCoverUrl?.() || "");
@@ -969,20 +1380,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			]);
 			if (!force && lastDrawKey === visualKey) return;
 			lastDrawKey = visualKey;
-			const targetRects = makeRects(safe, w, h, idx), enter = still || idx <= 0 ? 1 : ease(age / (cfg.camStyle === "cinema" ? .78 : .43));
-			const priorRects = idx > 0 && enter < 1 ? makeRects(safe, w, h, idx - 1) : targetRects;
-			const blendRect = (a, b) => Object.fromEntries([
-				"left",
-				"top",
-				"width",
-				"height"
-			].map((k) => [k, a[k] + (b[k] - a[k]) * enter]));
-			const rects = {
-				...targetRects,
-				main: blendRect(priorRects.main, targetRects.main),
-				poster: blendRect(priorRects.poster, targetRects.poster),
-				shadow: blendRect(priorRects.shadow, targetRects.shadow)
-			};
+			const rects = makeRects(safe, w, h), start = Math.max(0, Math.floor(Math.max(0, idx) / 6) * 6);
 			const frame = {
 				ctx,
 				cfg,
@@ -995,57 +1393,70 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				lyricsScale,
 				song,
 				palette,
-				previous: sampleText(lines[idx - 1]),
-				next: sampleText(lines[idx + 1]),
+				swatches,
+				lines,
+				start,
 				time,
-				age: 2,
-				still: true,
+				age,
+				still,
 				audio,
 				bass,
-				transparent,
-				wide: rects.wide,
-				mirror: rects.mirror
+				transparent
 			};
 			const staticKey = JSON.stringify([
 				cfg,
 				themeKey,
 				coverRevision,
-				rects.wide,
-				rects.mirror,
-				transparent,
 				showText,
 				lyricsScale,
 				idx,
-				lyricText,
+				start,
+				lines.slice(start, start + 6).map((l) => [
+					sampleText(l),
+					l.translation,
+					l.romanization
+				]),
 				glyphs.map((ch) => [
 					ch.char,
-					ch.progress >= 1 ? 2 : ch.progress > 0 ? 1 : 0,
+					Math.round(ch.progress * 12),
 					ch.keyword
 				]),
 				part,
-				frame.previous,
-				frame.next,
 				song.id,
 				song.title,
 				song.artist
 			]);
-			for (const p of prints) upload(p, targetRects[p.name === "print" ? "main" : p.name], frame, p.name === "backing" || p.name === "shadow" ? JSON.stringify([
+			for (const p of prints) upload(p, rects[p.name], frame, p.name === "poster" ? staticKey : JSON.stringify([
 				cfg.paperTone,
 				q,
-				cfg.grain,
-				theme.accent,
-				coverRevision,
-				rects.wide
-			]) : staticKey, q);
+				cfg.grain
+			]), q);
 			const baseDistance = 5.15, fov = Math.PI * 41 / 180, worldH = 2 * baseDistance * Math.tan(fov / 2), cinema = cfg.camStyle === "cinema";
-			const t = still ? 0 : time, oldShift = idx <= 0 ? Math.max(0, idx) % 3 - 1 : (idx - 1) % 3 - 1, keyShift = oldShift + (Math.max(0, idx) % 3 - 1 - oldShift) * enter, lineEnter = still ? 1 : ease(age / .95);
-			const yaw = (cinema ? .155 : .058) * Math.sin(t * .53 + keyShift * .32) + keyShift * .055;
-			const pitch = (cinema ? .105 : .045) * Math.cos(t * .39 + keyShift * .45) + .055;
-			const distance = baseDistance + (cinema ? .11 : .035) * Math.cos(t * .3) - (cinema ? .32 : .13) * ease(still ? .5 : progress) - .11 * (1 - lineEnter);
-			const shake = cfg.shake && !still ? bass * .016 * Math.sin(time * 42) : 0;
+			const scaleWorld = worldH / h, page = rects.print, pageW = page.width * scaleWorld, pageH = page.height * scaleWorld;
+			const slot = slotAt(Math.max(0, idx)), prior = slotAt(Math.max(0, idx - 1));
+			const center = ([x, y]) => [(x - .5) * pageW, (.5 - y) * pageH];
+			const currCenter = center(focusAt(Math.max(0, idx), lines)), prevCenter = idx > 0 ? center(focusAt(idx - 1, lines)) : [0, 0];
+			const first = idx < 0 || idx % 6 === 0, transition = cinema ? 1.26 : .88;
+			const lineLength = Math.max(.55, Number(line?.endTime || 0) - Number(line?.startTime || 0));
+			const enter = still ? 1 : ease(age / Math.min(transition, lineLength * .68));
+			const from = first ? [0, 0] : prevCenter;
+			const nextStart = Number(lines[idx + 1]?.startTime);
+			const turning = !still && idx >= 0 && (idx + 1) % 6 === 0 && Number.isFinite(nextStart) ? ease((time - (nextStart - .92)) / .92) : 0;
+			const tCenter = [(from[0] + (currCenter[0] - from[0]) * enter) * (1 - turning), (from[1] + (currCenter[1] - from[1]) * enter) * (1 - turning)];
+			const desiredScale = Math.min(safe.width / (page.width * .405) * .91, safe.height / (page.height * .19) * .85);
+			const zoom = 1 + (first ? enter : 1) * (Math.max(1.24, Math.min(cinema ? 3.2 : 2.65, desiredScale)) - 1) * (1 - turning);
+			const distance = baseDistance / zoom * (1 - (still ? 0 : .065) * ease(progress));
+			const screenScale = scaleWorld * distance / baseDistance, safeCx = safe.left + safe.width / 2, safeCy = safe.top + safe.height / 2;
+			const sx = (safeCx - w / 2) * screenScale, sy = (h / 2 - safeCy) * screenScale;
+			const xPose = first ? 0 : prior[0] < .5 ? 1 : -1;
+			const yPose = first ? 0 : prior[1] < .42 ? -1 : 1;
+			const rear = surf.target === "rear";
+			const yaw = (cinema ? rear ? .14 : .24 : .08) * (xPose + ((slot[0] < .5 ? 1 : -1) - xPose) * enter) * (1 - turning);
+			const pitch = (cinema ? rear ? .085 : .155 : .055) * (yPose + ((slot[1] < .42 ? -1 : 1) - yPose) * enter) * (1 - turning);
+			const shake = cfg.shake && !still ? bass * .012 * Math.sin(time * 42) : 0;
 			const target = [
-				.068 * keyShift + .052 * Math.sin(t * .37) + shake,
-				.045 * Math.cos(t * .39),
+				tCenter[0] - sx + shake,
+				tCenter[1] - sy,
 				0
 			];
 			const eye = [
@@ -1053,68 +1464,52 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				target[1] + Math.sin(pitch) * distance,
 				Math.cos(yaw) * Math.cos(pitch) * distance
 			];
-			const vp = multiply(perspective(fov, w / h, .1, 60), lookAt(eye, target));
+			const roll = (first ? 0 : prior[7]) + ((slot[7] || 0) - (first ? 0 : prior[7])) * enter;
+			const bank = (cinema ? 1 : .45) * (rear ? .65 : 1) * roll * (1 - turning);
+			const vp = multiply(perspective(fov, w / h, .1, 60), lookAt(eye, target, [
+				Math.sin(bank),
+				Math.cos(bank),
+				0
+			]));
 			gl.useProgram(program);
 			gl.enable(gl.DEPTH_TEST);
 			gl.depthMask(true);
 			gl.disable(gl.SCISSOR_TEST);
-			const paper = cfg.paperTone === "white" ? [
-				253,
-				253,
-				251
-			] : [
-				251,
-				247,
-				235
-			];
-			gl.clearColor(paper[0] / 255, paper[1] / 255, paper[2] / 255, transparent ? 0 : 1);
+			const bg = theme.bg;
+			gl.clearColor(bg[0] / 255, bg[1] / 255, bg[2] / 255, transparent ? 0 : 1);
 			gl.clearDepth(1);
 			gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 			const opacity = clamp(cfg.opacity, .2, 1);
-			rects.mirror;
-			const lift = idx > 0 && !still ? Math.sin(Math.PI * enter) : 0;
-			const anglesMirror = (priorRects.mirror ? -1 : 1) + ((targetRects.mirror ? -1 : 1) - (priorRects.mirror ? -1 : 1)) * enter;
 			const definitions = {
 				backing: {
 					rect: rects.backing,
-					z: -.68,
+					z: -.07,
 					angles: [
-						-.035,
-						.031,
-						-.021
+						0,
+						0,
+						-.01
 					],
-					mesh: flat,
-					light: .965
+					mesh: curved,
+					light: .87
 				},
 				print: {
-					rect: rects.main,
+					rect: rects.print,
 					z: 0,
 					angles: [
-						-.046 + .028 * Math.sin(t * .31),
-						anglesMirror * .065,
-						anglesMirror * -.034
+						0,
+						0,
+						-.01
 					],
 					mesh: curved,
 					light: 1
 				},
-				shadow: {
-					rect: rects.shadow,
-					z: .1 + lift * .16,
-					angles: [
-						.048,
-						anglesMirror * -.14,
-						anglesMirror * .027
-					],
-					mesh: flat,
-					light: 1
-				},
 				poster: {
 					rect: rects.poster,
-					z: .27 + .02 * Math.sin(t * .48) + lift * .19,
+					z: .004,
 					angles: [
-						.07 + .043 * Math.sin(t * .37) + lift * .14,
-						anglesMirror * -.2 + .045 * Math.cos(t * .47) + (targetRects.mirror ? 1 : -1) * lift * .29,
-						anglesMirror * .035
+						0,
+						0,
+						-.01
 					],
 					mesh: curved,
 					light: 1
@@ -1139,16 +1534,15 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 				gl.bindVertexArray(def.mesh.vao);
 				gl.drawElements(gl.TRIANGLES, def.mesh.count, gl.UNSIGNED_SHORT, 0);
 			}
-			if (!transparent) draw("backing", opacity);
+			draw("backing", opacity);
+			draw("print", opacity);
 			const x = Math.max(0, Math.floor(safe.left * rw / w)), y = Math.max(0, Math.floor((h - safe.top - safe.height) * rh / h));
 			const sw = Math.max(1, Math.min(rw - x, Math.ceil(safe.width * rw / w))), sh = Math.max(1, Math.min(rh - y, Math.ceil(safe.height * rh / h)));
 			gl.enable(gl.SCISSOR_TEST);
 			gl.scissor(x, y, sw, sh);
-			draw("print", opacity);
 			gl.depthMask(false);
-			draw("shadow", opacity * .28);
-			gl.depthMask(true);
 			draw("poster", opacity);
+			gl.depthMask(true);
 			gl.disable(gl.SCISSOR_TEST);
 			gl.bindVertexArray(null);
 			if (!checkedFrame) {
@@ -1161,6 +1555,12 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 			canvas.dataset.originalClock = time.toFixed(3);
 			canvas.dataset.gazetteRenderer = "webgl2-3d";
 			canvas.dataset.gazetteCamera = JSON.stringify({
+				edition: start,
+				slot: Math.max(0, idx) % 6,
+				zoom,
+				enter,
+				roll: bank,
+				swatches: swatches.map((c) => c.map(Math.round)),
 				eye: eye.map((v) => +v.toFixed(5)),
 				target: target.map((v) => +v.toFixed(5)),
 				viewProjection: Array.from(vp).map((v) => +v.toFixed(5))
@@ -1217,665 +1617,59 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 		grain: .65,
 		shake: false
 	});
-	function paletteOf(f) {
-		if (f.cfg.palette === "editorial") return {
-			primary: [
-				182,
-				44,
-				68
-			],
-			secondary: [
-				217,
-				72,
-				108
-			],
-			dark: [
-				59,
-				43,
-				68
-			],
-			warm: [
-				239,
-				150,
-				91
-			],
-			mint: [
-				36,
-				157,
-				158
-			],
-			ink: [
-				60,
-				76,
-				92
-			]
-		};
-		if (f.cfg.palette === "cobalt") return {
-			primary: [
-				24,
-				82,
-				166
-			],
-			secondary: [
-				231,
-				91,
-				145
-			],
-			dark: [
-				44,
-				37,
-				87
-			],
-			warm: [
-				242,
-				166,
-				85
-			],
-			mint: [
-				60,
-				191,
-				199
-			],
-			ink: [
-				43,
-				94,
-				145
-			]
-		};
-		const a = f.palette || f.theme.accent;
-		return {
-			primary: rgbMix(a, [
-				25,
-				109,
-				139
-			], .72),
-			secondary: rgbMix(a, [
-				238,
-				88,
-				173
-			], .92),
-			dark: rgbMix(a, [
-				65,
-				39,
-				86
-			], .92),
-			warm: rgbMix(a, [
-				246,
-				154,
-				98
-			], .92),
-			mint: rgbMix(a, [
-				60,
-				203,
-				198
-			], .86),
-			ink: rgbMix(a, [
-				53,
-				74,
-				102
-			], .8)
-		};
-	}
-	function halftone(g, x, y, w, h, color, step, alpha) {
-		if (w <= 0 || h <= 0) return;
-		g.save();
-		g.beginPath();
-		g.rect(x, y, w, h);
-		g.clip();
-		g.fillStyle = ink(color, alpha);
-		for (let yy = y, row = 0; yy < y + h + step; yy += step, row++) for (let xx = x + (row % 2 ? step / 2 : 0), col = 0; xx < x + w + step; xx += step, col++) {
-			const radius = step * (.105 + .195 * (.5 + .5 * Math.sin(col * .16 + row * .12)));
-			g.beginPath();
-			g.arc(xx, yy, radius, 0, 2 * Math.PI);
-			g.fill();
-		}
-		g.restore();
-	}
-	function camera(f, local = false) {
-		const { safe: r, w, h, cfg, time, still, age, bass, idx, glyphs } = f, min = Math.min(local ? r.width : w, local ? r.height : h);
-		const cinematic = cfg.camStyle === "cinema", k = Math.max(0, idx) % 3;
-		const progress = glyphs.length ? glyphs.reduce((sum, x) => sum + x.progress, 0) / glyphs.length : 0;
-		const angle = [
-			-.057,
-			.045,
-			-.026
-		][k] + (still ? 0 : Math.sin(time * .31) * (cinematic ? .019 : .006));
-		const zoom = 1 + (cinematic ? .062 : .023) * (still ? .5 : ease(progress));
-		const drift = (still ? 0 : Math.sin(time * .48) * (cinematic ? .025 : .008)) * min + (k - 1) * min * .008;
-		const lift = (still ? 0 : Math.cos(time * .35) * (cinematic ? .018 : .006)) * min;
-		const beat = cfg.shake && !still ? bass * min * .007 * Math.sin(time * 41) : 0;
-		const cx = local ? r.left + r.width / 2 : w / 2, cy = local ? r.top + r.height / 2 : h / 2;
-		f.g.translate(cx + drift + beat, cy + lift);
-		f.g.rotate(angle);
-		f.g.transform(zoom, -.013 * (k - 1), .024 * (k - 1), zoom, 0, 0);
-		f.g.translate(-cx, -cy);
-	}
-	function drawPaper(f, p, paper) {
-		const { g, w, h, cfg, transparent, noise, idx } = f, min = Math.min(w, h), k = Math.max(0, idx) % 3, dots = Math.max(3, min * .0128 * (cfg.quality === "low" ? 1.7 : cfg.quality === "mid" ? 1.25 : 1));
-		const grain = clamp(cfg.grain, 0, 1);
-		if (!transparent) {
-			const bg = g.createLinearGradient(0, 0, w, h);
-			bg.addColorStop(0, ink(rgbMix(paper, [
-				210,
-				205,
-				194
-			], .11)));
-			bg.addColorStop(.52, ink(paper));
-			bg.addColorStop(1, ink(rgbMix(paper, [
-				215,
-				181,
-				142
-			], .23)));
-			g.fillStyle = bg;
-			g.fillRect(0, 0, w, h);
-			g.save();
-			camera(f, false);
-			g.fillStyle = ink(rgbMix(paper, [
-				200,
-				184,
-				160
-			], .27));
-			g.fillRect(-w * .12, h * .035, w * 1.2, h * 1.1);
-			g.shadowColor = "rgba(68,48,57,.22)";
-			g.shadowBlur = min * .033;
-			g.shadowOffsetY = min * .015;
-			g.fillStyle = ink(paper);
-			g.fillRect(-w * .03, -h * .1, w * 1.12, h * 1.2);
-			g.shadowBlur = 0;
-			g.shadowOffsetY = 0;
-			const split = k === 1 ? w * .34 : w * .68;
-			const fold = g.createLinearGradient(split - w * .027, 0, split + w * .036, 0);
-			fold.addColorStop(0, "rgba(102,77,48,0)");
-			fold.addColorStop(.43, "rgba(106,91,69,.085)");
-			fold.addColorStop(.5, "rgba(98,74,60,.15)");
-			fold.addColorStop(.65, "rgba(255,255,252,.76)");
-			fold.addColorStop(1, "rgba(255,255,255,0)");
-			g.fillStyle = fold;
-			g.fillRect(split - w * .027, -h * .1, w * .063, h * 1.25);
-			g.strokeStyle = ink(p.dark, .15);
-			g.lineWidth = Math.max(.45, min * .0012);
-			g.beginPath();
-			g.moveTo(-w * .03, h * .074);
-			g.lineTo(w * 1.06, h * .074);
-			g.moveTo(-w * .02, h * .915);
-			g.lineTo(w * 1.09, h * .915);
-			g.stroke();
-			const lineX = k === 1 ? w * .54 : w * .25;
-			g.strokeStyle = ink(p.primary, .065);
-			g.beginPath();
-			g.moveTo(lineX, h * .12);
-			g.lineTo(lineX, h * .88);
-			g.stroke();
-			g.strokeStyle = ink(p.primary, .075);
-			g.lineWidth = .5;
-			g.beginPath();
-			for (let n = 0; n < 3; n++) {
-				const yy = h * (.26 + n * .084);
-				g.moveTo(w * .027, yy);
-				g.lineTo(w * .18, yy);
-			}
-			g.stroke();
-			g.restore();
-			texture(g, noise, w, h, grain * .43);
-		}
-		g.save();
-		camera(f, false);
-		const px = k !== 1 ? w * .8 : -w * .22, py = k === 2 ? -h * .2 : h * .2;
-		const pw = w * .57, ph = h * .75;
-		g.fillStyle = ink(p.primary, .95);
-		g.fillRect(px, py, pw, ph);
-		g.fillStyle = ink(p.warm, .8);
-		g.beginPath();
-		g.arc(px + pw * .8, py + ph * .88, Math.min(pw, ph) * .45, 0, 2 * Math.PI);
-		g.fill();
-		g.fillStyle = ink(p.mint, .63);
-		g.beginPath();
-		g.moveTo(px, py + ph * .76);
-		g.lineTo(px + pw, py + ph * .51);
-		g.lineTo(px + pw, py + ph);
-		g.lineTo(px, py + ph);
-		g.closePath();
-		g.fill();
-		g.strokeStyle = ink(paper, .72);
-		g.lineWidth = Math.max(.7, min * .002);
-		g.beginPath();
-		g.arc(px + pw * .25, py + ph * .26, Math.min(pw, ph) * .36, 0, 2 * Math.PI);
-		g.stroke();
-		halftone(g, px, py + ph * .58, pw, ph * .42, p.dark, dots, .22);
-		g.restore();
-	}
-	function A(r, x, y, w, h) {
-		return {
-			left: r.left + r.width * x,
-			top: r.top + r.height * y,
-			width: r.width * w,
-			height: r.height * h
-		};
-	}
-	function glyphColor(ch, p, i, live) {
-		if (ch.keyword && live) return ch.keyword;
-		const inks = [
-			p.warm,
-			p.secondary,
-			p.dark,
-			p.mint,
-			p.primary,
-			p.dark,
-			p.secondary
-		];
-		return live ? inks[i % inks.length] : rgbMix(p.dark, [
-			234,
-			226,
-			217
-		], .65);
-	}
-	function textCall(g, char, x, y, size, weight, font, color, opacity = 1) {
-		setFont(g, size, weight, font);
-		g.fillStyle = ink(color, opacity);
-		g.fillText(char, x, y);
-	}
-	function headline(f, p, paper, chars, box, style) {
-		if (!chars.length) return;
-		const { g, theme, cfg, age, still, lyricsScale } = f, min = Math.min(box.width, box.height);
-		const active = chars.find((x) => x.progress > 0 && x.progress < 1);
-		let fs = Math.max(7, Math.min(box.height * .68, box.width * .26) * lyricsScale);
-		const factors = chars.map((ch, i) => style === 0 ? i === 0 ? 1.38 : ch.index === active?.index ? .76 : i % 5 === 1 ? .57 : .46 : i === 0 ? 1.12 : ch.index === active?.index ? 1.04 : .82);
-		const weight = style === 0 ? Math.max(820, theme.weight) : Math.max(650, theme.weight - 20), spacing = .018;
-		let rows = [], row = [], used = 0;
-		const measure = (ch, size) => {
-			setFont(g, size, weight, theme.font);
-			return g.measureText(ch).width + size * spacing;
-		};
-		for (let pass = 0; pass < 20; pass++) {
-			rows = [];
-			row = [];
-			used = 0;
-			for (let i = 0; i < chars.length; i++) {
-				const ch = chars[i], size = fs * factors[i], width = measure(ch.char, size);
-				if (row.length && used + width > box.width * .95) {
-					rows.push({
-						items: row,
-						width: used
-					});
-					row = [];
-					used = 0;
-				}
-				row.push({
-					ch,
-					size,
-					width,
-					i
-				});
-				used += width;
-			}
-			if (row.length) rows.push({
-				items: row,
-				width: used
-			});
-			const needed = rows.reduce((sum, row) => sum + Math.max(...row.items.map((t) => t.size)) * 1.05, 0);
-			if (rows.length <= 3 && needed <= box.height * .9 && rows.every((row) => row.width <= box.width * .99)) break;
-			fs *= .89;
-		}
-		const heights = rows.map((row) => Math.max(...row.items.map((t) => t.size)) * 1.12), height = heights.reduce((a, b) => a + b, 0);
-		let y = box.top + (box.height - height) * .47;
-		const shift = still ? 0 : (1 - cubic(age / (cfg.camStyle === "cinema" ? .52 : .31))) * min * .055;
-		g.save();
-		g.beginPath();
-		g.rect(box.left, box.top, box.width, box.height);
-		g.clip();
-		g.textAlign = "left";
-		g.textBaseline = "alphabetic";
-		for (let ri = 0; ri < rows.length; ri++) {
-			let x = box.left + box.width * (style === 2 ? .025 : 0), base = y + heights[ri] * .78 + shift;
-			for (const it of rows[ri].items) {
-				const { ch, size, width, i } = it, lit = ch.progress > 0, singing = ch.index === active?.index;
-				const color = singing ? ch.keyword || p.secondary : style === 0 && lit ? ch.keyword || (i === 0 ? p.warm : i % 5 === 1 ? p.secondary : i % 7 === 4 ? p.mint : p.dark) : glyphColor(ch, p, i, lit);
-				if (lit && cfg.markStyle === "highlight" && (singing || i % 4 === 2)) {
-					g.fillStyle = ink(singing ? p.warm : p.mint, singing ? .51 : .23);
-					g.fillRect(x, base - size * .34, width, size * .39);
-				}
-				if (lit && cfg.markStyle === "stamp") {
-					g.lineWidth = singing ? 1.3 : .75;
-					g.strokeStyle = ink(p.secondary, .65);
-					g.strokeRect(x, base - size * .79, width, size * .7);
-				}
-				textCall(g, ch.char, x, base, size, weight, theme.font, color, .98);
-				x += width;
-			}
-			y += heights[ri];
-		}
-		g.restore();
-	}
-	function heroPrint(f, p, paper, hero, box, side) {
-		const { g, cfg, theme, still, age } = f, min = Math.min(box.width, box.height), dots = Math.max(3, min * .034 * (cfg.quality === "low" ? 1.52 : 1));
-		if (!hero) return;
-		g.save();
-		g.beginPath();
-		g.rect(box.left, box.top, box.width, box.height);
-		g.clip();
-		const xEdge = side === "left" ? box.left - box.width * .21 : box.left + box.width * .02, top = box.top - box.height * .07, pw = box.width * 1.2, ph = box.height * 1.12;
-		g.fillStyle = ink(p.primary, .96);
-		g.fillRect(xEdge, top, pw, ph);
-		g.fillStyle = ink(p.warm, .91);
-		g.beginPath();
-		g.arc(box.left + box.width * .88, box.top + box.height * .84, min * .43, 0, 2 * Math.PI);
-		g.fill();
-		g.fillStyle = ink(paper, .95);
-		g.fillRect(box.left, box.top + box.height * .7, box.width, box.height * .3);
-		halftone(g, box.left, box.top + box.height * .6, box.width, box.height * .4, p.dark, dots, .25);
-		g.strokeStyle = ink(paper, .72);
-		g.lineWidth = Math.max(.6, min * .006);
-		g.beginPath();
-		g.arc(box.left + box.width * .6, box.top + box.height * .3, min * .42, 0, Math.PI * 2);
-		g.stroke();
-		const desired = Math.min(box.width * 1.46, box.height * .92), hs = Math.max(8, desired);
-		const cx = box.left + box.width * (side === "left" ? .36 : .66), cy = box.top + box.height * .34;
-		const osc = still ? 0 : (1 - cubic(age / .48)) * min * .055;
-		g.save();
-		g.translate(cx, cy + osc);
-		g.rotate(-.035);
-		g.textAlign = "center";
-		g.textBaseline = "middle";
-		setFont(g, hs, Math.max(900, theme.weight), theme.font);
-		g.fillStyle = ink(hero.keyword || p.secondary, .99);
-		g.fillText(hero.char, 0, 0);
-		g.restore();
-		g.strokeStyle = ink(p.dark, .26);
-		g.lineWidth = .7;
-		g.beginPath();
-		g.moveTo(box.left + box.width * .05, box.top + box.height * .81);
-		g.lineTo(box.left + box.width * .97, box.top + box.height * .81);
-		g.stroke();
-		g.textAlign = "left";
-		g.textBaseline = "middle";
-		fitFont(g, "MUSIC / EDITION " + String(Math.max(0, f.idx) + 1).padStart(2, "0"), box.width * .9, Math.max(5, min * .073), 700, theme.font);
-		g.fillStyle = ink(p.dark, .7);
-		g.fillText("MUSIC / EDITION " + String(Math.max(0, f.idx) + 1).padStart(2, "0"), box.left + box.width * .06, box.top + box.height * .9);
-		g.restore();
-	}
-	function printNote(f, p, content, box, style) {
-		const { g, theme, safe } = f;
-		if (!content) return;
-		const size = Math.max(5, Math.min(box.height * .34, box.width * .14, Math.min(safe.width, safe.height) * .051));
-		const weight = style === 0 ? 650 : 540;
-		g.save();
-		g.beginPath();
-		g.rect(box.left, box.top, box.width, box.height);
-		g.clip();
-		g.textBaseline = "top";
-		g.textAlign = "left";
-		g.fillStyle = ink(style === 0 ? p.dark : p.ink, style === 0 ? .84 : .67);
-		if (/^[\x00-\x7f\s]+$/.test(content) && /\s/.test(content)) {
-			let fs = size, rows = [];
-			for (let pass = 0; pass < 12; pass++) {
-				setFont(g, fs, weight, theme.font);
-				rows = [];
-				let part = "";
-				for (const word of content.trim().split(/\s+/)) if (part && g.measureText(part + " " + word).width > box.width * .97) {
-					rows.push(part);
-					part = word;
-				} else part += (part ? " " : "") + word;
-				if (part) rows.push(part);
-				if (rows.length <= 3 && rows.length * fs * 1.16 <= box.height * .9 && rows.every((x) => g.measureText(x).width <= box.width)) break;
-				fs *= .86;
-			}
-			setFont(g, fs, weight, theme.font);
-			rows.forEach((line, i) => g.fillText(line, box.left, box.top + i * fs * 1.16));
-		} else {
-			const rows = glyphRows(g, Array.from(content).map((char, index) => ({
-				char,
-				index
-			})), box.width * .97, box.height * .86, size, weight, theme.font, 0, 3);
-			setFont(g, rows.size, weight, theme.font);
-			rows.rows.forEach((row, i) => g.fillText(row.items.map((ch) => ch.char).join(""), box.left, box.top + i * rows.size * 1.17));
-		}
-		g.restore();
-	}
 	function painter(f) {
-		const { g, w, h, safe: r, cfg, theme, showText, glyphs, part, age, still, idx, song, previous, next } = f;
-		const p = paletteOf(f), paper = cfg.paperTone === "white" ? [
-			253,
-			253,
-			251
-		] : [
-			251,
-			247,
-			235
-		];
-		g.globalAlpha = clamp(cfg.opacity, .2, 1);
-		drawPaper(f, p, paper);
-		if (!showText) return;
-		const min = Math.min(r.width, r.height), pad = Math.max(3, min * .035), wide = r.width > r.height * 1.18, k = Math.max(0, idx) % 3;
-		const page = {
-			left: r.left + pad,
-			top: r.top + pad,
-			width: r.width - 2 * pad,
-			height: r.height - 2 * pad
+		const { g, w, h, safe, cfg, theme, idx, time, age, still, ctx, transparent, showText } = f;
+		const lines = Array.isArray(ctx.lines) ? ctx.lines : [], start = Math.max(0, Math.floor(Math.max(0, idx) / 6) * 6), slot = slotAt(Math.max(0, idx)), prior = slotAt(Math.max(0, idx - 1));
+		const pageW = Math.min(w * .9, h * .88 * 1.46), pageH = pageW / 1.46, center = ([x, y]) => [(x - .5) * pageW, (y - .5) * pageH];
+		const curr = center(focusAt(Math.max(0, idx), lines)), first = idx < 0 || idx % 6 === 0, prev = first ? [0, 0] : center(focusAt(idx - 1, lines)), cinema = cfg.camStyle === "cinema";
+		const enter = still ? 1 : ease(age / Math.min(cinema ? 1.26 : .88, Math.max(.55, Number(lines[idx]?.endTime || 0) - Number(lines[idx]?.startTime || 0)) * .68));
+		const next = Number(lines[idx + 1]?.startTime), turning = !still && idx >= 0 && (idx + 1) % 6 === 0 && Number.isFinite(next) ? ease((time - (next - .92)) / .92) : 0;
+		const focus = Math.max(1.24, Math.min(cinema ? 3.2 : 2.65, safe.width / (pageW * .405) * .91, safe.height / (pageH * .19) * .85));
+		const zoom = 1 + (first ? enter : 1) * (focus - 1) * (1 - turning), tx = (prev[0] + (curr[0] - prev[0]) * enter) * (1 - turning), ty = (prev[1] + (curr[1] - prev[1]) * enter) * (1 - turning);
+		if (!transparent && !ctx.getSurface?.()?.hostBackground) {
+			g.fillStyle = ink(theme.bg);
+			g.fillRect(0, 0, w, h);
+		}
+		const scene = {
+			...f,
+			w: pageW,
+			h: pageH,
+			lines,
+			start,
+			showText
 		};
-		clip(g, r, () => {
+		const transform = () => {
+			g.translate(safe.left + safe.width / 2, safe.top + safe.height / 2);
+			g.rotate(((first ? 0 : prior[7]) + ((slot[7] || 0) - (first ? 0 : prior[7])) * enter) * (cinema ? 1 : .45) * (1 - turning) - .01);
+			g.scale(zoom, zoom);
+			g.translate(-pageW / 2 - tx, -pageH / 2 - ty);
+		};
+		g.globalAlpha = clamp(cfg.opacity, .2, 1);
+		g.save();
+		transform();
+		g.fillStyle = "rgba(24,20,16,.23)";
+		g.fillRect(2, 4, pageW, pageH);
+		sheetPaper(scene);
+		g.restore();
+		clip(g, safe, () => {
 			g.save();
-			camera(f, true);
-			const left = k === 1, poster = wide ? left ? A(page, .018, .14, .31, .78) : A(page, .7, .025, .29, .91) : k === 1 ? A(page, .08, .035, .85, .35) : A(page, .43, .5, .56, .42);
-			const main = wide ? left ? A(page, .39, .12, .56, .27) : A(page, .025, .14, .64, .31) : k === 1 ? A(page, .03, .42, .91, .23) : A(page, .015, .13, .91, .31);
-			const c1 = wide ? left ? A(page, .41, .46, .25, .21) : A(page, .04, .54, .3, .23) : k === 1 ? A(page, .035, .67, .44, .18) : A(page, .015, .46, .4, .24);
-			const c2 = wide ? left ? A(page, .7, .49, .27, .2) : A(page, .39, .5, .28, .25) : k === 1 ? A(page, .52, .66, .44, .18) : A(page, .015, .73, .4, .14);
-			const footer = wide ? left ? A(page, .39, .82, .56, .1) : A(page, .04, .82, .63, .1) : A(page, .03, .91, .92, .07);
-			const mast = wide ? left ? A(page, .39, .03, .56, .09) : A(page, .025, .028, .6, .085) : k === 1 ? A(page, .02, .37, .95, .05) : A(page, .025, .03, .93, .09);
-			const title = String(song.title || "COLOR GAZETTE");
-			g.textAlign = "left";
-			g.textBaseline = "top";
-			fitFont(g, title, mast.width * .92, Math.max(6, min * .036), 720, theme.font);
-			g.fillStyle = ink(p.dark, .68);
-			g.fillText(title, mast.left, mast.top);
-			const cap = String(song.artist || "");
-			if (cap) {
-				fitFont(g, cap, mast.width * .9, Math.max(5, min * .022), 520, theme.font);
-				g.fillStyle = ink(p.ink, .6);
-				g.fillText(cap, mast.left, mast.top + mast.height * .5);
-			}
-			g.strokeStyle = ink(p.dark, .36);
-			g.lineWidth = .65;
-			g.beginPath();
-			g.moveTo(mast.left, mast.top + mast.height);
-			g.lineTo(mast.left + mast.width, mast.top + mast.height);
-			g.stroke();
-			if (!glyphs.length) {
-				g.restore();
-				return;
-			}
-			const hero = glyphs.find((x) => x.progress > 0 && x.progress < 1) || glyphs.filter((x) => x.progress >= 1).slice(-1)[0] || glyphs[0];
-			heroPrint(f, p, paper, hero, poster, left ? "left" : "right");
-			headline(f, p, paper, glyphs, main, 0);
-			printNote(f, p, previous || String(song.artist || ""), c1, 0);
-			printNote(f, p, next || String(song.title || ""), c2, 1);
-			for (const [i, b] of [
-				main,
-				c1,
-				c2
-			].entries()) {
-				g.strokeStyle = ink(i === 0 ? p.secondary : p.primary, .27);
-				g.lineWidth = .7;
-				g.beginPath();
-				g.moveTo(b.left, b.top + b.height * .96);
-				g.lineTo(b.left + b.width * (i === 0 ? .51 : .34), b.top + b.height * .96);
-				g.stroke();
-			}
-			if (part) printNote(f, p, part, footer, 1);
-			else if (!wide) printNote(f, p, next || previous, footer, 1);
+			transform();
+			sheetInk(scene);
 			g.restore();
 		});
 	}
-	function drawPrintLayer(name, f) {
-		const { g, w, h, cfg, theme, noise, showText, glyphs, part, previous, next, song, wide, mirror } = f, p = paletteOf(f), paper = cfg.paperTone === "white" ? [
-			253,
-			253,
-			251
-		] : [
-			251,
-			247,
-			235
-		], min = Math.min(w, h);
-		if (name === "shadow") {
-			const grad = g.createRadialGradient(w * .5, h * .5, min * .1, w * .5, h * .5, Math.max(w, h) * .62);
-			grad.addColorStop(0, "rgba(39,29,50,.70)");
-			grad.addColorStop(.62, "rgba(39,29,50,.33)");
-			grad.addColorStop(1, "rgba(0,0,0,0)");
-			g.fillStyle = grad;
-			g.fillRect(0, 0, w, h);
-			return;
-		}
-		if (name === "backing") {
-			const bg = g.createLinearGradient(0, 0, w, h);
-			bg.addColorStop(0, ink(rgbMix(paper, [
-				215,
-				205,
-				188
-			], .18)));
-			bg.addColorStop(.46, ink(paper));
-			bg.addColorStop(1, ink(rgbMix(paper, [
-				216,
-				190,
-				156
-			], .27)));
-			g.fillStyle = bg;
-			g.fillRect(0, 0, w, h);
-			texture(g, noise, w, h, clamp(cfg.grain, 0, 1) * .4);
-			g.strokeStyle = ink(p.dark, .14);
-			g.lineWidth = .7;
-			g.beginPath();
-			for (const y of [
-				h * .12,
-				h * .31,
-				h * .58,
-				h * .88
-			]) {
-				g.moveTo(w * .05, y);
-				g.lineTo(w * .96, y);
-			}
-			for (const x of [
-				w * .13,
-				w * .47,
-				w * .7,
-				w * .93
-			]) {
-				g.moveTo(x, h * .05);
-				g.lineTo(x, h * .95);
-			}
-			g.stroke();
-			const step = Math.max(5, min * .023 * (cfg.quality === "low" ? 1.6 : 1));
-			g.fillStyle = ink(p.primary, .89);
-			g.fillRect(w * .84, h * .16, w * .19, h * .72);
-			g.fillStyle = ink(p.warm, .79);
-			g.beginPath();
-			g.arc(w * .94, h * .71, min * .23, 0, 2 * Math.PI);
-			g.fill();
-			halftone(g, w * .84, h * .57, w * .22, h * .31, p.dark, step, .23);
-			return;
-		}
-		if (name === "poster") {
-			const hero = showText && (glyphs.find((x) => x.progress > 0 && x.progress < 1) || glyphs.filter((x) => x.progress >= 1).slice(-1)[0] || glyphs[0]);
-			if (hero) heroPrint(f, p, paper, hero, {
-				left: 0,
-				top: 0,
-				width: w,
-				height: h
-			}, mirror ? "left" : "right");
-			else {
-				g.fillStyle = ink(p.primary, .96);
-				g.fillRect(0, 0, w, h);
-				g.fillStyle = ink(p.secondary, .84);
-				g.beginPath();
-				g.arc(w * .63, h * .34, min * .32, 0, 2 * Math.PI);
-				g.fill();
-				g.fillStyle = ink(p.warm, .88);
-				g.beginPath();
-				g.arc(w * .87, h * .77, min * .3, 0, 2 * Math.PI);
-				g.fill();
-				halftone(g, 0, h * .67, w, h * .33, p.dark, Math.max(4, min * .027), .28);
-			}
-			return;
-		}
-		const grad = g.createLinearGradient(0, 0, w, h);
-		grad.addColorStop(0, ink(rgbMix(paper, [
-			255,
-			255,
-			253
-		], .63)));
-		grad.addColorStop(.68, ink(paper));
-		grad.addColorStop(1, ink(rgbMix(paper, [
-			215,
-			194,
-			166
-		], .19)));
-		g.fillStyle = grad;
-		g.fillRect(0, 0, w, h);
-		texture(g, noise, w, h, clamp(cfg.grain, 0, 1) * .42);
-		const crease = g.createLinearGradient(w * .91, 0, w, 0);
-		crease.addColorStop(0, "rgba(255,255,255,0)");
-		crease.addColorStop(.48, "rgba(101,78,55,.11)");
-		crease.addColorStop(.6, "rgba(255,252,241,.73)");
-		crease.addColorStop(1, "rgba(155,129,96,.18)");
-		g.fillStyle = crease;
-		g.fillRect(w * .91, 0, w * .09, h);
-		g.strokeStyle = ink(p.dark, .2);
-		g.lineWidth = .8;
-		g.beginPath();
-		g.moveTo(w * .045, h * .025);
-		g.lineTo(w * .045, h * .965);
-		g.moveTo(w * .04, h * .91);
-		g.lineTo(w * .91, h * .91);
-		g.stroke();
-		if (!showText) return;
-		const page = {
-			left: w * .06,
-			top: h * .055,
-			width: w * .85,
-			height: h * .88
-		};
-		const title = String(song.title || "COLOR GAZETTE"), artist = String(song.artist || "");
-		const mast = wide ? mirror ? A(page, .07, .01, .89, .1) : A(page, 0, .01, .9, .1) : mirror ? A(page, .02, .23, .88, .1) : A(page, .01, .01, .92, .1);
-		g.textAlign = "left";
-		g.textBaseline = "top";
-		fitFont(g, title, mast.width * .95, Math.max(7, min * .039), 720, theme.font);
-		g.fillStyle = ink(p.dark, .7);
-		g.fillText(title, mast.left, mast.top);
-		if (artist) {
-			fitFont(g, artist, mast.width, .6 * Math.max(7, min * .04), 530, theme.font);
-			g.fillStyle = ink(p.ink, .64);
-			g.fillText(artist, mast.left, mast.top + mast.height * .44);
-		}
-		g.strokeStyle = ink(p.dark, .3);
-		g.beginPath();
-		g.moveTo(mast.left, mast.top + mast.height);
-		g.lineTo(mast.left + mast.width, mast.top + mast.height);
-		g.stroke();
-		if (!glyphs.length) return;
-		const main = wide ? mirror ? A(page, .08, .17, .85, .29) : A(page, .02, .16, .89, .29) : mirror ? A(page, .02, .36, .91, .24) : A(page, .01, .16, .95, .31);
-		const c1 = wide ? mirror ? A(page, .08, .53, .38, .18) : A(page, .04, .51, .38, .2) : mirror ? A(page, .055, .65, .43, .19) : A(page, .02, .5, .36, .16);
-		const c2 = wide ? mirror ? A(page, .5, .58, .43, .18) : A(page, .48, .54, .42, .2) : mirror ? A(page, .51, .66, .42, .18) : A(page, .025, .72, .34, .12);
-		const footer = wide ? A(page, .04, .83, .88, .1) : A(page, .02, .91, .91, .08);
-		headline(f, p, paper, glyphs, main, 0);
-		printNote(f, p, previous || artist, c1, 0);
-		printNote(f, p, next || title, c2, 1);
-		printNote(f, p, part || "", footer, 1);
-		for (const [i, b] of [
-			main,
-			c1,
-			c2
-		].entries()) {
-			g.strokeStyle = ink(i === 0 ? p.secondary : p.primary, .24);
-			g.lineWidth = .65;
-			g.beginPath();
-			g.moveTo(b.left, b.top + b.height * .96);
-			g.lineTo(b.left + b.width * (i === 0 ? .48 : .33), b.top + b.height * .96);
-			g.stroke();
-		}
-	}
 	function activate(host) {
-		let fallback;
-		createOriginalStage({ registries: { visualizers: { register: (entry) => {
-			fallback = entry;
-		} } } }, "lizi-665-color-gazette", defaults, painter, { cover: true });
+		const makeFallback = (ctx) => {
+			let entry;
+			createOriginalStage({ registries: { visualizers: { register: (v) => {
+				entry = v;
+			} } } }, "lizi-665-color-gazette", defaults, (f) => painter({
+				...f,
+				ctx
+			}), { cover: true });
+			return entry;
+		};
+		const fallback = makeFallback(null);
 		host.registries.visualizers.register({
 			...fallback,
 			mount(container, ctx) {
@@ -1885,7 +1679,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 					usingFallback = true;
 					clean3d?.();
 					clean3d = null;
-					clean2d = fallback.mount(container, ctx);
+					clean2d = makeFallback(ctx).mount(container, ctx);
 					const canvas = container.querySelector("canvas");
 					if (canvas) {
 						canvas.dataset.gazetteRenderer = "canvas2d-fallback";
@@ -1893,7 +1687,7 @@ Object.defineProperties(exports, { __esModule: { value: true }, [Symbol.toString
 					}
 				};
 				try {
-					clean3d = mountGazette3D(container, ctx, defaults, drawPrintLayer, useFallback);
+					clean3d = mountGazette3D(container, ctx, defaults, useFallback);
 				} catch (error) {
 					useFallback(error?.message || "webgl2_unavailable");
 				}
