@@ -4,7 +4,7 @@ import {derToP1363} from './updateProtocol.mjs';
 import {hash,equal,json} from './security.mjs';
 
 // Isolated private resource namespace. No production D1/R2 binding or service deployment.
-// Only the exact active 618 beta package may see these data packs; the prior stable-v3
+// Only the exact active 618/619 beta packages may see these data packs; the prior stable-v3
 // inventory is verified with its unchanged public key and old package URLs remain intact.
 const P='/api/stage-workshop/private_beta/v4',A=P+'/admin';
 const SHA=/^[a-f0-9]{64}$/,RID=/^rel-private_beta-[A-Za-z0-9._-]{1,75}$/;
@@ -119,8 +119,10 @@ async function hasExactSource(env,c){
  const o=await env.WORKSHOP_BUCKET.head(row.object_key),checksum=o?.checksums?.sha256;
  return !!checksum&&o.size===row.size_bytes&&Array.from(new Uint8Array(checksum),x=>x.toString(16).padStart(2,'0')).join('')===row.source_sha256;
 }
+export const isV4HostVersion=v=>v===618||v===619;
+const V4_RELEASES=Object.freeze({618:"rel-private_beta-2.0.59-618",619:"rel-private_beta-2.0.60-619"});
 export async function activeV4Release(env,c){
- if(!validScope(c)||c.versionCode!==FOURTH_BATCH_MIN_HOST)return false;
+ if(!validScope(c)||!isV4HostVersion(c.versionCode)||c.releaseId!==V4_RELEASES[c.versionCode])return false;
  const state=await stateFor(env,c.releaseId,c.apkSha256);
  return !!state&&(state.status==='live'||state.status==='retired')&&await hasExactSource(env,c);
 }
@@ -161,7 +163,10 @@ async function admin(req,env,path,deps){
   for(const row of rows)await verifyRow(env,row,c,deps,true);
   const guard=rows.map(()=> 'EXISTS(SELECT 1 FROM workshop_v4_packages WHERE release_id=? AND apk_sha256=? AND id=? AND version_code=1 AND sha256=? AND preview_sha=?)').join(' AND ');
   const args=rows.flatMap(row=>[r,a,row.id,row.sha256,row.preview_sha]),now=Date.now();
-  const result=await env.WORKSHOP_DB.prepare('INSERT OR IGNORE INTO workshop_v4_sets(release_id,apk_sha256,sequence,issued_at,status) SELECT ?,?,1,?,\'live\' WHERE '+guard).bind(r,a,now,...args).run();
+  // Both approved builds share the on-device private-v4 ledger; 619 must not
+  // collide with 618's signed sequence when the upstream catalogue has not rotated.
+  const initialSequence=r===V4_RELEASES[619]?2:1;
+  const result=await env.WORKSHOP_DB.prepare('INSERT OR IGNORE INTO workshop_v4_sets(release_id,apk_sha256,sequence,issued_at,status) SELECT ?,?,?,?,\'live\' WHERE '+guard).bind(r,a,initialSequence,now,...args).run();
   if(result.meta?.changes!==1)return fail('bundle_conflict',409);
   return json({ok:true,count:rows.length},200,NO_STORE);
  }

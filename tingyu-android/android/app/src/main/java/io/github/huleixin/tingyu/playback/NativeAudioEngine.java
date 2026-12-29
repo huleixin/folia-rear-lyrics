@@ -842,6 +842,11 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 // Only real audible playback proves the current item is healthy; a skip that
                 // immediately fails again keeps its budget.
                 if(isPlaying)errorSkips=0;
+                if(isPlaying&&linkRecoveryAwaitingPlayback&&linkRecovery!=null&&linkRecoveryKey.equals(songKey)){
+                    linkRecoveryAwaitingPlayback=false;linkRecoveryStarted=0L;
+                    PlaybackDiagnostics.note("link-recovery-result",new JSObject().put("song",PlaybackDiagnostics.anonKey(songKey))
+                        .put("quality",linkRecovery.current()).put("attempts",linkRecovery.attempts()).put("result","playing"));
+                }
                 // 真的播出声 = 这首歌没问题：连续跳过的计数在这里清零，
                 // 否则一份开头坏几首的歌单会在后面被误判成"全是坏歌"。
                 if(isPlaying){
@@ -1052,6 +1057,16 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                 if(desiredPaused())return;
                 if(waitForPlaybackNetwork(error))return;
                 if(recoverCachedAudio(error))return;
+                int effectiveStatus=upstreamStatus>0?upstreamStatus:httpStatus;
+                if(LinkRecoveryPlan.matches(error.errorCode,effectiveStatus)){
+                    if(recoverExpiredLink(error,effectiveStatus))return;
+                    // A permitted backup may also return 404. Do not re-enter the old
+                    // global-preference refresh path once this item's ladder was exhausted.
+                    if(linkRecovery!=null&&linkRecoveryKey.equals(songKey)&&linkRecovery.exhausted()){
+                        if(!handleUnplayableError(error))terminalPlaybackError(error,"link-recovery-exhausted");
+                        return;
+                    }
+                }
                 if(UrlRefreshPolicy.shouldRefreshUrl(error.errorCode,httpStatus,upstreamStatus,proxied,urlAgeMs,posMs,networkRetries,urlRefreshRetries,desiredPaused(),urlRefreshInFlight)){
                     long generation=++retryGeneration;
                     if(refreshCurrentItemBeforeRetry(songKey,generation,sourceId,posMs,error))return;
@@ -1349,6 +1364,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         catch(org.json.JSONException ignored){}
         if(source!=null){
             tag.put("actualSource",source.backupProviderId.isEmpty()?track.providerId:source.backupProviderId);
+            tag.put("nativeResolvedQuality",source.quality);
             tag.put("actualMediaId",source.actualMediaId.isEmpty()?track.mediaId:source.actualMediaId);
             if ("qq".equals(tag.optString("actualSource"))) {
                 tag.put("reportedQuality", source.quality);
@@ -1599,6 +1615,11 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
 
     /** 本会话内已对哪首歌做过音质降级（同一首只降一轮）。 */
     private String downgradeTriedKey="";
+    private LinkRecoveryPlan linkRecovery;
+    private long linkRecoveryInFlight=-1;
+    private String linkRecoveryKey="";
+    private boolean linkRecoveryAwaitingPlayback;
+    private long linkRecoveryStarted;
     private String backupTriedToken="";
 
     private String cachedRetryToken="";
@@ -1675,6 +1696,114 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
     }
 
     /** 返回 true 表示这次失败已经被接管（重试/跳过/全局暂停），调用方不要再当致命错误上报。 */
+    private boolean recoverExpiredLink(PlaybackException error,int httpStatus){
+        if(desiredPaused()||released||SystemClock.elapsedRealtime()<globalSuspendUntil)return false;
+        final NativePlaylist.Track track=NativePlaylist.get().trackFor(songKey);
+        final MediaItem expected=player.getCurrentMediaItem();
+        if(track==null||expected==null||expected.localConfiguration==null||!songKey.startsWith("online:")
+                ||SourceRouting.kindOf(track.sourceId)==SourceRouting.Kind.LX)return false;
+        Object raw=expected.localConfiguration.tag;
+        JSObject tag=raw instanceof JSObject?(JSObject)raw:new JSObject();
+        String provider=track.providerId;
+        if(!provider.equals(tag.optString("actualSource",provider)))return false;
+        io.github.huleixin.tingyu.resolver.SourceResolver selected=io.github.huleixin.tingyu.resolver.ResolverRegistry.get().forTrack(track);
+        if(selected==null||!provider.equals(selected.id())||!io.github.huleixin.tingyu.resolver.ResolverRegistry.get().canResolveNatively(track))return false;
+        if(linkRecovery==null||!songKey.equals(linkRecoveryKey)){
+            String actual=tag.optString("nativeResolvedQuality",tag.optString("reportedQuality"));
+            if("qq".equals(provider)){
+                String prefix=currentQualityPrefix();
+                if(!prefix.isEmpty())actual=io.github.huleixin.tingyu.resolver.QqResolver.qualityTokenForPrefix(prefix);
+            }else if("netease".equals(provider)){
+                String level=io.github.huleixin.tingyu.resolver.NeteaseResolver.lastLevelFor(songKey);
+                if(actual.isEmpty()&&!level.isEmpty())actual=level;
+            }
+            if(actual.isEmpty())return false;
+            LinkRecoveryPlan plan=new LinkRecoveryPlan(provider,actual);
+            if(!plan.supported())return false;
+            linkRecovery=plan;linkRecoveryKey=songKey;
+        }
+        if(linkRecoveryStarted==0L){
+            final LinkRecoveryPlan activePlan=linkRecovery;
+            final String key=songKey;
+            final long started=linkRecoveryStarted=SystemClock.elapsedRealtime();
+            main.postDelayed(()->{
+                if(linkRecovery==activePlan&&linkRecoveryStarted==started&&linkRecoveryKey.equals(key)&&!desiredPaused()&&!player.isPlaying()
+                        &&(linkRecoveryInFlight==retryGeneration||linkRecoveryAwaitingPlayback)){
+                    retryGeneration++;linkRecoveryInFlight=-1;linkRecoveryAwaitingPlayback=false;
+                    PlaybackDiagnostics.note("link-recovery-result",new JSObject().put("song",PlaybackDiagnostics.anonKey(key))
+                        .put("result","deadline").put("attempts",activePlan.attempts()));
+                    terminalPlaybackError(error,"link-recovery-deadline");
+                }
+            },LinkRecoveryPlan.MAX_RECOVERY_MS);
+        }
+        if(linkRecoveryInFlight==retryGeneration)return true;
+        final LinkRecoveryPlan plan=linkRecovery;
+        if(SystemClock.elapsedRealtime()-linkRecoveryStarted>=LinkRecoveryPlan.MAX_RECOVERY_MS){
+            terminalPlaybackError(error,"link-recovery-deadline");return true;
+        }
+        final String from=plan.current();
+        final String quality=plan.next();
+        final String target=songKey;
+        if(quality.isEmpty()){
+            linkRecoveryAwaitingPlayback=false;
+            PlaybackDiagnostics.note("link-recovery-result",new JSObject().put("song",PlaybackDiagnostics.anonKey(target))
+                .put("result","exhausted").put("attempts",plan.attempts()).put("httpStatus",httpStatus));
+            if(!handleUnplayableError(error))terminalPlaybackError(error,"link-recovery-exhausted");
+            return true;
+        }
+        final long generation=++retryGeneration;
+        final long credentials=io.github.huleixin.tingyu.resolver.ResolverCredentials.revision();
+        final long position=Math.max(0L,player.getCurrentPosition());
+        linkRecoveryInFlight=generation;
+        linkRecoveryAwaitingPlayback=false;
+        PlaybackDiagnostics.note("link-recovery-attempt",new JSObject().put("song",PlaybackDiagnostics.anonKey(target))
+            .put("provider",provider).put("from",from).put("quality",quality).put("attempt",plan.attempts())
+            .put("httpStatus",httpStatus).put("fresh",true).put("delayMs",plan.delayMs()));
+        main.postDelayed(()->{
+            if(!linkRecoveryCurrent(generation,target,expected))return;
+            PlaybackRecoveryWork.start(work->main.post(work),()->{
+                try{return io.github.huleixin.tingyu.resolver.ResolverRegistry.get().resolveFreshPrimary(track,quality);}
+                catch(Exception ignored){return null;}
+            },()->linkRecoveryCurrent(generation,target,expected),resolved->{
+                linkRecoveryInFlight=-1;
+                if(credentials!=io.github.huleixin.tingyu.resolver.ResolverCredentials.revision()){
+                    terminalPlaybackError(error,"link-recovery-account-changed");return;
+                }
+                if(resolved==null||!resolved.ok()){
+                    PlaybackDiagnostics.note("link-recovery-result",new JSObject().put("song",PlaybackDiagnostics.anonKey(target))
+                        .put("quality",quality).put("result","resolve-failed"));
+                    if(resolved!=null&&resolved.authRequired){terminalPlaybackError(error,"link-recovery-auth");return;}
+                    recoverExpiredLink(error,httpStatus);return;
+                }
+                String uri;
+                try{uri=BackgroundContinuation.get().registerForPlayback(resolved);}
+                catch(Exception ignored){uri=null;}
+                if(uri==null||uri.isEmpty()){recoverExpiredLink(error,httpStatus);return;}
+                plan.adopted(resolved.quality);
+                JSObject updated=copy(tag);
+                updated.put("adoptedAt",SystemClock.elapsedRealtime()).put("actualSource",provider)
+                    .put("nativeResolvedQuality",resolved.quality);
+                if("qq".equals(provider)){
+                    updated.put("reportedQuality",resolved.quality);
+                    if(!from.equals(resolved.quality))updated.put("qualityFallbackReason","request-failed");
+                }
+                MediaItem item=expected.buildUpon().setUri(Uri.parse(uri)).setTag(updated).build();
+                int index=Math.max(0,player.getCurrentMediaItemIndex());
+                linkRecoveryAwaitingPlayback=true;
+                player.replaceMediaItem(index,item);songUri=uri;player.seekTo(index,position);
+                failure=null;player.prepare();if(!desiredPaused)player.play();else player.pause();
+                PlaybackDiagnostics.note("link-recovery-result",new JSObject().put("song",PlaybackDiagnostics.anonKey(target))
+                    .put("quality",resolved.quality).put("result","reopened-pending"));
+            });
+        },plan.delayMs());
+        return true;
+    }
+
+    private boolean linkRecoveryCurrent(long generation,String target,MediaItem expected){
+        return !released&&generation==retryGeneration&&songKey.equals(target)
+            &&player.getCurrentMediaItem()==expected&&!desiredPaused();
+    }
+
     private boolean handleUnplayableError(PlaybackException error){
         // 用户主动暂停/停止：这条规则不存在。缓冲中的抖动也不会走到这里（那不是 error）。
         if(desiredPaused()||sourceId.isEmpty())return false;
@@ -1693,8 +1822,12 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         int upstreamStatus=upstreamStatusOf(error);
         int httpStatus=upstreamStatus>0?upstreamStatus:httpStatusOf(error);
         PlaybackSkipPolicy.Kind failureKind=PlaybackSkipPolicy.classify(error.errorCode,httpStatus);
+        boolean linkExhausted=linkRecovery!=null&&linkRecoveryKey.equals(songKey)&&linkRecovery.exhausted()
+            &&LinkRecoveryPlan.matches(error.errorCode,httpStatus);
+        // Preserve the user's already-enabled cross-provider backup, but only after the
+        // primary provider's bounded URL-open recovery ladder, once per playback item.
         if(failureKind!=PlaybackSkipPolicy.Kind.GLOBAL_THROTTLE&&failureKind!=PlaybackSkipPolicy.Kind.GLOBAL_AUTH
-                &&recoverFromBackup(error))return true;
+                &&(!linkExhausted||linkRecovery.offerBackupOnce())&&recoverFromBackup(error))return true;
         String prefix=currentQualityPrefix();
         String nextPrefix=io.github.huleixin.tingyu.resolver.QqResolver.nextLowerPrefix(prefix);
         // 网易云没有 QQ 的 filename 前缀；降档按上次实际解析到的 level 往下走一档。
@@ -1712,7 +1845,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
                     QualityPreference.get(),lxSupported,DecoderFallbackOffer.decoderError(error.errorCode));
             }
         }
-        boolean canDowngrade=(!nextPrefix.isEmpty()||!neteaseQuality.isEmpty()||!lxQuality.isEmpty())
+        boolean canDowngrade=!linkExhausted&&(!nextPrefix.isEmpty()||!neteaseQuality.isEmpty()||!lxQuality.isEmpty())
             &&!downgradeTriedKey.equals(songKey);
         PlaybackSkipPolicy.Facts facts=new PlaybackSkipPolicy.Facts(error.errorCode,networkRetries,
             consecutiveSkips,list.mode(),desiredPaused,sourceId.isEmpty(),hasNext,materializable,hasCandidates);
@@ -1721,7 +1854,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         facts.canDowngrade=canDowngrade;
         facts.downgradeTried=!canDowngrade&&downgradeTriedKey.equals(songKey);
         PlaybackSkipPolicy.Decision decision=PlaybackSkipPolicy.decide(facts);
-        lastSkipReason=decision.reason;
+        lastSkipReason=linkExhausted?"link-recovery-exhausted":decision.reason;
         PlaybackDiagnostics.note("skip-decision",new JSObject().put("task",io.github.huleixin.tingyu.LocalAudioServer.lxTask(songUri))
             .put("code",error.errorCode).put("song",PlaybackDiagnostics.anonKey(songKey))
             .put("httpStatus",httpStatus>0?httpStatus:"?")
@@ -1812,7 +1945,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
             }
             case SKIP_NEXT:
             default:
-                executeSkip(decision.reason);
+                executeSkip(lastSkipReason);
                 return true;
         }
     }
@@ -1956,7 +2089,7 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
 
     private void noteSkip(String reason,String target){
         lastSkipTarget=target;
-        PlaybackDiagnostics.note("queue-skip-error",new JSObject()
+        PlaybackDiagnostics.note("link-recovery-exhausted".equals(reason)?"queue-skip-unplayable":"queue-skip-error",new JSObject()
             .put("reason",reason).put("song",target)
             .put("skipCount",skipCount).put("consecutiveSkips",consecutiveSkips)
             .put("index",player.getCurrentMediaItemIndex()).put("items",player.getMediaItemCount())
@@ -2711,6 +2844,8 @@ public final class NativeAudioEngine implements BackgroundContinuation.Host {
         networkRetries=0;
         urlRefreshRetries=0;
         urlRefreshInFlight=false;
+        linkRecovery=null;linkRecoveryKey="";linkRecoveryInFlight=-1;linkRecoveryAwaitingPlayback=false;linkRecoveryStarted=0L;
+        downgradeTriedKey="";
         rateLimitRetried=false;
         failure=null;
         skipPending=false;

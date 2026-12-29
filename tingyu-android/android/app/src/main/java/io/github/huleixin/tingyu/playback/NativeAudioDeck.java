@@ -87,7 +87,18 @@ final class NativeAudioDeck {
         player=new ExoPlayer.Builder(context,renderers).setMediaSourceFactory(new DefaultMediaSourceFactory(
             new DefaultDataSource.Factory(context,()->new AudioCacheDataSource(new OkHttpDataSource.Factory(http)
                 .setUserAgent(STREAM_USER_AGENT)
-                .setDefaultRequestProperties(java.util.Collections.singletonMap("Referer","https://y.qq.com/")).createDataSource(),AudioCacheStore.get(context)))))
+                .setDefaultRequestProperties(java.util.Collections.singletonMap("Referer","https://y.qq.com/")).createDataSource(),AudioCacheStore.get(context))))
+                .setLoadErrorHandlingPolicy(new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(){
+                    @Override public long getRetryDelayMsFor(androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo info){
+                        int upstream=NativeAudioEngine.upstreamStatusOf(info.exception);
+                        int status=upstream>0?upstream:NativeAudioEngine.httpStatusOf(info.exception);
+                        // A permanent missing URL must reach the engine's fresh-link policy immediately.
+                        // Reopening the exact same rejected URL four times per tier burns the foreground
+                        // acknowledgement budget before the engine can ever reach the last quality.
+                        if(LinkRecoveryPlan.matches(PlaybackSkipPolicy.CODE_IO_BAD_HTTP_STATUS,status))return C.TIME_UNSET;
+                        return super.getRetryDelayMsFor(info);
+                    }
+                }))
             .setAudioAttributes(ATTRIBUTES,focus).setHandleAudioBecomingNoisy(focus).setWakeMode(C.WAKE_MODE_LOCAL).build();
         focusManaged = focus;
         player.addAnalyticsListener(new AnalyticsListener() {

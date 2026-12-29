@@ -140,6 +140,14 @@ public final class ResolverRegistry {
      *
      * 没有解析器认领时返回 UNSUPPORTED，调用方据此回落到 JS 通道，而不是当成失败重试。
      */
+    /** URL-open recovery: bypass offline playback cache and keep the selected native provider.
+     * The provider keeps its existing authentication and quality negotiation rules. */
+    public SourceResolution resolveFreshPrimary(NativePlaylist.Track track, String quality) {
+        SourceResolution result = resolvePrimary(track, quality);
+        if (result.ok()) bindCache(track, quality, result);
+        return result;
+    }
+
     public SourceResolution resolve(NativePlaylist.Track track, String quality) {
         io.github.huleixin.tingyu.playback.AudioCacheStore cache=io.github.huleixin.tingyu.playback.AudioCacheStore.peek();
         if(cache!=null&&track!=null){

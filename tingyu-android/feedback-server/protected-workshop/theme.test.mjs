@@ -125,12 +125,12 @@ test('new 1.2.38 route serves only an exact protected pair on compatible host',a
  }finally{await mf.dispose()}
 });
 
-test('v4 1.2.39 theme remains release-scoped without displacing older beta singleton',async()=>{
+for(const host of [618,619])test('v4 1.2.39 theme remains release-scoped for host '+host+' without displacing older beta singleton',async()=>{
  const mf=new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',port:0,modules:protectedWorkerModules,compatibilityDate:'2025-01-01',d1Databases:['WORKSHOP_DB'],r2Buckets:['WORKSHOP_BUCKET'],bindings:{WORKSHOP_ORIGIN:origin,WORKSHOP_ADMIN_SECRET:admin,WORKSHOP_GRANT_SECRET:secret,WORKSHOP_SIGNING_PKCS8:signer.privateKey.export({type:'pkcs8',format:'der'}).toString('base64'),WORKSHOP_MIN_HOST_CODE:'585'}}));
  try{
   const db=await mf.getD1Database('WORKSHOP_DB');
   for(const name of ['schema.sql','schema-preview.sql','schema-preview-permit.sql','schema-theme.sql','schema-v4.sql'])for(const q of readFileSync(new URL(name,import.meta.url),'utf8').split(';'))if(q.trim())await db.prepare(q.trim()).run();
-  const releaseId='rel-private_beta-2.0.59-618',apkSha256='6'.repeat(64),grant=async(versionCode)=>({Authorization:'Bearer '+await signed({kind:'workshop_beta_grant_v1',releaseId,apkSha256,versionCode,deviceHash:dev,exp:Date.now()+120000},secret)}),g=await grant(618),old=await grant(617);
+  const releaseId=host===618?'rel-private_beta-2.0.59-618':'rel-private_beta-2.0.60-619',apkSha256='6'.repeat(64),grant=async(versionCode)=>({Authorization:'Bearer '+await signed({kind:'workshop_beta_grant_v1',releaseId,apkSha256,versionCode,deviceHash:dev,exp:Date.now()+120000},secret)}),g=await grant(host),old=await grant(617),other=await grant(host===618?619:618),future=await grant(620);
   const fixture=Buffer.concat([Buffer.from([80,75,3,4]),Buffer.alloc(1500,13)]),src=Buffer.concat([Buffer.from([80,75,3,4]),Buffer.alloc(1024,42)]),themeSha=await hash(fixture),srcSha=await hash(src);
   const f=(p,i)=>mf.dispatchFetch(origin+P+p,i),h={Authorization:'Bearer '+admin,'Content-Type':'application/zip','X-Release-ID':releaseId,'X-Apk-SHA256':apkSha256,'X-Theme-SHA256':themeSha,'X-Theme-Version':'1.2.39','X-Theme-Build-ID':'tingyu-theme-1.2.39-1421dc95d3ce-maml','X-Theme-Min-Version-Code':'618','X-Theme-Changelog-B64':Buffer.from('618 fixture').toString('base64'),'Content-Length':String(fixture.length)};
   assert.equal((await f('/admin/theme/package',{method:'PUT',headers:{...h,'X-Theme-Min-Version-Code':'617'},body:fixture})).status,400);
@@ -142,6 +142,8 @@ test('v4 1.2.39 theme remains release-scoped without displacing older beta singl
   assert.equal((await f('/theme/catalog',{headers:g})).status,404);
   assert.equal((await f('/admin/theme/source',{method:'PUT',headers:{...h,'X-Source-SHA256':srcSha,'Content-Length':String(src.length)},body:src})).status,200);
   assert.equal((await f('/theme/catalog',{headers:old})).status,403);
+  assert.equal((await f('/theme/catalog',{headers:other})).status,403);
+  assert.equal((await f('/theme/catalog',{headers:future})).status,403);
   assert.equal((await f('/theme/package/1.2.39')).status,403);
   assert.equal((await f('/theme/package/1.2.37',{headers:g})).status,404);
   const res=await f('/theme/catalog',{headers:g});assert.equal(res.status,200);const e=await res.json(),raw=Buffer.from(e.payload,'base64');assert.ok(verify('sha256',raw,signer.publicKey,Buffer.from(e.signature,'base64')));const doc=JSON.parse(raw);assert.equal(doc.themeVersion,'1.2.39');assert.equal(doc.minVersionCode,618);assert.equal(doc.sha256,themeSha);assert.equal(doc.sourceSha256,srcSha);

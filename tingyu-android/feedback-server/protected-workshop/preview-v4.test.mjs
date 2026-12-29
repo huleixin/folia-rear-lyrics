@@ -14,11 +14,11 @@ import {redeemProCard,normalizeCardCode,getProStatus} from '../src/proCards.mjs'
 import {createAdminBetaInvite,redeemBetaInvite,verifyBetaDevice} from '../src/beta.mjs';
 
 const main='https://feedback.20262000.xyz',origin='https://workshop-beta-test.invalid',P='/api/stage-workshop/private_beta/v4',A=P+'/admin';
-const rid='rel-private_beta-2.0.59-618',apk='a'.repeat(64),secret='temporary fixture grant secret not production';
+const secret='temporary fixture grant secret not production';
 const key=()=>generateKeyPairSync('ec',{namedCurve:'prime256v1'});
 const stagePreview=readFileSync(new URL('../../third_party/workshop/previews/huanjing.webp',import.meta.url));
 const checksum=o=>Buffer.from(o.checksums.sha256).toString('hex');
-function harness(stable,f,proKey){
+function harness(stable,f,proKey,rid,apk){
  const sql=new DatabaseSync(':memory:');
  sql.exec(['schema.sql','schema-preview.sql','schema-v4.sql'].map(x=>readFileSync(new URL(x,import.meta.url),'utf8')).join('\n'));
  const DB={prepare(q){let a=[];return{bind(...args){a=args;return this},async first(){return sql.prepare(q).get(...a)||null},async all(){return{results:sql.prepare(q).all(...a)}},async run(){const out=sql.prepare(q).run(...a);return{meta:{changes:Number(out.changes)}}}}}};
@@ -44,18 +44,20 @@ function harness(stable,f,proKey){
  sql.prepare('INSERT INTO source_objects VALUES(?,?,?,?,?)').run(rid,apk,sourceSha,source.length,sourceKey);
  return {env,sql,objects,calls,betaKey,fault,async call(path,init){return routeWorkshopV4(new Request(origin+path,init),env,path,deps)}};
 }
-const grant=(deviceHash,over={})=>signed({kind:'workshop_beta_grant_v1',releaseId:rid,apkSha256:apk,versionCode:618,deviceHash,exp:Date.now()+120_000,...over},secret);
+
 const signBody=(kp,raw,token,nonce=randomUUID().replaceAll('-',''),prefix='Pro',url='/api/pro/status')=>{
  const obj=JSON.parse(raw),ts=Date.now(),bodySha=createHash('sha256').update(raw).digest('hex');
  const canonical=['POST',url,obj.installId,ts,nonce,bodySha].join('|');
  return {'Content-Type':'application/json',['X-'+prefix+'-Token']:token,['X-'+prefix+'-Timestamp']:String(ts),['X-'+prefix+'-Nonce']:nonce,['X-'+prefix+'-Signature']:sign('sha256',Buffer.from(canonical),kp.privateKey).toString('base64')};
 };
 
-test('isolated v4 atomic six-pack activation, old signed catalogue preserved, real Pro PoP, beta + paid grant + release scope, revocation and integrity rejection',async()=>{
+for(const host of [618,619])test('isolated v4 atomic six-pack activation for host '+host+', old signed catalogue preserved, real Pro PoP, scope, revocation and integrity rejection',async()=>{
+ const rid=host===618?'rel-private_beta-2.0.59-618':'rel-private_beta-2.0.60-619',apk='a'.repeat(64);
+ const grant=(deviceHash,over={})=>signed({kind:'workshop_beta_grant_v1',releaseId:rid,apkSha256:apk,versionCode:host,deviceHash,exp:Date.now()+120_000,...over},secret);
  const f=fixture(),stableKey=key(),now=Date.now();
  const old=Array.from({length:14},(_,i)=>{const id='ext:test.old-'+i;return{manifest:{id,versionCode:1,access:'pro'},downloadUrl:main+'/api/stage-workshop/stable-v3/packages/'+encodeURIComponent(id)+'/1',size:20,sha256:'e'.repeat(64)}});
  const stablePayload={schemaVersion:1,channel:'stable',sequence:3000000008,issuedAt:now-500,expiresAt:now+70_000,entries:old,revoked:[]},stableBytes=Buffer.from(JSON.stringify(stablePayload));
- const stable={payload:stableBytes.toString('base64'),signature:sign('sha256',stableBytes,stableKey.privateKey).toString('base64')},h=harness(stable,f,stableKey);
+ const stable={payload:stableBytes.toString('base64'),signature:sign('sha256',stableBytes,stableKey.privateKey).toString('base64')},h=harness(stable,f,stableKey,rid,apk);
  try{
   const issueBeta=async()=>{
    const response=await createAdminBetaInvite(new Request('https://test.invalid/api/admin/beta/invites',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({role:'tester',note:'local isolated dual proof',inviteTtlMinutes:5,authDurationDays:7})}),f.env,'admin');
@@ -68,7 +70,7 @@ test('isolated v4 atomic six-pack activation, old signed catalogue preserved, re
   const betaA=await issueBeta(),betaB=await issueBeta(),g=await grant(betaA.hash),headers={Authorization:'Bearer '+g},admin={Authorization:'Bearer '+h.env.WORKSHOP_ADMIN_SECRET,'X-Release-ID':rid,'X-Apk-SHA256':apk};
   const post=(path,b)=>h.call(path,{method:'POST',headers:{...admin,'Content-Type':'application/json'},body:JSON.stringify(b)});
   assert.equal((await h.call(P+'/catalog')).status,403);
-  for(const c of [{versionCode:617},{apkSha256:'d'.repeat(64)},{releaseId:'rel-private_beta-other'},{exp:Date.now()-1},{kind:'workshop_source_receipt_v1'}])assert.equal((await h.call(P+'/catalog',{headers:{Authorization:'Bearer '+await grant(betaA.hash,c)}})).status,403);
+  for(const c of [{versionCode:617},{versionCode:620},{versionCode:host===618?619:618},{apkSha256:'d'.repeat(64)},{releaseId:'rel-private_beta-other'},{exp:Date.now()-1},{kind:'workshop_source_receipt_v1'}])assert.equal((await h.call(P+'/catalog',{headers:{Authorization:'Bearer '+await grant(betaA.hash,c)}})).status,403);
   assert.equal((await h.call(P+'/catalog',{headers})).status,403);
   const artifacts=[];
   for(const id of Object.keys(FOURTH_BATCH_SCHEMAS)){
@@ -92,7 +94,31 @@ test('isolated v4 atomic six-pack activation, old signed catalogue preserved, re
   const response=await h.call(P+'/catalog',{headers});assert.equal(response.status,200,await response.clone().text());
   const envelop=await response.json(),data=Buffer.from(envelop.payload,'base64');
   assert.ok(verify('sha256',data,h.betaKey.publicKey,Buffer.from(envelop.signature,'base64')));
-  const doc=JSON.parse(data);assert.equal(doc.entries.length,20);assert.equal(doc.channel,'private_beta');assert.ok(doc.sequence>=4_000_000_000);assert.deepEqual(doc.entries.slice(0,14),old);
+  const doc=JSON.parse(data);assert.equal(doc.entries.length,20);assert.equal(doc.channel,'private_beta');assert.equal(doc.sequence,1_000_000_000+stablePayload.sequence+(host===619?2:1));assert.deepEqual(doc.entries.slice(0,14),old);
+  if(host===618){
+   // Keep 618 active while exactly matching 619 is staged in the same DB/bucket.
+   const nextRid='rel-private_beta-2.0.60-619',nextApk='b'.repeat(64),nextAdmin={...admin,'X-Release-ID':nextRid,'X-Apk-SHA256':nextApk};
+   const nextHeaders={Authorization:'Bearer '+await grant(betaA.hash,{releaseId:nextRid,apkSha256:nextApk,versionCode:619})};
+   const nextSource=Buffer.from('distinct 619 exact corresponding source fixture'),nextSha=await hash(nextSource),nextKey='sources/'+nextRid+'/'+nextApk+'/'+nextSha+'.zip';
+   h.objects.set(nextKey,nextSource);h.sql.prepare('INSERT INTO source_objects VALUES(?,?,?,?,?)').run(nextRid,nextApk,nextSha,nextSource.length,nextKey);
+   assert.equal((await h.call(P+'/catalog',{headers:nextHeaders})).status,403);
+   for(const p of artifacts){
+    assert.equal((await h.call(A+'/package',{method:'PUT',headers:nextAdmin,body:p.zip})).status,201);
+    assert.equal((await h.call(A+'/preview',{method:'PUT',headers:{...nextAdmin,'X-Stage-ID':p.id,'Content-Type':'image/webp'},body:stagePreview})).status,200);
+   }
+   assert.equal((await h.call(A+'/activate',{method:'POST',headers:{...nextAdmin,'Content-Type':'application/json'},body:JSON.stringify(activation)})).status,200);
+   const load=async(hd)=>{const result=await h.call(P+'/catalog',{headers:hd});assert.equal(result.status,200);const wrapped=await result.json(),bytes=Buffer.from(wrapped.payload,'base64');assert.ok(verify('sha256',bytes,h.betaKey.publicKey,Buffer.from(wrapped.signature,'base64')));return JSON.parse(bytes)};
+   const next=await load(nextHeaders),existing=await load(headers);
+   assert.deepEqual(existing,doc);assert.equal(next.sequence,doc.sequence+1);assert.deepEqual(next.entries,doc.entries);
+   assert.equal((await h.call(P+'/catalog',{headers:{Authorization:'Bearer '+await grant(betaA.hash,{versionCode:619,apkSha256:nextApk})}})).status,403);
+   const refreshed={...stablePayload,sequence:stablePayload.sequence+1},newStableBytes=Buffer.from(JSON.stringify(refreshed));
+   const prior={...stable};stable.payload=newStableBytes.toString('base64');stable.signature=sign('sha256',newStableBytes,stableKey.privateKey).toString('base64');
+   const existingRefresh=await load(headers),nextRefresh=await load(nextHeaders);
+   assert.equal(existingRefresh.sequence,existing.sequence+1);assert.equal(nextRefresh.sequence,next.sequence+1);assert.equal(nextRefresh.sequence,existingRefresh.sequence+1);assert.deepEqual(existingRefresh.entries,nextRefresh.entries);
+   Object.assign(stable,prior);
+   assert.equal((await h.call(A+'/retire',{method:'POST',headers:{...nextAdmin,'Content-Type':'application/json'},body:JSON.stringify({confirm:true})})).status,200);
+   const retiredNext=await load(nextHeaders);assert.equal(retiredNext.revoked.length,6);assert.deepEqual(retiredNext.entries,old);assert.deepEqual(await load(headers),existing);
+  }
   const issue=async type=>{
    const ep=await createAdminProCardsBatch(new Request('https://test.invalid/api/admin/pro/cards/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cardType:type,count:1})}),f.env,'admin');
    const {codes}=await ep.json(),kp=key(),installId=randomUUID(),redeemRequestId=randomUUID(),code=codes[0];

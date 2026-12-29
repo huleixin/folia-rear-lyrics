@@ -25,8 +25,10 @@ internal object WorkshopOnlineBootstrap {
     /** The original 14 paid workshop resources always use the stable channel.
      * The temporary private v4 catalogue is a separate signed storage namespace. */
     internal fun activeChannel(@Suppress("UNUSED_PARAMETER") context:Context):String = "stable"
+    internal fun privateV4NamespaceEligible(debug:Boolean,packageName:String,hostVersion:Int,channel:String):Boolean =
+        !debug&&packageName==UpdateTrustAnchors.APP_ID&&(hostVersion==618||hostVersion==619)&&channel=="private_beta"
     internal fun catalogueNamespace(context:Context):String =
-        if(!BuildConfig.DEBUG&&context.packageName==UpdateTrustAnchors.APP_ID&&BuildConfig.VERSION_CODE==WorkshopThirdBatch.FOURTH_MIN_HOST&&UpdateStateStore(context).getPreferredChannel("stable")=="private_beta")"private_beta-v4" else activeChannel(context)
+        if(privateV4NamespaceEligible(BuildConfig.DEBUG,context.packageName,BuildConfig.VERSION_CODE,UpdateStateStore(context).getPreferredChannel("stable")))"private_beta-v4" else activeChannel(context)
     internal fun betaV4Authorized(context:Context):Boolean =
         catalogueNamespace(context)=="private_beta-v4"&&io.github.huleixin.tingyu.update.BetaAuthStore(context.applicationContext).loadAuthorization()?.isCurrentlyValid()==true
     fun create(context:Context):WorkshopStore {
