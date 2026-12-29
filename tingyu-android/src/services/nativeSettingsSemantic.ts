@@ -124,7 +124,9 @@ export function captureSemanticSettings(root: HTMLElement, key: string, fallback
             ? { id: `catalog:${key}`, kind: 'column' as const, style: scopedSettingsPageStyle, children: scopeRoots.map(scope => captureSettingsPageLayout(scope,nodes,actions,excludedLayout,true,focusElement,displayed,readControl,bindPreview,layoutIndex)) }
             : captureSettingsPageLayout(source,nodes,actions,excludedLayout,false,focusElement,displayed,readControl,bindPreview,layoutIndex);
         if(modalPage)layout.style={gap:layout.style?.gap,padding:[0,0,0,0]};
-        return { key: `settings-flow:${key}${modalPage ? ':modal' : ''}`, title, nodes, layout, headerActions, backPreview:source.dataset.nativeInternalBack!=='true' };
+        const qualityModal = modalPage && source.dataset.foliaThemedDialogKind?.startsWith('streaming-quality:')
+            ? `:${encodeURIComponent(source.dataset.foliaThemedDialogKind)}` : '';
+        return { key: `settings-flow:${key}${modalPage ? ':modal' : ''}${qualityModal}`, title, nodes, layout, headerActions, backPreview:source.dataset.nativeInternalBack!=='true' };
     };
     const flow = read(active);
     if(modal)flow.modal=read(modal,true);

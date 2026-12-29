@@ -49,6 +49,19 @@ describe('exact settings document destinations', () => {
         }
     });
 
+    it('uses one real parent-child route for streaming quality, with no route pushed by its choice sheets', () => {
+        const index = { isOpen: true, initialTab: 'options', initialSubview: null } as const;
+        const audio = { ...playback, catalogCategory: 'audio', catalogScopes: getCategoryInlineScopes(resolveCatalogCategory('audio')!, {}), returnToIndex: true, subviewBackStack: [index] };
+        const chooser = { ...playback, catalogScopes: ['streamingQualityProfiles'], returnToIndex: true, subviewBackStack: [index, audio] };
+        const parentStack = settingsRouteStack(audio, target(audio));
+        expect(parentStack).toEqual([target(index), target(audio)]);
+        expect(target(chooser)).not.toBe(target(audio));
+        expect(settingsRouteStack(chooser, target(chooser))).toEqual([...parentStack, target(chooser)]);
+        expect(resolveSettingsOverlayBacking(chooser, true).pageTarget).toBe(target(chooser));
+        // Popping the chooser returns to exactly the former parent (including its catalog scope).
+        expect(settingsRouteStack(audio, target(audio))).toEqual(parentStack);
+    });
+
     it('encodes scopes and focus without delimiter collisions and keeps editor flags after the destination', () => {
         const prefix = settingsDocumentDestinationKey('options', 'playback', ['a.b', 'c:editor:true'], 'focus:一');
         const payload = prefix.split(':destination:')[1].slice(0, -1);

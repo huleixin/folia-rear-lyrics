@@ -3364,6 +3364,14 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                     retainedSettingsModal = activeSettingsModalPage to activeSettingsModal
                 }
             }
+            // Quality choices are native-owned. Refresh their retained pixels on every committed
+            // model (including a choice revision) so dismissal never falls back to an earlier form.
+            SideEffect {
+                if (activeSettingsModalPage != null && activeSettingsModal != null &&
+                    isStreamingQualityModal(activeSettingsModal.key)) {
+                    retainedSettingsModal = activeSettingsModalPage to activeSettingsModal
+                }
+            }
             val currentGlobalModalKey = activeSettingsModal?.key
             val globalModalDensity = LocalDensity.current
             val globalModalViewportW = with(globalModalDensity) { width.dp.toPx() }
@@ -3372,6 +3380,7 @@ class ComposeChromeHost(private val web: WebView, var listener: ChromeActionList
                 visible = activeSettingsModal != null,
                 light = interfaceLight,
                 modifier = Modifier.fillMaxSize().zIndex(11f).testTag("global-settings-modal-overlay"),
+                motionKind = settingsModalMotionKind((activeSettingsModal ?: retainedSettingsModal?.second)?.key, LocalPadWindow.current.tablet),
                 onClose = {
                     val targetPage = activeSettingsModalPage ?: retainedSettingsModal?.first
                     if (targetPage != null && currentGlobalModalKey != null) {

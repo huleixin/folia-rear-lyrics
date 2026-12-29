@@ -246,7 +246,7 @@ internal fun TyDialogFrame(
                 .widthIn(max = maxDialogWidth)
                 .fillMaxWidth(if(sheet) 1f else if (padWindow.tablet && settingsLayout) 0.96f else 0.92f)
                 .heightIn(max = maxCardHeight)
-                .liquidPanel("dialog")
+                .liquidPanel(if (sheet) "sheet" else "dialog")
                 .clip(if(sheet) RoundedCornerShape(28.dp,28.dp,0.dp,0.dp) else RoundedCornerShape(TyPanelDims.DialogRadius.dp))
                 .background(theme.surface)
                 .testTag("ty-dialog-card"),

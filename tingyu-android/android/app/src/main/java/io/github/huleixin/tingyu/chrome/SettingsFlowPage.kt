@@ -71,6 +71,16 @@ internal fun settingsFlowTheme(): TyPanelTheme {
 
 internal val LocalGlobalSettingsModalHostActive = androidx.compose.runtime.staticCompositionLocalOf { false }
 
+/** The quality chooser is a phone sheet and a tablet dialog. Other settings retain their existing host contract. */
+internal fun isStreamingQualityModal(modalKey: String?): Boolean =
+    modalKey?.contains("streamingQualityProfiles") == true
+
+internal fun settingsModalMotionKind(modalKey: String?, tablet: Boolean): String? =
+    if (isStreamingQualityModal(modalKey)) {
+        if (tablet) "dialog" else "sheet"
+    } else null
+
+
 /**
  * 统一的设置弹窗内容渲染：如果语义布局的末尾节点声明了 `divider = true`（如问题反馈的底部提交栏），
  * 则自动拆分至 `TyDialogFrame` 的固定底部操作区，中部表单独立滚动，顶部标题与关闭按钮固定。
@@ -106,7 +116,7 @@ internal fun SettingsModalDialogContent(
             subtitle = modal.subtitle,
             onClose = { onAction("dismiss", "", 0.0) },
             settingsLayout = modal.layout != null,
-            bottomAligned = modal.key.contains("streamingQualityProfiles"),
+            bottomAligned = settingsModalMotionKind(modal.key, LocalPadWindow.current.tablet) == "sheet",
             footer = footerPage?.let { pinned ->
                 {
                     key("${modal.key}:footer") { TySettingsContent(pinned, theme, onAction) }
@@ -247,7 +257,12 @@ internal fun SettingsFlowPage(
                 }
             }
             if (!globalModalHosted) {
-                TyPanelOverlay(flow.modal != null, LocalInterfacePalette.current.light, onClose = { action("dismiss", "", 0.0) }) {
+                TyPanelOverlay(
+                    visible = flow.modal != null,
+                    light = LocalInterfacePalette.current.light,
+                    motionKind = settingsModalMotionKind((flow.modal ?: retainedModal.value)?.key, LocalPadWindow.current.tablet),
+                    onClose = { if (currentModal.value != null) action("dismiss", "", 0.0) },
+                ) {
                     (flow.modal ?: retainedModal.value)?.let { modal ->
                         // Retain pixels for exit, not authority to act on a closed/replaced form.
                         val modalAction: PageAction = { name, text, value ->

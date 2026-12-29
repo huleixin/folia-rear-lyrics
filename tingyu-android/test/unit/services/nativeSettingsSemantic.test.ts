@@ -125,3 +125,27 @@ it('projects eighty nameless controls in one shared parent without cloning it, p
     root.querySelector('h4')!.textContent='当前标题';
     expect(captureSemanticSettings(root,'forms','设置',['forms']).document.flow.nodes.filter(n=>n.kind==='switch').every(n=>n.title==='当前标题')).toBe(true);
 });
+
+
+it('gives each streaming-quality modal its own identity while preserving its backing route and close action', () => {
+    const root=fixture('<section data-settings-anchor="streamingQualityProfiles"><button>QQ</button><button>Mobile</button></section>');
+    const capture=()=>captureSemanticSettings(root,'options:playback:destination:streamingQualityProfiles:','Quality',['streamingQualityProfiles']);
+    const base=capture().document.flow;
+    const add=(kind:string)=>{
+        const modal=document.createElement('div');modal.dataset.foliaThemedDialog='true';modal.dataset.foliaThemedDialogKind=kind;
+        modal.innerHTML='<button><svg class="lucide-x"></svg></button><h2>Quality options</h2><button>Standard</button>';
+        document.body.append(modal);const close=vi.fn();modal.querySelector('button')!.addEventListener('click',()=>{close();modal.remove()});
+        return {modal,close};
+    };
+    for(const network of ['wifi','mobile']) for(const provider of ['default','qq','netease','kugou','bodian','qishui']){
+        const kind=`streaming-quality:${network}:${provider}`;
+        const {modal,close}=add(kind);const opened=capture();
+        expect(opened.document.flow.key).toBe(base.key);
+        expect(opened.document.flow.modal?.key).toContain(encodeURIComponent(kind));
+        opened.actions.dismiss?.({}); expect(close).toHaveBeenCalledOnce();expect(modal.isConnected).toBe(false);
+        expect(capture().document.flow.modal).toBeUndefined();
+        expect(capture().document.flow.key).toBe(base.key);
+    }
+    const {modal}=add('unrelated-dialog');
+    expect(capture().document.flow.modal?.key).toBe(`${base.key}:modal`);modal.remove();
+});

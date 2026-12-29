@@ -6,6 +6,7 @@ import {defaultQualityLabel,getDefaultQualityOptionsForProvider,PROFILE_PROVIDER
 import {DEFAULT_SELECTABLE_QUALITY_PREFERENCES,getProviderDisplayLabel} from '../../../services/onlineMusic/qualityCapabilities';
 import type {AudioQualityPreference} from '../../../types/onlineMusic';
 import ThemedDialog from '../../shared/ThemedDialog';
+import {NATIVE_FIRST} from '../../../services/nativePages';
 
 export function StreamingQualitySettings({settingsCardClass,isDaylight}:{settingsCardClass:string;isDaylight:boolean}) {
     const {i18n}=useTranslation();
@@ -71,7 +72,8 @@ export function StreamingQualitySettings({settingsCardClass,isDaylight}:{setting
         <ThemedDialog isDaylight={isDaylight} isOpen={editing!==undefined} onClose={()=>setEditing(undefined)}
             title={editing===null?copy(`通用 · ${networkLabel} 音质`,`Default · ${networkLabel}`):
                 `${getProviderDisplayLabel(editing)} · ${networkLabel} ${copy('音质','quality')}`}
-            description={copy('按首选档位请求，不支持时自动降档','Request preferred quality and fall back if unsupported')} panelKind="streaming-quality">
+            description={copy('按首选档位请求，不支持时自动降档','Request preferred quality and fall back if unsupported')}
+            presenceOwner={NATIVE_FIRST?'parent':'self'} panelKind={`streaming-quality:${network}:${editing??'default'}`}>
             <div data-settings-layout="grid" data-settings-style='{"columns":2,"gap":9,"tone":"stage-grid"}' className="grid grid-cols-2 gap-2.5">
                 {editing!==null&&editing!==undefined&&<button type="button" aria-pressed={current===undefined}
                     data-settings-style='{"radius":12,"border":true,"fill":true,"minHeight":48,"center":true,"tone":"stage-grid-choice","font":13,"gap":4}' data-settings-layout="row"
