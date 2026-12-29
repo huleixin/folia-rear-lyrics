@@ -23,10 +23,11 @@ internal object WorkshopOnlineBootstrap {
     internal const val STABLE_SIGNING_PUBLIC_KEY_SPKI="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEsikkNvM5qUK8Ef0Ynvme0PE12rd7LKj8FECXkZCa7GFimFb4VDa/C9PtLZIQHkZBzse6Az1mp/LsXA+1Q4JYCQ=="
     private class SourceAccess(val transport:WorkshopHttpsTransport,val proof:()->WorkshopBetaProof,val verify:(String)->WorkshopBetaProof)
     /** The original 14 paid workshop resources always use the stable channel.
-     * The temporary private v4 catalogue is a separate signed storage namespace. */
+     * The private-beta v4 catalogue is a separate signed storage namespace. Compatible
+     * hosts reuse approved resources, but each still needs a live beta proof. */
     internal fun activeChannel(@Suppress("UNUSED_PARAMETER") context:Context):String = "stable"
     internal fun privateV4NamespaceEligible(debug:Boolean,packageName:String,hostVersion:Int,channel:String):Boolean =
-        !debug&&packageName==UpdateTrustAnchors.APP_ID&&(hostVersion==618||hostVersion==619)&&channel=="private_beta"
+        !debug&&packageName==UpdateTrustAnchors.APP_ID&&hostVersion>=618&&channel=="private_beta"
     internal fun catalogueNamespace(context:Context):String =
         if(privateV4NamespaceEligible(BuildConfig.DEBUG,context.packageName,BuildConfig.VERSION_CODE,UpdateStateStore(context).getPreferredChannel("stable")))"private_beta-v4" else activeChannel(context)
     internal fun betaV4Authorized(context:Context):Boolean =

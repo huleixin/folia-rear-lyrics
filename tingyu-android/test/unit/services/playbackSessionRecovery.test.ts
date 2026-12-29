@@ -4,7 +4,7 @@ import { getPlaybackSongKey as key } from '@/utils/appPlaybackGuards';
 import { createShufflePlayback } from '@/services/shufflePlayback';
 
 // test/unit/services/playbackSessionRecovery.test.ts
-const bridge=vi.hoisted(()=>({readPlaybackRecovery:vi.fn(),savePlaybackRecovery:vi.fn(),checkpointPlaybackRecovery:vi.fn()}));
+const bridge=vi.hoisted(()=>({readPlaybackRecovery:vi.fn(),readPlaybackRecoveryPage:vi.fn(),savePlaybackRecovery:vi.fn(),savePlaybackRecoveryPage:vi.fn(),checkpointPlaybackRecovery:vi.fn()}));
 vi.mock('@/platform/runtime',()=>({isCapacitorAndroid:()=>true}));
 vi.mock('@/platform/tingyuPlayback',()=>({getTingyuPlayback:()=>bridge}));
 const song=(id:number):SongResult=>({id,name:'T'+id,artists:[{id:1,name:'A'}],album:{id:8,name:'Album',coverUrl:'https://cdn.test/8.jpg'},durationMs:300000,
@@ -122,4 +122,108 @@ it('preserves shuffle loop semantics as well as the determined order',()=>{
     expect(recovery.chooseRecoveryPlan({status:'restored',revision:1,snapshot})!.loopMode).toBe('off');
     const live={songKey:key(tracks[37]),uri:'https://live.test',position:1,duration:300,paused:false};
     expect(recovery.chooseRecoveryPlan({status:'restored',revision:1,snapshot,live,liveMode:'shuffle',liveLoopAll:true})!.loopMode).toBe('all');
+});
+
+const mixedTracks=(count:number)=>Array.from({length:count},(_,i)=>{
+    const base=song(i);
+    if(i%5===0)return {...base,isLocal:true,localRef:{songId:'local-'+i},sourceRef:{kind:'local',mediaId:'local-'+i}} as SongResult;
+    return {...base,sourceRef:{kind:'online',providerId:i%2===0?'netease':'qq',mediaId:String(i),
+        providerData:{songMid:'m'+i,mediaMid:'media'+i,url:'https://expired.test/private',token:'secret'}}} as SongResult;
+});
+it.each([509,1000,5000])('round-trips all %s logical mixed-source songs, shuffle cycle, current key and progress',count=>{
+    const list=mixedTracks(count),order=[...list].reverse().map(key),current=list[count-3];
+    const snapshot=persist.createQueueSnapshot(current,list,'shuffle',order,98000,{playlistId:'mixed'},'off');
+    // The old 400-row window lost valid songs here before any native write.
+    expect(snapshot.queue).toHaveLength(count);
+    expect(snapshot.order).toEqual(order);
+    expect(JSON.stringify(snapshot)).not.toMatch(/expired\.test|secret/);
+    const plan=recovery.chooseRecoveryPlan({status:'restored',revision:2,snapshot})!;
+    expect(plan.queue.map(key)).toEqual(list.map(key));
+    expect(key(plan.song)).toBe(key(current));expect(plan.positionMs).toBe(98000);expect(plan.loopMode).toBe('off');
+    const random=vi.fn(()=>.2),shuffle=createShufflePlayback(random);shuffle.setEnabled(true);
+    shuffle.restorePlan(plan.queue,plan.song,plan.order);
+    expect(key(shuffle.next(plan.queue,plan.song)!)).toBe(key(list[count-4]));
+    expect(random).not.toHaveBeenCalled();
+});
+
+it('transfers a full 509-song snapshot in bounded pages and restores the latest native cursor without resolving audio',async()=>{
+    const list=mixedTracks(509),order=[...list].reverse().map(key),snapshot=persist.createQueueSnapshot(list[210],list,'shuffle',order,7000);
+    let saved:typeof snapshot|undefined;
+    const assembled:typeof snapshot.queue=[],assembledOrder:string[]=[];
+    bridge.savePlaybackRecoveryPage.mockImplementation(async data=>{
+        if(data.action==='begin'){expect(data.total).toBe(509);expect(data.header.queue).toBeUndefined();return {token:'write-1',revision:0};}
+        if(data.action==='append'){
+            expect(data.offset).toBe(assembled.length);expect(data.rows.length).toBeLessThanOrEqual(128);
+            expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThan(256*1024);
+            assembled.push(...data.rows);assembledOrder.push(...data.order);return{revision:0};
+        }
+        if(data.action==='commit'){saved={...snapshot,queue:assembled,order:assembledOrder};return {revision:1};}
+        return {revision:1};
+    });
+    persist.finishRecovery({status:'empty',revision:0});
+    await persist.saveRecoverySnapshot(snapshot);
+    expect(bridge.savePlaybackRecovery).not.toHaveBeenCalled();
+    expect(saved?.queue).toEqual(snapshot.queue);expect(saved?.order).toEqual(order);
+    bridge.readPlaybackRecovery.mockResolvedValue({status:'restored',revision:1,paged:{total:509,epoch:7},
+        snapshot:{...saved,queue:[],order:[]}});
+    bridge.readPlaybackRecoveryPage.mockImplementation(async ({epoch,offset})=>{
+        expect(epoch).toBe(7);
+        return{epoch,total:509,offset,rows:saved!.queue.slice(offset,offset+128),order:saved!.order.slice(offset,offset+128),
+            live:{songKey:key(list[505]),uri:'https://live.test/current',position:89.4,duration:300,paused:false},liveMode:'shuffle'};
+    });
+    const reply=await persist.readPlaybackRecovery(),plan=recovery.chooseRecoveryPlan(reply!)!;
+    expect(plan.queue.map(key)).toEqual(list.map(key));
+    expect(plan.order).toEqual(order);expect(key(plan.song)).toBe(key(list[505]));expect(plan.positionMs).toBeCloseTo(89400);
+    expect(bridge.readPlaybackRecoveryPage).toHaveBeenCalledTimes(4);
+});
+
+it('discards a partial read if the queue changed and retries the whole new revision, never merges them',async()=>{
+    const first=mixedTracks(509),second=first.filter((_,i)=>i!==200);
+    const a=persist.createQueueSnapshot(first[5],first,'all',[]),b=persist.createQueueSnapshot(second[5],second,'all',[]);
+    bridge.readPlaybackRecovery.mockResolvedValueOnce({status:'restored',revision:1,paged:{total:509,epoch:1},snapshot:{...a,queue:[],order:[]}})
+        .mockResolvedValueOnce({status:'restored',revision:2,paged:{total:508,epoch:2},snapshot:{...b,queue:[],order:[]}});
+    bridge.readPlaybackRecoveryPage.mockImplementation(async ({epoch,offset})=>{
+        if(epoch===1&&offset>0)throw Error('queue-page-stale');
+        const value=epoch===1?a:b;
+        return{epoch,total:value.queue.length,offset,rows:value.queue.slice(offset,offset+128),order:value.order.slice(offset,offset+128)};
+    });
+    const result=await persist.readPlaybackRecovery();
+    expect(result!.revision).toBe(2);expect(result!.snapshot!.queue.map(row=>row.songKey)).toEqual(second.map(key));
+});
+
+it('new explicit clear aborts an incomplete large save instead of resurrecting its queue',async()=>{
+    const list=mixedTracks(509),snapshot=persist.createQueueSnapshot(list[2],list,'all',[]);
+    let resume!:()=>void,entered!:()=>void;
+    const blocked=new Promise<void>(resolve=>{resume=resolve;}),started=new Promise<void>(resolve=>{entered=resolve;});
+    bridge.savePlaybackRecoveryPage.mockImplementation(async data=>{
+        if(data.action==='begin')return {token:'pending',revision:0};
+        if(data.action==='append'){entered();await blocked;return{revision:0};}
+        if(data.action==='commit')throw Error('superseded write must not commit');
+        return{revision:0};
+    });
+    persist.finishRecovery({status:'empty',revision:0});
+    const old=persist.saveRecoverySnapshot(snapshot);await started;
+    const oldCursor=persist.checkpointRecovery(key(list[2]),9000,'all');
+    const clear=persist.saveRecoverySnapshot(persist.createQueueSnapshot(list[2],[],'all',[]));resume();
+    await Promise.all([old,oldCursor,clear]);
+    expect(bridge.savePlaybackRecoveryPage.mock.calls.map(call=>call[0].action)).toEqual(['begin','append','abort']);
+    expect(bridge.checkpointPlaybackRecovery).not.toHaveBeenCalled();
+    expect(bridge.savePlaybackRecovery).toHaveBeenCalledOnce();
+    expect(bridge.savePlaybackRecovery.mock.calls[0][0].snapshot.cleared).toBe(true);
+});
+it('a browser cursor arriving during staging is held until the full queue commit',async()=>{
+    const list=mixedTracks(509),snapshot=persist.createQueueSnapshot(list[2],list,'all',[]);
+    let resume!:()=>void,entered!:()=>void;
+    const blocked=new Promise<void>(resolve=>{resume=resolve;}),started=new Promise<void>(resolve=>{entered=resolve;});
+    bridge.savePlaybackRecoveryPage.mockImplementation(async data=>{
+        if(data.action==='begin')return {token:'pending',revision:0};
+        if(data.action==='append'&&data.offset===0){entered();await blocked;}
+        return{revision:data.action==='commit'?1:0};
+    });
+    persist.finishRecovery({status:'empty',revision:0});
+    const saved=persist.saveRecoverySnapshot(snapshot);await started;
+    const cursor=persist.checkpointRecovery(key(list[3]),50,'all');expect(bridge.checkpointPlaybackRecovery).not.toHaveBeenCalled();
+    resume();await Promise.all([saved,cursor]);
+    expect(bridge.savePlaybackRecoveryPage.mock.calls.some(call=>call[0].action==='commit')).toBe(true);
+    expect(bridge.checkpointPlaybackRecovery).toHaveBeenCalledWith({songKey:key(list[3]),positionMs:50,mode:'all'});
 });

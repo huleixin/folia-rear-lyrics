@@ -1,7 +1,7 @@
 // src/types/nativeAudio.ts
 import type { AudioQualityFallbackReason, ReportedAudioQuality } from './onlineMusic';
 
-export type NativePlaybackSource = { id:string; mediaId?:string; reportedQuality?: ReportedAudioQuality; qualityFallbackReason?: AudioQualityFallbackReason };
+export type NativePlaybackSource = { id:string; requestedQuality?:string; mediaId?:string; reportedQuality?: ReportedAudioQuality; qualityFallbackReason?: AudioQualityFallbackReason };
 export type NativeAudioState={decoderOffer?:number;eventRevision?:number;engineSessionId?:string;capturedAtElapsedMs?:number;trackGeneration?:number;playbackRate?:number;endedBySleep?:boolean;id:string;sequence:number;type:string;external?:boolean;position:number;capturedAtMs?:number;duration:number;buffered:number;songKey?:string;uri?:string;
     playing:boolean;paused:boolean;status:number;errorCode?:number;message?:string;spectrum?:number[];compatibilityClaimed?:boolean;
     awaitingNext?:boolean;continuationUnavailable?:boolean;continuationSkippedCount?:number;continuationSkipReason?:string;continuationProvider?:string;
@@ -28,7 +28,7 @@ export type NativeTransition={fromKey:string;toKey:string;fade:boolean;outStartM
 export type NativeAudioOptions={fade:boolean;analysis:boolean;loop:boolean;interactive?:boolean;
     equalizer?:{enabled:boolean;gains:number[];effects?:Record<string,number>};replayGain?:number;
     mix?:{enabled:boolean;mode:string;seconds:number}};
-export type NativeQueueTrack={songKey:string;uri:string;title:string;artist:string;album:string;coverUrl:string;duration:number;replayGain?:number;transition?:NativeTransition};
+export type NativeQueueTrack={qualityPreference?:string;songKey:string;uri:string;title:string;artist:string;album:string;coverUrl:string;duration:number;replayGain?:number;transition?:NativeTransition};
 /**
  * Window metadata for the native playlist.
  *

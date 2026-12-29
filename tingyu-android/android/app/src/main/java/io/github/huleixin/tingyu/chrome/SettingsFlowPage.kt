@@ -106,6 +106,7 @@ internal fun SettingsModalDialogContent(
             subtitle = modal.subtitle,
             onClose = { onAction("dismiss", "", 0.0) },
             settingsLayout = modal.layout != null,
+            bottomAligned = modal.key.contains("streamingQualityProfiles"),
             footer = footerPage?.let { pinned ->
                 {
                     key("${modal.key}:footer") { TySettingsContent(pinned, theme, onAction) }

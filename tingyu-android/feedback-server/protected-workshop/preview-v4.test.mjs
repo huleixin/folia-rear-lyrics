@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign,verify,randomUUID,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {routeWorkshopV4,verifiedStableV3} from './preview-v4.mjs';
+import {routeWorkshopV4,verifiedStableV3,SHARED_V4_RESOURCES} from './preview-v4.mjs';
 import {hash,signed,verified} from './security.mjs';
 import {staticPreview} from './worker.mjs';
 import {FOURTH_BATCH_SCHEMAS} from '../../shared/workshopThirdBatch.mjs';
@@ -52,7 +52,7 @@ const signBody=(kp,raw,token,nonce=randomUUID().replaceAll('-',''),prefix='Pro',
 };
 
 for(const host of [618,619])test('isolated v4 atomic six-pack activation for host '+host+', old signed catalogue preserved, real Pro PoP, scope, revocation and integrity rejection',async()=>{
- const rid=host===618?'rel-private_beta-2.0.59-618':'rel-private_beta-2.0.60-619',apk='a'.repeat(64);
+ const rid='rel-private_beta-2.0.'+(host-559)+'-'+host,apk=host===619?SHARED_V4_RESOURCES.apkSha256:'a'.repeat(64);
  const grant=(deviceHash,over={})=>signed({kind:'workshop_beta_grant_v1',releaseId:rid,apkSha256:apk,versionCode:host,deviceHash,exp:Date.now()+120_000,...over},secret);
  const f=fixture(),stableKey=key(),now=Date.now();
  const old=Array.from({length:14},(_,i)=>{const id='ext:test.old-'+i;return{manifest:{id,versionCode:1,access:'pro'},downloadUrl:main+'/api/stage-workshop/stable-v3/packages/'+encodeURIComponent(id)+'/1',size:20,sha256:'e'.repeat(64)}});
@@ -70,7 +70,7 @@ for(const host of [618,619])test('isolated v4 atomic six-pack activation for hos
   const betaA=await issueBeta(),betaB=await issueBeta(),g=await grant(betaA.hash),headers={Authorization:'Bearer '+g},admin={Authorization:'Bearer '+h.env.WORKSHOP_ADMIN_SECRET,'X-Release-ID':rid,'X-Apk-SHA256':apk};
   const post=(path,b)=>h.call(path,{method:'POST',headers:{...admin,'Content-Type':'application/json'},body:JSON.stringify(b)});
   assert.equal((await h.call(P+'/catalog')).status,403);
-  for(const c of [{versionCode:617},{versionCode:620},{versionCode:host===618?619:618},{apkSha256:'d'.repeat(64)},{releaseId:'rel-private_beta-other'},{exp:Date.now()-1},{kind:'workshop_source_receipt_v1'}])assert.equal((await h.call(P+'/catalog',{headers:{Authorization:'Bearer '+await grant(betaA.hash,c)}})).status,403);
+  for(const c of [{versionCode:617},{versionCode:621},{versionCode:host===618?619:618},{apkSha256:'d'.repeat(64)},{releaseId:'rel-private_beta-other'},{exp:Date.now()-1},{kind:'workshop_source_receipt_v1'}])assert.equal((await h.call(P+'/catalog',{headers:{Authorization:'Bearer '+await grant(betaA.hash,c)}})).status,403);
   assert.equal((await h.call(P+'/catalog',{headers})).status,403);
   const artifacts=[];
   for(const id of Object.keys(FOURTH_BATCH_SCHEMAS)){
@@ -94,12 +94,12 @@ for(const host of [618,619])test('isolated v4 atomic six-pack activation for hos
   const response=await h.call(P+'/catalog',{headers});assert.equal(response.status,200,await response.clone().text());
   const envelop=await response.json(),data=Buffer.from(envelop.payload,'base64');
   assert.ok(verify('sha256',data,h.betaKey.publicKey,Buffer.from(envelop.signature,'base64')));
-  const doc=JSON.parse(data);assert.equal(doc.entries.length,20);assert.equal(doc.channel,'private_beta');assert.equal(doc.sequence,1_000_000_000+stablePayload.sequence+(host===619?2:1));assert.deepEqual(doc.entries.slice(0,14),old);
+  const doc=JSON.parse(data);assert.equal(doc.entries.length,20);assert.equal(doc.channel,'private_beta');assert.equal(doc.sequence,1_000_000_000+stablePayload.sequence+(host-617));assert.deepEqual(doc.entries.slice(0,14),old);
   if(host===618){
-   // Keep 618 active while exactly matching 619 is staged in the same DB/bucket.
-   const nextRid='rel-private_beta-2.0.60-619',nextApk='b'.repeat(64),nextAdmin={...admin,'X-Release-ID':nextRid,'X-Apk-SHA256':nextApk};
-   const nextHeaders={Authorization:'Bearer '+await grant(betaA.hash,{releaseId:nextRid,apkSha256:nextApk,versionCode:619})};
-   const nextSource=Buffer.from('distinct 619 exact corresponding source fixture'),nextSha=await hash(nextSource),nextKey='sources/'+nextRid+'/'+nextApk+'/'+nextSha+'.zip';
+   // Keep this scope active while its exact successor is staged in the same DB/bucket.
+   const nextRid='rel-private_beta-2.0.'+(host-558)+'-'+(host+1),nextApk=SHARED_V4_RESOURCES.apkSha256,nextAdmin={...admin,'X-Release-ID':nextRid,'X-Apk-SHA256':nextApk};
+   const nextHeaders={Authorization:'Bearer '+await grant(betaA.hash,{releaseId:nextRid,apkSha256:nextApk,versionCode:host+1})};
+   const nextSource=Buffer.from('distinct successor exact corresponding source fixture'),nextSha=await hash(nextSource),nextKey='sources/'+nextRid+'/'+nextApk+'/'+nextSha+'.zip';
    h.objects.set(nextKey,nextSource);h.sql.prepare('INSERT INTO source_objects VALUES(?,?,?,?,?)').run(nextRid,nextApk,nextSha,nextSource.length,nextKey);
    assert.equal((await h.call(P+'/catalog',{headers:nextHeaders})).status,403);
    for(const p of artifacts){
@@ -110,7 +110,7 @@ for(const host of [618,619])test('isolated v4 atomic six-pack activation for hos
    const load=async(hd)=>{const result=await h.call(P+'/catalog',{headers:hd});assert.equal(result.status,200);const wrapped=await result.json(),bytes=Buffer.from(wrapped.payload,'base64');assert.ok(verify('sha256',bytes,h.betaKey.publicKey,Buffer.from(wrapped.signature,'base64')));return JSON.parse(bytes)};
    const next=await load(nextHeaders),existing=await load(headers);
    assert.deepEqual(existing,doc);assert.equal(next.sequence,doc.sequence+1);assert.deepEqual(next.entries,doc.entries);
-   assert.equal((await h.call(P+'/catalog',{headers:{Authorization:'Bearer '+await grant(betaA.hash,{versionCode:619,apkSha256:nextApk})}})).status,403);
+   assert.equal((await h.call(P+'/catalog',{headers:{Authorization:'Bearer '+await grant(betaA.hash,{versionCode:host+1,apkSha256:nextApk})}})).status,403);
    const refreshed={...stablePayload,sequence:stablePayload.sequence+1},newStableBytes=Buffer.from(JSON.stringify(refreshed));
    const prior={...stable};stable.payload=newStableBytes.toString('base64');stable.signature=sign('sha256',newStableBytes,stableKey.privateKey).toString('base64');
    const existingRefresh=await load(headers),nextRefresh=await load(nextHeaders);
@@ -118,6 +118,25 @@ for(const host of [618,619])test('isolated v4 atomic six-pack activation for hos
    Object.assign(stable,prior);
    assert.equal((await h.call(A+'/retire',{method:'POST',headers:{...nextAdmin,'Content-Type':'application/json'},body:JSON.stringify({confirm:true})})).status,200);
    const retiredNext=await load(nextHeaders);assert.equal(retiredNext.revoked.length,6);assert.deepEqual(retiredNext.entries,old);assert.deepEqual(await load(headers),existing);
+  }
+  const futureGrants=[];
+  if(host===619){
+   for(const futureHost of [620,621]){
+    const futureRid='rel-private_beta-2.0.'+(futureHost-559)+'-'+futureHost,futureApk=(futureHost===620?'c':'d').repeat(64),future=await grant(betaA.hash,{releaseId:futureRid,apkSha256:futureApk,versionCode:futureHost}),fh={Authorization:'Bearer '+future};
+    // Signed grant alone is insufficient: the actual release's exact source must exist.
+    assert.equal((await h.call(P+'/catalog',{headers:fh})).status,403);
+    const source=Buffer.from('distinct source fixture for '+futureRid),sha=await hash(source),key='sources/'+futureRid+'/'+futureApk+'/'+sha+'.zip';
+    h.objects.set(key,source);h.sql.prepare('INSERT INTO source_objects VALUES(?,?,?,?,?)').run(futureRid,futureApk,sha,source.length,key);
+    const fr=await h.call(P+'/catalog',{headers:fh});assert.equal(fr.status,200);const fw=await fr.json(),fb=Buffer.from(fw.payload,'base64');
+    assert.ok(verify('sha256',fb,h.betaKey.publicKey,Buffer.from(fw.signature,'base64')));
+    const shared=JSON.parse(fb);assert.deepEqual(shared.entries,doc.entries);assert.equal(shared.sequence,doc.sequence+1);
+    assert.equal(h.sql.prepare('SELECT COUNT(*) AS n FROM workshop_v4_packages WHERE release_id=?').get(futureRid).n,0);
+    assert.equal(h.sql.prepare('SELECT COUNT(*) AS n FROM workshop_v4_sets WHERE release_id=?').get(futureRid).n,0);
+    for(const bad of [future.slice(0,-1)+(future.endsWith('a')?'b':'a'),await grant(betaA.hash,{releaseId:futureRid,apkSha256:'f'.repeat(64),versionCode:futureHost}),await grant(betaA.hash,{releaseId:futureRid,apkSha256:futureApk,versionCode:futureHost-1}),await grant(betaA.hash,{releaseId:futureRid,apkSha256:futureApk,versionCode:617}),await grant(betaA.hash,{releaseId:futureRid,apkSha256:futureApk,versionCode:futureHost,exp:Date.now()-1}),await grant(betaA.hash,{releaseId:futureRid,apkSha256:futureApk,versionCode:futureHost,kind:'workshop_source_receipt_v1'})])assert.equal((await h.call(P+'/catalog',{headers:{Authorization:'Bearer '+bad}})).status,403);
+    futureGrants.push(future);
+    h.objects.delete(key);assert.equal((await h.call(P+'/catalog',{headers:fh})).status,403);h.objects.set(key,source);
+   }
+   assert.equal(h.sql.prepare('SELECT COUNT(*) AS n FROM workshop_v4_packages').get().n,6);
   }
   const issue=async type=>{
    const ep=await createAdminProCardsBatch(new Request('https://test.invalid/api/admin/pro/cards/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cardType:type,count:1})}),f.env,'admin');
@@ -149,17 +168,25 @@ for(const host of [618,619])test('isolated v4 atomic six-pack activation for hos
    const r=await h.call(P+'/packages/'+encodeURIComponent(p.id)+'/1',await request(p));
    assert.equal(r.status,200,await r.clone().text());assert.deepEqual(Buffer.from(await r.arrayBuffer()),p.zip);
   }
+  for(const fg of futureGrants){
+   assert.equal((await h.call(path,await request(a,legacy,fg))).status,403);
+   assert.equal((await h.call(path,await request(a,paid,fg,{},undefined,betaB))).status,403);
+   const r=await h.call(path,await request(a,paid,fg));assert.equal(r.status,200);assert.deepEqual(Buffer.from(await r.arrayBuffer()),a.zip);
+  }
   const repeat=await request(a);assert.equal((await h.call(path,repeat)).status,200);assert.equal((await h.call(path,repeat)).status,403);
   f.sql.prepare("UPDATE beta_devices SET status='revoked' WHERE id=?").run(betaA.id);
   assert.equal((await h.call(path,await request(a))).status,403);
+  for(const fg of futureGrants)assert.equal((await h.call(path,await request(a,paid,fg))).status,403);
   f.sql.prepare("UPDATE beta_devices SET status='active' WHERE id=?").run(betaA.id);
   f.sql.exec("UPDATE pro_devices SET status='revoked' WHERE status='active'");
   assert.equal((await h.call(path,await request(a))).status,403);
+  for(const fg of futureGrants)assert.equal((await h.call(path,await request(a,paid,fg))).status,403);
   // Retirement affects only private-v4 entries.
   assert.equal((await post(A+'/retire',{confirm:true})).status,200);
   const retired=await(await h.call(P+'/catalog',{headers})).json(),retiredDoc=JSON.parse(Buffer.from(retired.payload,'base64').toString());
   assert.deepEqual(retiredDoc.entries,old);assert.equal(retiredDoc.revoked.length,6);assert.ok(retiredDoc.sequence>doc.sequence);
   assert.equal((await h.call(path,await request(a))).status,404);
+  for(const fg of futureGrants){const retiredShared=JSON.parse(Buffer.from((await(await h.call(P+'/catalog',{headers:{Authorization:'Bearer '+fg}})).json()).payload,'base64'));assert.equal(retiredShared.revoked.length,6);assert.deepEqual(retiredShared.entries,old);}
   h.objects.delete(sourceRecord.object_key);assert.equal((await h.call(P+'/catalog',{headers})).status,403);
   assert.throws(()=>h.sql.prepare('SELECT * FROM pro_devices').get()); // no production data in isolated resource DB
  }finally{h.sql.close();f.sql.close();}

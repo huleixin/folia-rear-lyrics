@@ -22,7 +22,7 @@ import { AUTOMIX_MAX_OVERLAP_SEC } from './transitionPlanner';
 import type { TransitionSettings } from './transitionStrategy';
 import { usePlaybackStore, type TransitionDisplay } from '../../stores/usePlaybackStore';
 import { externalBlocksAutomix } from '../../components/app/playback/externalPlaybackGate';
-import { useAudioSettingsStore } from '../../stores/useAudioSettingsStore';
+import { useAudioSettingsStore, preferredQualityForSong } from '../../stores/useAudioSettingsStore';
 import { playbackFade } from '../playbackFade';
 import { getPlaybackRepresentation } from '../playbackRecovery/representationRegistry';
 import { buildNavidromeSourceRevision } from '../playbackRecovery/sourceRevision';
@@ -217,6 +217,8 @@ export function useAutomixDecks({
     const playQueue = usePlaybackStore(state => state.playQueue);
     const playerState = usePlaybackStore(state => state.playerState);
     const audioQuality = useAudioSettingsStore(state => state.audioQuality);
+    const qualityProfiles=useAudioSettingsStore(s=>s.qualityProfiles);
+    const qualityNetwork=useAudioSettingsStore(s=>s.qualityNetwork);
     const shuffleEnabled = useAudioSettingsStore(state => state.shuffleEnabled);
 
     const enabledRef = useRef(isEnabled);
@@ -609,7 +611,7 @@ export function useAutomixDecks({
         // warm slot belongs to the transition holding it until settle gives it back.
         if (session.getPhase() !== 'idle') return;
 
-        const prefetched = getPrefetchedData(nextSong, audioQuality);
+        const prefetched = getPrefetchedData(nextSong, preferredQualityForSong(nextSong,audioQuality));
         // Buffer ahead, well before anything arms. 'CACHED_IN_DB' is the prefetcher's sentinel for
         // "the bytes are in the media cache", and there is nothing to warm with in that case -
         // playSong mints a fresh blob URL for those, a different string every time, so handing the
@@ -658,7 +660,7 @@ export function useAutomixDecks({
         } else if (time >= plan.outStart) {
             report(`${audioSrc}:${modeTag}unwired`, `wanted a ${plan.overlap}s blend but the decks are not on the audio graph`);
         }
-    }, [activeDeck, audioQuality, audioSrc, currentSong, duration, isEnabled, loopMode, lyrics, playQueue, report, session, transition, shuffleEnabled]);
+    }, [activeDeck, audioQuality, qualityProfiles, qualityNetwork, audioSrc, currentSong, duration, isEnabled, loopMode, lyrics, playQueue, report, session, transition, shuffleEnabled]);
 
     /**
      * Reads the ref rather than the `currentSong` prop, and that is the whole correctness of it.
@@ -792,7 +794,7 @@ export function useAutomixDecks({
             readBytes: () => localBytesRef.current?.(currentSong) ?? Promise.resolve(null),
         });
         if (next) {
-            const prefetched = getPrefetchedData(next, audioQuality);
+            const prefetched = getPrefetchedData(next, preferredQualityForSong(next,audioQuality));
             void ensureStems({
                 song: next,
                 role: 'head',
@@ -805,7 +807,7 @@ export function useAutomixDecks({
                 readBytes: () => localBytesRef.current?.(next) ?? Promise.resolve(null),
             });
         }
-    }, [audioQuality, audioSrc, currentSong, isEnabled, loopMode, playQueue, playerState, tailSrc, transition.mode, shuffleEnabled]);
+    }, [audioQuality, qualityProfiles, qualityNetwork, audioSrc, currentSong, isEnabled, loopMode, playQueue, playerState, tailSrc, transition.mode, shuffleEnabled]);
 
     // Any pause, from the UI, a media key or the OS, ends a transition. Watching player state
     // rather than the element's pause event matters: while armed the active deck is the silent

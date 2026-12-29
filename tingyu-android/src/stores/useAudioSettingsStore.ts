@@ -8,6 +8,8 @@
 
 import { create } from 'zustand';
 import type { AudioQualityPreference } from '../types/onlineMusic';
+import type { SongResult } from '../types';
+import { normalizeQualityProfiles, QUALITY_PROFILES_KEY, qualityForSong, qualityForProvider, getDefaultQualityOptionsForProvider, type QualityNetwork, type QualityProfiles } from '../services/qualityProfiles';
 import { isAudioQualityPreference } from '../services/onlineMusic/qualityCapabilities';
 import { type QueueAddBehavior } from '../types';
 import { getAudioEqualizerCustomSlotIndex, isAudioEqualizerCustomSlotId, readStoredAudioEqualizerSettings, resolveAudioEqualizerSettings, writeStoredAudioEqualizerSettings, type AudioEqualizerModeId, type AudioEqualizerSettings } from '../utils/audioEqualizer';
@@ -120,6 +122,59 @@ const syncNativeAudioFocusPolicy = (allowSimultaneous: boolean) => {
 export const DEFAULT_MEDIA_CACHE_LIMIT_GB = 5;
 
 export type AudioQuality = AudioQualityPreference;
+function readQualityProfiles(): QualityProfiles {
+    if (typeof window === 'undefined') return normalizeQualityProfiles(null,null);
+    const legacy=localStorage.getItem('default_audio_quality');
+    try { return normalizeQualityProfiles(JSON.parse(localStorage.getItem(QUALITY_PROFILES_KEY)??'null'),legacy); }
+    catch { return normalizeQualityProfiles(null,legacy); }
+}
+const initialProfiles=readQualityProfiles();
+type QualityProfileBridge={
+    setQualityProfiles(options:{profiles:QualityProfiles}):Promise<{network:QualityNetwork}>;
+    getQualityNetwork():Promise<{network:QualityNetwork}>;
+    addListener(name:'qualityNetwork',listener:(event:{network:QualityNetwork})=>void):Promise<{remove:()=>Promise<void>}>;
+};
+let profileSync:Promise<unknown>=Promise.resolve();
+let lastNativeProfileSignature='';
+const storeNetwork=(network:QualityNetwork)=>{
+    if(network!=='wifi'&&network!=='mobile') return;
+    const state=useAudioSettingsStore.getState();
+    if(state.qualityNetwork===network) return;
+    useAudioSettingsStore.setState({qualityNetwork:network,audioQuality:state.qualityProfiles[network].default});
+};
+function syncQualityProfilesToNative(profiles:QualityProfiles):Promise<unknown>{
+    if(!isCapacitorAndroid()) return Promise.resolve();
+    const signature=JSON.stringify(profiles);
+    profileSync=profileSync.catch(()=>{}).then(async()=>{
+        if(signature===lastNativeProfileSignature) return;
+        const result=await getTingyuPlayback<QualityProfileBridge>().setQualityProfiles({profiles});
+        lastNativeProfileSignature=signature;
+        storeNetwork(result.network);
+    }).catch(()=>{});
+    return profileSync;
+}
+export async function refreshQualityNetwork():Promise<void>{
+    if(!isCapacitorAndroid()) return;
+    await syncQualityProfilesToNative(useAudioSettingsStore.getState().qualityProfiles);
+    try { storeNetwork((await getTingyuPlayback<QualityProfileBridge>().getQualityNetwork()).network); } catch { /* conservative mobile fallback */ }
+}
+export function watchQualityNetwork():()=>void {
+    if(!isCapacitorAndroid()) return ()=>{};
+    let closed=false;
+    let remove:(()=>Promise<void>)|undefined;
+    void getTingyuPlayback<QualityProfileBridge>().addListener('qualityNetwork',event=>storeNetwork(event.network))
+        .then(handle=>{if(closed) void handle.remove();else remove=()=>handle.remove();}).catch(()=>{});
+    void refreshQualityNetwork();
+    return ()=>{closed=true;void remove?.();};
+}
+export function preferredQualityForSong(song:SongResult|null|undefined,fallback?:AudioQualityPreference):AudioQualityPreference {
+    const s=useAudioSettingsStore.getState();
+    return isCapacitorAndroid()?qualityForSong(s.qualityProfiles,s.qualityNetwork,song):(fallback??s.audioQuality);
+}
+export function preferredQualityForProvider(provider:string|null|undefined,fallback?:AudioQualityPreference):AudioQualityPreference {
+    const s=useAudioSettingsStore.getState();
+    return isCapacitorAndroid()?qualityForProvider(s.qualityProfiles,s.qualityNetwork,provider):(fallback??s.audioQuality);
+}
 
 export const resolveStoredAudioQuality = (saved: string | null): AudioQuality => (
     isAudioQualityPreference(saved) ? saved : 'high'
@@ -213,6 +268,9 @@ const readStoredVolume = () => {
 
 export type AudioSettingsState = {
     audioQuality: AudioQuality;
+    qualityProfiles: QualityProfiles;
+    qualityNetwork: QualityNetwork;
+    setQualityProfile: (network:QualityNetwork,provider:string|null,quality:AudioQualityPreference|null)=>void;
     enableMediaCache: boolean;
     /** Gigabytes of cached audio to keep before the oldest is dropped. Zero means no ceiling. */
     mediaCacheLimitGb: number;
@@ -483,7 +541,27 @@ function mapPromoPayloadToSnapshot(
 }
 
 export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
-    audioQuality: readStoredAudioQuality(),
+    audioQuality: isCapacitorAndroid()?initialProfiles.mobile.default:readStoredAudioQuality(),
+    qualityProfiles: initialProfiles,
+    qualityNetwork: 'mobile',
+    setQualityProfile: (network,provider,quality) => {
+        if (network!=='wifi'&&network!=='mobile') return;
+        if(provider!==null && quality!==null && !getDefaultQualityOptionsForProvider(provider).some(o=>o.id===quality)) return;
+        if(provider===null && !isAudioQualityPreference(quality)) return;
+        const old=get().qualityProfiles;
+        const profile={...old[network],providers:{...old[network].providers}};
+        if(provider===null) profile.default=quality!;
+        else if(quality===null) delete profile.providers[provider];
+        else profile.providers[provider]=quality;
+        const profiles={...old,[network]:profile};
+        if(typeof window!=='undefined') {
+            localStorage.setItem(QUALITY_PROFILES_KEY,JSON.stringify(profiles));
+            // Retain the legacy setting for older/desktop code without replacing either network profile.
+            localStorage.setItem('default_audio_quality',profiles.wifi.default);
+        }
+        set({qualityProfiles:profiles,audioQuality:profiles[get().qualityNetwork].default});
+        void syncQualityProfilesToNative(profiles);
+    },
     enableMediaCache: readStoredEnableMediaCache(),
     mediaCacheLimitGb: readStoredMediaCacheLimitGb(),
     queueAddBehavior: readStoredQueueAddBehavior(),
@@ -554,6 +632,7 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         return enabled;
     })(),
     setAudioQuality: (quality) => {
+        if (isCapacitorAndroid()) { get().setQualityProfile(get().qualityNetwork,null,quality); return; }
         if (typeof window !== 'undefined') {
             localStorage.setItem('default_audio_quality', quality);
         }

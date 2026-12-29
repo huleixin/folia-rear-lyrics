@@ -23,11 +23,11 @@ export function nativeTransition(from: SongResult | undefined, to: SongResult) {
     const audio = useAudioSettingsStore.getState(), playing = usePlaybackStore.getState();
     const fromKey = getPlaybackSongKey(from), toKey = getPlaybackSongKey(to);
     const fromLyrics = playing.currentSong && getPlaybackSongKey(playing.currentSong) === fromKey
-        ? playing.lyrics : getPrefetchedData(from, audio.audioQuality)?.lyrics;
+        ? playing.lyrics : getPrefetchedData(from)?.lyrics;
     const duration = playing.currentSong && getPlaybackSongKey(playing.currentSong) === fromKey && playing.duration > 0
         ? playing.duration : from.durationMs / 1000;
     const outgoing = { duration, lines: fromLyrics?.lines ?? null, profile: getTrackProfile(from) };
-    const incoming = { duration: to.durationMs / 1000, lines: getPrefetchedData(to, audio.audioQuality)?.lyrics?.lines ?? null, profile: getTrackProfile(to) };
+    const incoming = { duration: to.durationMs / 1000, lines: getPrefetchedData(to)?.lyrics?.lines ?? null, profile: getTrackProfile(to) };
     const selected = planForMode({ mode: mix.transitionMode, crossfadeMaxSec: mix.crossfadeMaxSec, performance: false }, outgoing, incoming);
     // The native executor owns smooth overlap. A Web Audio beat-cut gesture needs its own
     // executor; until then retain a real fade instead of treating its waiting room as a fade.

@@ -128,10 +128,10 @@ class WorkshopOptionBEntitlementMatrixTest {
     }
 
     @Test
-    fun finitePrivateWorkshopHostMatrix() {
+    fun compatiblePrivateWorkshopHostMatrix() {
         val appId=io.github.huleixin.tingyu.update.UpdateTrustAnchors.APP_ID
-        for(host in listOf(617,618,619,620))for(channel in listOf("stable","private_beta","testing")){
-            assertEquals(host in listOf(618,619)&&channel=="private_beta",WorkshopOnlineBootstrap.privateV4NamespaceEligible(false,appId,host,channel))
+        for(host in listOf(617,618,619,620,621,10000))for(channel in listOf("stable","private_beta","testing")){
+            assertEquals(host>=618&&channel=="private_beta",WorkshopOnlineBootstrap.privateV4NamespaceEligible(false,appId,host,channel))
             assertFalse(WorkshopOnlineBootstrap.privateV4NamespaceEligible(true,appId,host,channel))
             assertFalse(WorkshopOnlineBootstrap.privateV4NamespaceEligible(false,"invalid.package",host,channel))
         }
@@ -146,7 +146,7 @@ class WorkshopOptionBEntitlementMatrixTest {
             for(channel in listOf("stable","private_beta","testing","stable")){
                 store.setPreferredChannel(channel)
                 assertEquals("stable",WorkshopOnlineBootstrap.activeChannel(context))
-                val expectedNamespace=if(!io.github.huleixin.tingyu.BuildConfig.DEBUG&&context.packageName==io.github.huleixin.tingyu.update.UpdateTrustAnchors.APP_ID&&(io.github.huleixin.tingyu.BuildConfig.VERSION_CODE==618||io.github.huleixin.tingyu.BuildConfig.VERSION_CODE==619)&&channel=="private_beta")"private_beta-v4" else "stable"
+                val expectedNamespace=if(!io.github.huleixin.tingyu.BuildConfig.DEBUG&&context.packageName==io.github.huleixin.tingyu.update.UpdateTrustAnchors.APP_ID&&io.github.huleixin.tingyu.BuildConfig.VERSION_CODE>=618&&channel=="private_beta")"private_beta-v4" else "stable"
                 assertEquals(expectedNamespace,WorkshopOnlineBootstrap.catalogueNamespace(context))
             }
         } finally {store.setPreferredChannel(old)}

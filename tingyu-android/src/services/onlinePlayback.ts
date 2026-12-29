@@ -113,7 +113,7 @@ export async function loadOnlineSongAudioSource(
                     ? {backupSource:{providerId:persistent.providerId,mediaId:persistent.actualMediaId??''}} : {}),
                 ...(persistent.reportedQuality?{reportedQuality:persistent.reportedQuality}:{}),
                 ...(persistent.qualityFallbackReason?{qualityFallbackReason:persistent.qualityFallbackReason}:{}),
-            },true,persistent.providerId);
+            },true,persistent.providerId,undefined,{requestedQuality:audioQuality});
             return {
                 kind:'ok',
                 audioSrc:persistent.url,
@@ -131,7 +131,7 @@ export async function loadOnlineSongAudioSource(
         if (cachedAudioBlob) {
             const blobUrl = createSafeObjectUrl(cachedAudioBlob);
             if (blobUrl) {
-                registerPlaybackResolution(song,blobUrl,null,true);
+                registerPlaybackResolution(song,blobUrl,null,true,undefined,undefined,{requestedQuality:audioQuality});
                 if (typeof Worker !== 'undefined') void parseEmbeddedMetadataAsync(new File([cachedAudioBlob], 'cached-audio'))
                     .then(metadata => registerCachedAudioFormat(song, blobUrl, metadata ? fileAudioFormat(metadata) : null)).catch(() => {});
                 // Nothing on this path ever asks the provider again, so the stored gain is the only
@@ -263,6 +263,7 @@ export async function loadOnlineSongAudioSource(
                 registerPlaybackResolution(song, url, source, false, undefined, undefined, {
                     id: options.requestId,
                     manualQuality: options.exactQuality ? audioQuality : undefined,
+                    requestedQuality:audioQuality,
                 });
                 const replayGain = applyOnlineAudioSourceMetadata(song, source?.replayGain).replayGain;
                 // 预取条目只在成功时更新；失败永不回写。

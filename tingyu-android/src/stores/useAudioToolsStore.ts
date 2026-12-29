@@ -3,7 +3,8 @@ import type { SongResult } from '../types';
 import type { AudioQualityPreference } from '../types/onlineMusic';
 import type { ManualSourceChoice, ManualSourcePin, ManualSourceTarget } from '../services/manualSourceOverride';
 import { GLOBAL_QUALITY_LABELS } from '../services/onlineMusic/qualityCapabilities';
-import { useAudioSettingsStore } from './useAudioSettingsStore';
+import { useAudioSettingsStore, preferredQualityForProvider,preferredQualityForSong } from './useAudioSettingsStore';
+import {usePlaybackStore} from './usePlaybackStore';
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 
 // src/stores/useAudioToolsStore.ts
@@ -71,7 +72,7 @@ export const useAudioToolsStore = create<{
         });
     },
     switchSource: (target, targetLabel) => {
-        const quality = useAudioSettingsStore.getState().audioQuality;
+        const quality = target.kind === 'official' ? preferredQualityForProvider(target.id) : preferredQualityForSong(usePlaybackStore.getState().currentSong);
         if (target.kind === 'auto') {
             set({
                 request: {

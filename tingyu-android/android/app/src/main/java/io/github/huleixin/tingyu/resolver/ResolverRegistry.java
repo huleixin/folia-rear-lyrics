@@ -264,7 +264,7 @@ public final class ResolverRegistry {
     /** 原生能不能不经过 WebView 拿到这首的地址。用于决定要不要走后台续播，不发请求。 */
     public boolean canResolveNatively(NativePlaylist.Track track) {
         io.github.huleixin.tingyu.playback.AudioCacheStore cache=io.github.huleixin.tingyu.playback.AudioCacheStore.peek();
-        if(cache!=null&&track!=null&&cache.hasFiles(io.github.huleixin.tingyu.playback.AudioCacheStore.key(track,io.github.huleixin.tingyu.playback.QualityPreference.get())))return true;
+        if(cache!=null&&track!=null&&cache.hasFiles(io.github.huleixin.tingyu.playback.AudioCacheStore.key(track,io.github.huleixin.tingyu.playback.QualityPreference.get(track))))return true;
         return canResolvePrimary(track) || canTryBackup(track);
     }
 

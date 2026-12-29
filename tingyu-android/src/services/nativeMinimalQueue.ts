@@ -93,11 +93,9 @@ function currentQueueMode(): string {
 }
 
 /** 条目身份：`songKey#这是这个 key 的第几次出现`。同一首歌出现多次也各自唯一。 */
-const uidFor = (queue: SongResult[], index: number, songKey: string): string => {
-    let occurrence = 0;
-    for (let i = 0; i < index; i += 1) {
-        if (getPlaybackSongKey(queue[i]) === songKey) occurrence += 1;
-    }
+const uidFor = (occurrences: Map<string,number>, songKey: string): string => {
+    const occurrence=occurrences.get(songKey)??0;
+    occurrences.set(songKey,occurrence+1);
     return `${songKey}#${occurrence}`;
 };
 
@@ -191,10 +189,11 @@ export function readNativeQueue(currentKey: string): NativeQueueSnapshot | null 
         lastQueue = queue;
         version += 1;
     }
-    const items = queue.map((song, index) => {
+    const occurrences=new Map<string,number>();
+    const items = queue.map(song => {
         const k = getPlaybackSongKey(song);
         // 播放队列抽屉**不显示音质标签**（用户明确要求）；标签只在歌单/搜索/播放页。
-        return { u: uidFor(queue, index, k), k, t: song.name ?? '', a: songSubtitleWithSource(song, getSongArtistLabel(song)), c: resolveNativePlayerArtwork(coverForScene(createProviderSongMetadata(song).coverUrl,'list')) };
+        return { u: uidFor(occurrences, k), k, t: song.name ?? '', a: songSubtitleWithSource(song, getSongArtistLabel(song)), c: resolveNativePlayerArtwork(coverForScene(createProviderSongMetadata(song).coverUrl,'list')) };
     });
     const index = items.findIndex(item => item.k === currentKey);
     return { v: version, i: index, ck: currentKey, mode: currentQueueMode(), n: items.length, items };

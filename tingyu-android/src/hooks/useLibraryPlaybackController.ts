@@ -338,7 +338,7 @@ export function useLibraryPlaybackController({
         const cachedLyrics = await getSongCacheWithLegacyMigration<LyricData>('lyric', onlineSong, migrateLyricDataRenderHints);
         if (cachedLyrics) return cachedLyrics;
 
-        const prefetched = getPrefetchedData(onlineSong, audioQuality);
+        const prefetched = getPrefetchedData(onlineSong);
         if (prefetched?.lyrics) return prefetched.lyrics;
 
         return (await omni.getLyrics(onlineSong, { userId })).lyrics ?? fallbackLyrics;

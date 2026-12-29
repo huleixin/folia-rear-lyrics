@@ -76,6 +76,17 @@ it('skips an unresolvable track instead of stranding the window behind it',async
         'https://test.example/3.mp3','https://test.example/4.mp3',
     ]);
 });
+it('an unavailable audio URL in the bounded lookahead never removes any of 509 logical tracks',async()=>{
+    const queue=Array.from({length:509},(_,i)=>song(i+1)),original=queue.map(getPlaybackSongKey);
+    bridge.resolve.mockImplementation(async(s:any)=>s.id===421?{audioUrl:null}:{audioUrl:`https://test.example/${s.id}.mp3`});
+    const result=await resolveNativeQueueWindow({
+        songKey:keyOf(queue,419),queue,localSongs:[],quality:'high',loop:'off',shuffleActive:false,
+        signal:new AbortController().signal,isCurrent:()=>true,
+    });
+    expect(bridge.resolve).toHaveBeenCalledTimes(ONLINE_QUEUE_WINDOW);
+    expect(result.tracks).toHaveLength(ONLINE_QUEUE_WINDOW-1);expect(result.verdict).toBe('continues');
+    expect(queue.map(getPlaybackSongKey)).toEqual(original);expect(queue).toHaveLength(509);
+});
 
 it('does not wait forever on a provider that never answers',async()=>{
     vi.useFakeTimers();

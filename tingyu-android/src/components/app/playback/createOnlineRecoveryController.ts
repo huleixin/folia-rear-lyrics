@@ -1,3 +1,4 @@
+import {preferredQualityForProvider} from '../../../stores/useAudioSettingsStore';
 import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from 'react';
 import { applyOnlineAudioSourceMetadata, loadOnlineSongAudioSource } from '../../../services/onlinePlayback';
 import { classifyPlaybackError } from '../../../services/playbackRecovery/onlinePlaybackFailure';
@@ -139,14 +140,16 @@ export const createOnlineRecoveryController = ({
         if (!song || !audioElement || isLocalPlaybackSong(song) || isNavidromePlaybackSong(song) || isStagePlaybackSong(song)) {
             return { status: 'not-attempted' };
         }
-        const preferredQuality = qualityOverride ?? currentSongQuality(song, audioQuality);
+
         const activePin = !bypassManualOverride ? useAudioToolsStore.getState?.()?.manualSource : null;
         const effectiveSourceChoice = sourceChoice
             ?? (!bypassManualOverride && doesManualPinMatchSong(activePin, song) ? activePin!.choice : undefined);
         const providerId = effectiveSourceChoice?.kind === 'official'
             ? effectiveSourceChoice.id
             : getOnlineProviderIdForSong(song) ?? undefined;
+
         const actual = sameProvider ? selectPlaybackResolution(song, audioSrc) : undefined;
+        const preferredQuality=qualityOverride??currentSongQuality(song,actual?.requestedQuality??preferredQualityForProvider(providerId,audioQuality));
         const actualProvider = actual?.providerId;
         if (!effectiveSourceChoice && providerId && actualProvider && actualProvider !== providerId) return { status: 'not-attempted' };
         const lx = useLxSourceStore.getState();

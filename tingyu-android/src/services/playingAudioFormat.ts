@@ -24,6 +24,7 @@ import { setStatusMessage } from '../stores/useStatusMessageStore';
 import { noteOnlinePlaybackOutcome } from '../utils/onlinePlaybackDiagnostics';
 import { accountActionEpoch } from './onlineMusic/accountActionScope';
 import { diagnosticEvent } from './diagnostics/diagnosticLog';
+import {isAudioQualityPreference} from './onlineMusic/qualityCapabilities';
 
 // src/services/playingAudioFormat.ts
 type SourceFormat = { songKey: string; url: string; format: AudioTrackFormat };
@@ -36,13 +37,14 @@ type Resolution = Pick<OmniAudioSource, 'reportedQuality' | 'returnedQualityLabe
     accountEpoch?: number;
     requestId?: number;
     manualQuality?: AudioQualityPreference;
+    requestedQuality?: AudioQualityPreference;
 };
 type FormatState = {native: NativeFormat | null; cached: ReadonlyMap<string, SourceFormat>; resolutions: ReadonlyMap<string, Resolution>};
 export const usePlayingAudioFormat = create<FormatState>(() => ({ native: null, cached: new Map(), resolutions: new Map() }));
 
 /** Keep response metadata associated with the normalized URL that supplied the audio. */
 export function registerPlaybackResolution(song: SongResult, url: string, source?: OmniAudioSource | null, cached = false, cacheProvider?: string, nativePlaybackUrl?: string,
-    qualityRequest?: { id?: number; manualQuality?: AudioQualityPreference }): void {
+    qualityRequest?: { id?: number; manualQuality?: AudioQualityPreference; requestedQuality?: AudioQualityPreference }): void {
     const ref = getPlaybackSourceRef(song);
     const providerId=cached ? cacheProvider : source?.backupSource?.providerId ?? source?.provenance?.providerId
         ?? (ref.kind === 'online' ? ref.providerId : undefined);
@@ -65,6 +67,7 @@ export function registerPlaybackResolution(song: SongResult, url: string, source
         qualityFallbackReason: source?.qualityFallbackReason,
         requestId: qualityRequest?.id,
         manualQuality: qualityRequest?.manualQuality,
+        ...(qualityRequest?.requestedQuality ? {requestedQuality:qualityRequest.requestedQuality} : {}),
     };
     usePlayingAudioFormat.setState(state => {
         if (JSON.stringify(state.resolutions.get(url)) === JSON.stringify(resolution)) return state;
@@ -154,7 +157,10 @@ export function registerNativePlaybackSource(song: SongResult, url: string, actu
         && usePlayingAudioFormat.getState().resolutions.get(url)?.nativePlaybackUrl!==nativePlaybackUrl){
         latestPlayed={...latestPlayed,sessionId:++sourceSession};
     }
-    registerPlaybackResolution(song,url,source,false,undefined,nativePlaybackUrl);
+    registerPlaybackResolution(song,url,source,false,undefined,nativePlaybackUrl,{
+        requestedQuality:isAudioQualityPreference(actual.requestedQuality)?actual.requestedQuality:previous?.requestedQuality,
+        manualQuality:previous?.manualQuality, id:previous?.requestId,
+    });
 }
 
 export function confirmedPlaybackSource(song: SongResult | null | undefined, url: string | null | undefined,

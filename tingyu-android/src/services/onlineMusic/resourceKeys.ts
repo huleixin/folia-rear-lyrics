@@ -2,7 +2,7 @@ import { selectedLxScript } from '../lxSource/selection';
 import { enabledLxScripts } from '../lxSource/selection';
 import sha256 from 'crypto-js/sha256';
 import { useLxSourceStore } from '../../stores/useLxSourceStore';
-import { useAudioSettingsStore } from '../../stores/useAudioSettingsStore';
+import { preferredQualityForSong } from '../../stores/useAudioSettingsStore';
 import type { AudioQualityPreference } from '../../types/onlineMusic';
 import type { SongResult } from '../../types';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../../utils/appPlaybackGuards';
@@ -30,7 +30,7 @@ export const getSongResourceCacheKey = (kind: SongResourceKind, song: SongResult
         ? 'cover_v2'
         : kind;
     const lxId = kind === 'audio' && sourceRef.kind === 'online' ? selectedLxScript()?.id : null;
-    const effectiveQuality = quality ?? useAudioSettingsStore.getState().audioQuality;
+    const effectiveQuality = quality ?? preferredQualityForSong(song);
     const variant = lxId
         ? `lx_${lxId}_${getAudioCacheRoute()}_${effectiveQuality}_`
         : kind === 'audio' && sourceRef.kind === 'online'

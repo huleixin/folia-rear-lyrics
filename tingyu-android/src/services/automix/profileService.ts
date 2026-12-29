@@ -1,5 +1,5 @@
 import { isCapacitorAndroid } from '../../platform/runtime';
-import { useAudioSettingsStore } from '../../stores/useAudioSettingsStore';
+import { useAudioSettingsStore,preferredQualityForSong } from '../../stores/useAudioSettingsStore';
 import { readNativeAnalysisAudio } from './nativeAnalysisAudio';
 import type { AudioQualityPreference } from '../../types/onlineMusic';
 import type { SongResult } from '../../types';
@@ -234,7 +234,7 @@ export const readTrackProfileBytes = async (
         }
     }
     if(isCapacitorAndroid()){
-        const bytes=await readNativeAnalysisAudio(song,audioQuality??useAudioSettingsStore.getState().audioQuality);
+        const bytes=await readNativeAnalysisAudio(song,audioQuality??preferredQualityForSong(song));
         if(bytes)return {bytes,partial:false};
     }
     const cached = await getCachedSongAudioBlob(song,audioQuality);

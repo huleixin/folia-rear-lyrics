@@ -11,7 +11,7 @@ import type { SongResult } from '@/types';
 
 // test/unit/hooks/audioQualitySwitch.test.ts
 const setQuality = vi.hoisted(() => vi.fn());
-vi.mock('@/stores/useAudioSettingsStore', () => ({ useAudioSettingsStore: { getState: () => ({ audioQuality: 'lossless', setAudioQuality: setQuality }) } }));
+vi.mock('@/stores/useAudioSettingsStore', () => ({ preferredQualityForProvider:()=> 'lossless', preferredQualityForSong:()=> 'lossless', useAudioSettingsStore: { getState: () => ({ audioQuality: 'lossless', setAudioQuality: setQuality }) } }));
 vi.mock('@/stores/useLxSourceStore', () => ({ useLxSourceStore: { subscribe: () => () => undefined, getState: () => ({ extensionEnabled: false }) } }));
 vi.mock('@/stores/usePlaybackStore', async () => {
     const { create } = await import('zustand');

@@ -1,5 +1,5 @@
 import { usePlaybackStore } from '../stores/usePlaybackStore';
-import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
+import { useAudioSettingsStore,preferredQualityForSong } from '../stores/useAudioSettingsStore';
 import { currentSongQuality, useAudioToolsStore, QUALITY_LABELS } from '../stores/useAudioToolsStore';
 import { decodeSharedRecipe, encodeSharedRecipe, isPersonalSoundRecipe } from '../audio/soundRecipeShare';
 import { OFFICIAL_SOUNDSCAPE_METAS } from '../audio/officialSoundscapes';
@@ -296,7 +296,7 @@ function buildQualitySnapshot() {
     const { currentSong: song, audioSrc } = usePlaybackStore.getState();
     const local = song ? isLocalPlaybackSong(song) || !!resolveNavidromePlaybackCarrier(song) : false;
     const dolbyReport = useDolbyCapabilitiesStore.getState().report;
-    const preferred = currentSongQuality(song, settings.audioQuality);
+    const preferred = currentSongQuality(song,selectPlaybackResolution(song, audioSrc)?.requestedQuality??preferredQualityForSong(song,settings.audioQuality));
     const details = playbackQualityDetails(song, audioSrc, preferred, undefined, dolbyReport);
     const confirmed = confirmedPlaybackSource(song, audioSrc);
     const options = local ? [] : playbackQualityOptions(

@@ -4,7 +4,7 @@ import {derToP1363} from './updateProtocol.mjs';
 import {hash,equal,json} from './security.mjs';
 
 // Isolated private resource namespace. No production D1/R2 binding or service deployment.
-// Only the exact active 618/619 beta packages may see these data packs; the prior stable-v3
+// Only validated private-beta releases with corresponding source may see these data packs; the prior stable-v3
 // inventory is verified with its unchanged public key and old package URLs remain intact.
 const P='/api/stage-workshop/private_beta/v4',A=P+'/admin';
 const SHA=/^[a-f0-9]{64}$/,RID=/^rel-private_beta-[A-Za-z0-9._-]{1,75}$/;
@@ -111,20 +111,35 @@ export async function authorizeV4Read(req,raw,scope,id,v,deps){
 }
 // The old catalogue_state is a legacy release singleton and must never be
 // switched for v4. Both scopes can continue to work independently. The signed
-// beta policy already selects the exact published release/APK; require a v4
-// set activated against that same scope, even when only serving its theme.
+// beta policy selects the exact published release/APK and requires corresponding
+// source. Resource bytes may be shared from an independently approved immutable set.
 async function hasExactSource(env,c){
  const row=await env.WORKSHOP_DB.prepare('SELECT * FROM source_objects WHERE release_id=? AND apk_sha256=?').bind(c.releaseId,c.apkSha256).first();
  if(!row||!SHA.test(row.source_sha256)||row.size_bytes<22||row.size_bytes>80*1024*1024||row.object_key!==['sources',c.releaseId,c.apkSha256,row.source_sha256+'.zip'].join('/'))return false;
  const o=await env.WORKSHOP_BUCKET.head(row.object_key),checksum=o?.checksums?.sha256;
  return !!checksum&&o.size===row.size_bytes&&Array.from(new Uint8Array(checksum),x=>x.toString(16).padStart(2,'0')).join('')===row.source_sha256;
 }
-export const isV4HostVersion=v=>v===618||v===619;
+// Host 618/619 keep their existing exact release-scoped sets. From 620 on,
+// every genuine signed/published beta release of this compatible host protocol
+// can use the one approved immutable resource set, but only after its *own*
+// exact APK corresponding source is persisted. This descriptor is changed only
+// for an independently reviewed resource release, not for every app build.
+export const SHARED_V4_RESOURCES=Object.freeze({minHost:620,releaseId:"rel-private_beta-2.0.60-619",apkSha256:"65c9feb7ceb59db715472b98da1986ef2cb20d871cf68d71e00381024e81ba84",sequenceOffset:1});
+export const isV4HostVersion=v=>Number.isSafeInteger(v)&&v>=618;
 const V4_RELEASES=Object.freeze({618:"rel-private_beta-2.0.59-618",619:"rel-private_beta-2.0.60-619"});
+export function v4ResourceScope(c){
+ if(!validScope(c)||!isV4HostVersion(c.versionCode))return null;
+ if(c.versionCode<SHARED_V4_RESOURCES.minHost)return c.releaseId===V4_RELEASES[c.versionCode]?c:null;
+ // Requests carry grants from authorize(), which validates the genuine update
+ // signature, release-bound official ticket HEAD, cert and expiry. Do not infer
+ // proof from a host code. This shape check is only an additional scope guard.
+ if(!/^rel-private_beta-\d+(?:\.\d+){1,3}-\d+$/.test(c.releaseId)||!c.releaseId.endsWith('-'+c.versionCode))return null;
+ return SHARED_V4_RESOURCES;
+}
 export async function activeV4Release(env,c){
- if(!validScope(c)||!isV4HostVersion(c.versionCode)||c.releaseId!==V4_RELEASES[c.versionCode])return false;
- const state=await stateFor(env,c.releaseId,c.apkSha256);
- return !!state&&(state.status==='live'||state.status==='retired')&&await hasExactSource(env,c);
+ const resource=v4ResourceScope(c);if(!resource||!await hasExactSource(env,c))return false;
+ const state=await stateFor(env,resource.releaseId,resource.apkSha256);
+ return !!state&&(state.status==='live'||state.status==='retired')&&(resource===c||await hasExactSource(env,resource));
 }
 async function admin(req,env,path,deps){
  if(!await equal(req.headers.get('Authorization')?.replace(/^Bearer /,'')||'',env.WORKSHOP_ADMIN_SECRET))return fail('forbidden',403);
@@ -163,8 +178,8 @@ async function admin(req,env,path,deps){
   for(const row of rows)await verifyRow(env,row,c,deps,true);
   const guard=rows.map(()=> 'EXISTS(SELECT 1 FROM workshop_v4_packages WHERE release_id=? AND apk_sha256=? AND id=? AND version_code=1 AND sha256=? AND preview_sha=?)').join(' AND ');
   const args=rows.flatMap(row=>[r,a,row.id,row.sha256,row.preview_sha]),now=Date.now();
-  // Both approved builds share the on-device private-v4 ledger; 619 must not
-  // collide with 618's signed sequence when the upstream catalogue has not rotated.
+  // Historical sets retain their original sequence; future hosts share the
+  // same independently approved immutable 619 resource set, no per-APK sets.
   const initialSequence=r===V4_RELEASES[619]?2:1;
   const result=await env.WORKSHOP_DB.prepare('INSERT OR IGNORE INTO workshop_v4_sets(release_id,apk_sha256,sequence,issued_at,status) SELECT ?,?,?,?,\'live\' WHERE '+guard).bind(r,a,initialSequence,now,...args).run();
   if(result.meta?.changes!==1)return fail('bundle_conflict',409);
@@ -182,7 +197,7 @@ export async function routeWorkshopV4(req,env,path,deps){
  try{
   if(path.startsWith(A+'/'))return await admin(req,env,path,deps);
   const c=await deps.grant(req,env);if(!await activeV4Release(env,c))return fail('beta_access_required',403);
-  const {releaseId:r,apkSha256:a}=c;
+  const resource=v4ResourceScope(c),{releaseId:r,apkSha256:a}=resource;
   if(path===P+'/catalog'&&req.method==='GET'){
    const now=Date.now();
    const stable=await verifiedStableV3(deps.fetcher||fetch,deps.stableKey||STABLE_KEY,now);
@@ -191,10 +206,10 @@ export async function routeWorkshopV4(req,env,path,deps){
     const rows=await rowsFor(env,r,a),retired=state.status==='retired',entries=[...stable.entries],revoked=[...stable.revoked];
     if(rows.length!==6)return fail('bundle_integrity',503);
     if(retired)for(const row of rows)revoked.push({id:row.id,versionCode:row.version_code});
-    else for(const row of rows)entries.push(await verifyRow(env,row,c,deps));
+    else for(const row of rows)entries.push(await verifyRow(env,row,resource,deps));
     if((await stateFor(env,r,a))?.sequence!==state.sequence||!await activeV4Release(env,c))continue;
     // Preserve stable revision ordering and do not extend its signed validity.
-    const sequence=1_000_000_000+stable.sequence+state.sequence,issuedAt=Math.max(stable.issuedAt,state.issued_at),expiresAt=Math.min(stable.expiresAt,issuedAt+86400000);
+    const sequence=1_000_000_000+stable.sequence+state.sequence+(resource===SHARED_V4_RESOURCES?resource.sequenceOffset:0),issuedAt=Math.max(stable.issuedAt,state.issued_at),expiresAt=Math.min(stable.expiresAt,issuedAt+86400000);
     if(!Number.isSafeInteger(sequence)||issuedAt>=expiresAt||entries.length>64||revoked.length>512)return fail('catalogue_integrity',503);
     const payload={schemaVersion:1,channel:'private_beta',sequence,issuedAt,expiresAt,entries,revoked};
     if(E.encode(JSON.stringify(payload)).length>512*1024)return fail('catalogue_size',503);
@@ -212,7 +227,7 @@ export async function routeWorkshopV4(req,env,path,deps){
    if(req.headers.get('Content-Type')?.split(';')[0]!=='application/json')return fail('json_required',415);
    const raw=await deps.bounded(req,4096);
    const accessError=await authorizeV4Read(req,raw,c,id,1,deps);if(accessError)return fail(accessError,accessError==='auth_service_unavailable'?503:403);
-   await verifyRow(env,row,c,deps,false);
+   await verifyRow(env,row,resource,deps,false);
    const object=await env.WORKSHOP_BUCKET.get(row.object_key);
    if(!object||object.size!==row.size_bytes||deps.checksum(object)!==row.sha256)return fail('package_integrity',503);
    if(c.exp<=Date.now()||!await activeV4Release(env,c)||(await stateFor(env,r,a))?.status!=='live')return fail('not_available',404);

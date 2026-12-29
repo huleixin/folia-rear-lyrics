@@ -57,10 +57,11 @@ export const getCachedSongAudioBlob = async (song: SongResult, quality?: AudioQu
     return null;
 };
 
-export const hasCachedSongAudio = async (song: SongResult): Promise<boolean> => {
-    const cacheKey = getSongResourceCacheKey('audio', song);
+export const hasCachedSongAudio = async (song: SongResult, quality?: import('../../types/onlineMusic').AudioQualityPreference): Promise<boolean> => {
+    const cacheKey = getSongResourceCacheKey('audio', song, quality);
     if (await hasCachedAudio(cacheKey)) return true;
 
+    if(quality) return false;
     for (const legacyKey of getLegacySongResourceCacheKeys('audio', song)) {
         if (await hasCachedAudio(legacyKey)) return true;
     }

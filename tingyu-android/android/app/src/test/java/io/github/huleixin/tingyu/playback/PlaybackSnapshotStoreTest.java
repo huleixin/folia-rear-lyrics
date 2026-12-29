@@ -125,4 +125,81 @@ public class PlaybackSnapshotStoreTest {
         Files.writeString(new File(dir,"queue.tmp").toPath(),snapshot(20,9,true).toString());
         JSONObject recovered=new PlaybackSnapshotStore(dir).read().getJSONObject("snapshot");assertEquals("online:qq:0",recovered.getString("currentKey"));assertEquals(0,recovered.getLong("positionMs"));
     }
+    private String beginPaged(PlaybackSnapshotStore store,JSONObject value,long revision)throws Exception{
+        JSONObject header=new JSONObject(value.toString());int count=header.getJSONArray("queue").length();
+        header.remove("queue");header.remove("order");
+        return store.beginWrite(header,revision,count);
+    }
+    private void appendPaged(PlaybackSnapshotStore store,String token,JSONObject value,int offset,int count)throws Exception{
+        JSONArray rows=new JSONArray(),order=new JSONArray();
+        for(int i=offset;i<offset+count;i++){rows.put(value.getJSONArray("queue").get(i));order.put(value.getJSONArray("order").get(i));}
+        store.appendWrite(token,offset,rows,order);
+    }
+    @Test public void largeQueuePagesPreserveAllRowsShuffleAndNativeCursorAcrossColdRestart()throws Exception{
+        for(int count:new int[]{509,1000,5000}){
+            File dir=temp.newFolder();PlaybackSnapshotStore store=new PlaybackSnapshotStore(dir);
+            JSONObject value=snapshot(count,count-25,true).put("loopMode","off");
+            String token=beginPaged(store,value,0);
+            for(int i=0;i<count;i+=128)appendPaged(store,token,value,i,Math.min(128,count-i));
+            // Partial uploads are never visible or written as a queue.
+            assertEquals("empty",store.read().getString("status"));
+            assertFalse(new File(dir,"queue.json").exists());
+            assertEquals(1,store.commitWrite(token,"online:qq:"+(count-25),null));
+            byte[] committed=Files.readAllBytes(new File(dir,"queue.json").toPath());
+            assertTrue(store.checkpoint("online:qq:"+(count-24),98765,false,"shuffle",false));
+            assertArrayEquals(committed,Files.readAllBytes(new File(dir,"queue.json").toPath()));
+
+            PlaybackSnapshotStore restarted=new PlaybackSnapshotStore(dir);
+            JSONObject header=restarted.readHeader();
+            assertEquals(count,header.getJSONObject("paged").getInt("total"));
+            assertEquals(0,header.getJSONObject("snapshot").getJSONArray("queue").length());
+            assertEquals("online:qq:"+(count-24),header.getJSONObject("snapshot").getString("currentKey"));
+            assertEquals(98765,header.getJSONObject("snapshot").getLong("positionMs"));
+            assertEquals("off",header.getJSONObject("snapshot").getString("loopMode"));
+            JSONArray rows=new JSONArray(),order=new JSONArray();
+            for(int offset=0;offset<count;){
+                JSONObject page=restarted.readPage(header.getJSONObject("paged").getLong("epoch"),offset);
+                assertEquals(offset,page.getInt("offset"));JSONArray r=page.getJSONArray("rows"),o=page.getJSONArray("order");
+                assertEquals(r.length(),o.length());assertTrue(r.length()>0&&r.length()<=128);
+                assertTrue(page.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=256*1024+256);
+                for(int i=0;i<r.length();i++){rows.put(r.get(i));order.put(o.get(i));}offset+=r.length();
+            }
+            assertEquals(value.getJSONArray("queue").toString(),rows.toString());
+            assertEquals(value.getJSONArray("order").toString(),order.toString());
+        }
+    }
+    @Test public void legacyVersionOneSnapshotRetainsLargeQueueThroughNewPagedReadAndSave()throws Exception{
+        File dir=temp.newFolder();PlaybackSnapshotStore store=new PlaybackSnapshotStore(dir);
+        JSONObject old=snapshot(509,420,false);store.save(old,0,"");
+        PlaybackSnapshotStore upgraded=new PlaybackSnapshotStore(dir);
+        JSONObject header=upgraded.readHeader();assertEquals(509,header.getJSONObject("paged").getInt("total"));
+        assertEquals("online:qq:420",header.getJSONObject("snapshot").getString("currentKey"));
+        String token=beginPaged(upgraded,old,1);
+        for(int i=0;i<509;i+=128)appendPaged(upgraded,token,old,i,Math.min(128,509-i));
+        upgraded.commitWrite(token,"online:qq:420",null);
+        assertEquals(509,new PlaybackSnapshotStore(dir).read().getJSONObject("snapshot").getJSONArray("queue").length());
+    }
+    @Test public void partialOrStalePagedCommitNeverReplacesValidQueueAndExplicitRemovalWins()throws Exception{
+        File dir=temp.newFolder();PlaybackSnapshotStore store=new PlaybackSnapshotStore(dir);JSONObject original=snapshot(509,20,true);
+        store.save(original,0,"");
+        String stale=beginPaged(store,original,1);appendPaged(store,stale,original,0,128);
+        try{store.commitWrite(stale,"online:qq:20",null);fail("incomplete commit");}catch(java.io.IOException expected){assertEquals("incomplete-transfer",expected.getMessage());}
+        assertEquals(509,new PlaybackSnapshotStore(dir).read().getJSONObject("snapshot").getJSONArray("queue").length());
+        JSONObject deleted=snapshot(508,20,true);store.save(deleted,1,"online:qq:20");
+        try{store.commitWrite(stale,"online:qq:20",null);fail("stale commit");}catch(java.io.IOException expected){}
+        assertEquals(508,new PlaybackSnapshotStore(dir).read().getJSONObject("snapshot").getJSONArray("queue").length());
+        String clear=beginPaged(store,snapshot(0,0,false),2);
+        assertEquals(3,store.commitWrite(clear,"online:qq:20",null));
+        assertEquals("cleared",new PlaybackSnapshotStore(dir).read().getString("status"));
+    }
+    @Test public void pageEpochRejectsOldOrderAfterNativeShuffleChangeOrQueueDeletion()throws Exception{
+        PlaybackSnapshotStore store=new PlaybackSnapshotStore(temp.newFolder());JSONObject value=snapshot(509,20,true);
+        store.save(value,0,"");long epoch=store.readHeader().getJSONObject("paged").getLong("epoch");
+        assertEquals(128,store.readPage(epoch,0).getJSONArray("rows").length());
+        store.nativeOrder(new JSONArray().put("online:qq:20").put("online:qq:19"),"shuffle",true,"online:qq:20");
+        try{store.readPage(epoch,128);fail("stale order");}catch(java.io.IOException expected){assertEquals("queue-page-stale",expected.getMessage());}
+        long fresh=store.readHeader().getJSONObject("paged").getLong("epoch");
+        store.save(snapshot(508,20,true),1,"online:qq:20");
+        try{store.readPage(fresh,128);fail("stale page");}catch(java.io.IOException expected){assertEquals("queue-page-stale",expected.getMessage());}
+    }
 }

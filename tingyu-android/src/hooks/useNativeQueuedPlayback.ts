@@ -1,7 +1,7 @@
 import { useDiscoveryRoaming } from '../services/discovery/roaming';
 import { useEffect, useRef, type RefObject } from 'react';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
-import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
+import { useAudioSettingsStore,watchQualityNetwork } from '../stores/useAudioSettingsStore';
 import { useAutomixSettingsStore } from '../stores/useAutomixSettingsStore';
 import { useLxSourceStore } from '../stores/useLxSourceStore';
 import { useSourceRelaySettings } from '../stores/useSourceRelaySettings';
@@ -51,6 +51,9 @@ export function useNativeQueuedPlayback(
     const context = usePlaybackStore(s => s.activePlaybackContext);
     const fm = usePlaybackStore(s => s.isFmMode);
     const quality = useAudioSettingsStore(s => s.audioQuality);
+    const qualityProfiles=useAudioSettingsStore(s=>s.qualityProfiles);
+    const qualityNetwork=useAudioSettingsStore(s=>s.qualityNetwork);
+    useEffect(()=>watchQualityNetwork(),[]);
     const roaming = useDiscoveryRoaming(s => s.active);
     const persistedLoop = useAudioSettingsStore(s => s.loopMode);
     const persistedShuffle = useAudioSettingsStore(s => s.shuffleEnabled);
@@ -194,5 +197,5 @@ export function useNativeQueuedPlayback(
             if (valid()) console.warn('[NativeQueue] Preload failed; native supervisor will retry', error);
         });
         return () => { abort.abort(); if (retryTimer !== null) clearTimeout(retryTimer); };
-    }, [enabled, audio, song, queue, source, context, quality, loop, shuffle, lx, localSongs, gainMode, mixing, transitionMode, crossfadeMaxSec, lyrics, duration, queueSourceSignature]);
+    }, [enabled, audio, song, queue, source, context, quality, qualityProfiles, qualityNetwork, loop, shuffle, lx, localSongs, gainMode, mixing, transitionMode, crossfadeMaxSec, lyrics, duration, queueSourceSignature]);
 }

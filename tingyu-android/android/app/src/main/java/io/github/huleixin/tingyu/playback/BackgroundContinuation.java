@@ -146,6 +146,9 @@ public final class BackgroundContinuation {
         default boolean adopt(NativePlaylist.Track track, String uri, long requestId, long generation, SourceResolution source) {
             return adopt(track, uri, requestId, generation);
         }
+        default boolean adopt(NativePlaylist.Track track,String uri,long requestId,long generation,SourceResolution source,String requestedQuality){
+            return adopt(track,uri,requestId,generation,source);
+        }
         /** 让监督器在 delayMs 之后重新排程（失败后退避再试，而不是每 1.5 秒一次）。 */
         void rearmSupervision(long delayMs);
         /** 主线程执行。 */
@@ -259,7 +262,7 @@ public final class BackgroundContinuation {
                 if (ResolverRegistry.get().canResolveNatively(step.track)) {
                     SourceResolver candidateResolver = ResolverRegistry.get().forTrack(step.track);
                     String candidateResolverId = candidateResolver == null ? "none" : candidateResolver.id();
-                    String candidateQuality = QualityPreference.get();
+                    String candidateQuality = QualityPreference.get(step.track);
                     long candidateCredentials = credentialsFor(step.track);
                     String candidateBudgetKey = budgetKey(step.track, candidateResolverId, candidateQuality, candidateCredentials);
                     if (blocked(candidateBudgetKey)) {
@@ -329,7 +332,7 @@ public final class BackgroundContinuation {
         }
         SourceResolver chosen = ResolverRegistry.get().forTrack(step.track);
         final String resolverId = chosen == null ? "none" : chosen.id();
-        final String quality = QualityPreference.get();
+        final String quality = QualityPreference.get(step.track);
         final long credentials = credentialsFor(step.track);
         final String budgetKey = budgetKey(step.track, resolverId, quality, credentials);
         // 这首歌已经排在当前曲之后了（多半就是上一轮 adopt 进来的）：再取一次地址只会重复
@@ -521,7 +524,7 @@ public final class BackgroundContinuation {
                     .put("requestId", requestId).put("song", PlaybackDiagnostics.anonKey(track.songKey)));
                 return;
             }
-            if (!isPlannedSuccessor(anchor, track) || !quality.equals(QualityPreference.get())
+            if (!isPlannedSuccessor(anchor, track) || !quality.equals(QualityPreference.get(track))
                     || credentials != credentialsFor(track)) {
                 PlaybackDiagnostics.note("continuation-stale-delivery", new com.getcapacitor.JSObject()
                     .put("requestId", requestId).put("song", PlaybackDiagnostics.anonKey(track.songKey))
@@ -535,7 +538,7 @@ public final class BackgroundContinuation {
             }
             String rejection = "rejected";
             try {
-                if (host.adopt(track, uri, requestId, generation, resolution)) {
+                if (host.adopt(track, uri, requestId, generation, resolution,quality)) {
                     clearBudget(budgetKey);
                     lastSkippedCount = 0;
                     lastSkipReason = "";
@@ -598,7 +601,7 @@ public final class BackgroundContinuation {
             if (ResolverRegistry.get().canResolveNatively(step.track)) {
                 SourceResolver resolver = ResolverRegistry.get().forTrack(step.track);
                 String resolverId = resolver == null ? "none" : resolver.id();
-                String key = budgetKey(step.track, resolverId, QualityPreference.get(), credentialsFor(step.track));
+                String key = budgetKey(step.track, resolverId, QualityPreference.get(step.track), credentialsFor(step.track));
                 if (blocked(key)) {
                     if (++skipped >= PlaybackSkipPolicy.MAX_CONSECUTIVE_SKIPS) return null;
                     cursor = step.track.songKey;
@@ -675,7 +678,7 @@ public final class BackgroundContinuation {
         if (track == null) return false;
         try {
             AudioCacheStore cache = AudioCacheStore.peek();
-            return cache != null && cache.hasFiles(AudioCacheStore.key(track, QualityPreference.get()));
+            return cache != null && cache.hasFiles(AudioCacheStore.key(track, QualityPreference.get(track)));
         } catch (Throwable ignored) {
             return false;
         }

@@ -14,9 +14,9 @@ import { getPlaybackSongKey as key } from '@/utils/appPlaybackGuards';
 import { PlayerState, type SongResult } from '@/types';
 
 // test/unit/hooks/playbackSessionRecovery.test.ts
-const mocks=vi.hoisted(()=>({read:vi.fn(),save:vi.fn(),checkpoint:vi.fn(),remember:vi.fn(),resolve:vi.fn(),adopt:vi.fn(),legacy:vi.fn(),shared:vi.fn()}));
+const mocks=vi.hoisted(()=>({read:vi.fn(),readPage:vi.fn(),save:vi.fn(),savePage:vi.fn(),checkpoint:vi.fn(),remember:vi.fn(),resolve:vi.fn(),adopt:vi.fn(),legacy:vi.fn(),shared:vi.fn()}));
 vi.mock('@/platform/runtime',()=>({isCapacitorAndroid:()=>true}));
-vi.mock('@/platform/tingyuPlayback',()=>({getTingyuPlayback:()=>({readPlaybackRecovery:mocks.read,savePlaybackRecovery:mocks.save,checkpointPlaybackRecovery:mocks.checkpoint})}));
+vi.mock('@/platform/tingyuPlayback',()=>({getTingyuPlayback:()=>({readPlaybackRecovery:mocks.read,readPlaybackRecoveryPage:mocks.readPage,savePlaybackRecovery:mocks.save,savePlaybackRecoveryPage:mocks.savePage,checkpointPlaybackRecovery:mocks.checkpoint})}));
 vi.mock('@/components/app/playback/restorePlaybackSource',()=>({rememberPlaybackSourceForSong:mocks.remember,restorePlaybackSourceForSong:mocks.resolve}));
 vi.mock('@/services/nativeAudioElement',()=>({markNativeQueueAdoption:mocks.adopt}));
 vi.mock('@/services/db',()=>({getFromCache:mocks.legacy,getLocalSongs:async()=>[]}));
@@ -64,6 +64,24 @@ it('Activity reconstruction adopts a live native session instead of resolving or
         expect(mocks.resolve).not.toHaveBeenCalled();expect(mocks.remember).not.toHaveBeenCalled();expect(useAudioSettingsStore.getState().loopMode).toBe('one');
     }finally{await act(async()=>r.unmount());}
 });
+it('Activity reconstruction with a paged 509-track queue retains every entry and the advanced native track',async()=>{
+    const list=Array.from({length:509},(_,i)=>song(i+1)), order=[...list].reverse().map(key);
+    const snapshot=createQueueSnapshot(list[200],list,'shuffle',order,1000);
+    mocks.read.mockResolvedValue({status:'restored',revision:12,paged:{total:509,epoch:8},snapshot:{...snapshot,queue:[],order:[]}});
+    mocks.readPage.mockImplementation(async({epoch,offset})=>({epoch,total:509,offset,
+        rows:snapshot.queue.slice(offset,offset+128),order:snapshot.order.slice(offset,offset+128),
+        live:{songKey:key(list[507]),uri:'https://live.test/synthetic',position:19,duration:300,paused:false},liveMode:'shuffle',liveLoopAll:true}));
+    const p=params(),r=root();const Probe=()=>{useSessionRestoreController(p);return null;};
+    try{
+        await act(async()=>r.render(h(Probe)));
+        const state=usePlaybackStore.getState();
+        expect(state.playQueue.map(key)).toEqual(list.map(key));
+        expect(key(state.currentSong!)).toBe(key(list[507]));expect(currentTime.get()).toBe(19);
+        expect(shufflePlayback.recoveryOrder()).toEqual(order);
+        expect(mocks.adopt).toHaveBeenCalledWith(key(list[507]));
+        expect(mocks.resolve).not.toHaveBeenCalled();expect(mocks.remember).not.toHaveBeenCalled();
+    }finally{await act(async()=>r.unmount());}
+});
 it('a stopped or clear snapshot does not fall back to old JS cache or resolve an audio URL',async()=>{
     const p=params(),r=root();mocks.read.mockResolvedValue({status:'stopped',revision:5});const Probe=()=>{useSessionRestoreController(p);return null;};
     try{await act(async()=>r.render(h(Probe)));expect(usePlaybackStore.getState().currentSong).toBeNull();expect(mocks.legacy).not.toHaveBeenCalled();expect(mocks.resolve).not.toHaveBeenCalled();}
@@ -85,6 +103,23 @@ it('writes small 4second checkpoints without serializing the entire unchanged qu
         await act(async()=>useAudioSettingsStore.setState({shuffleEnabled:true,loopMode:'all'}));const before=mocks.save.mock.calls.length;
         await act(async()=>useAudioSettingsStore.setState({loopMode:'off'}));expect(mocks.save).toHaveBeenCalledTimes(before+1);
         await act(async()=>usePlaybackStore.setState({playQueue:[]}));expect(mocks.save.mock.calls.at(-1)![0].snapshot.cleared).toBe(true);audio.current.remove();
+    }finally{await act(async()=>r.unmount());}
+});
+it('advancing naturally within an unchanged 509-song queue checkpoints the cursor without retransferring pages',async()=>{
+    const list=Array.from({length:509},(_,i)=>song(i+1));
+    mocks.savePage.mockImplementation(async data=>data.action==='begin'?{token:'large',revision:0}:{revision:1});
+    const r=root(),audio={current:document.createElement('audio')};finishRecovery({status:'empty',revision:0});
+    const Probe=()=>{usePlaybackSessionPersistence(audio);return null;};
+    try{
+        await act(async()=>r.render(h(Probe)));
+        await act(async()=>usePlaybackStore.setState({currentSong:list[0],playQueue:list}));
+        expect(mocks.savePage.mock.calls.filter(call=>call[0].action==='append')).toHaveLength(4);
+        const before=mocks.savePage.mock.calls.length;
+        currentTime.set(0);
+        await act(async()=>usePlaybackStore.setState({currentSong:list[1]}));
+        expect(mocks.savePage).toHaveBeenCalledTimes(before);expect(mocks.save).not.toHaveBeenCalled();
+        expect(mocks.checkpoint).toHaveBeenCalledWith({songKey:key(list[1]),positionMs:0,mode:'off'});
+        expect(usePlaybackStore.getState().playQueue).toBe(list);
     }finally{await act(async()=>r.unmount());}
 });
 

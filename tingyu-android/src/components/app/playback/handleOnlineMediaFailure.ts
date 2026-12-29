@@ -12,7 +12,7 @@ import { getOnlineProviderIdForSong, getPlaybackSongKey } from '../../../utils/a
 import { noteOnlinePlaybackOutcome } from '../../../utils/onlinePlaybackDiagnostics';
 import { confirmedPlaybackSource, playbackSourceLabel, selectPlaybackResolution } from '../../../services/playingAudioFormat';
 import { doesManualPinMatchSong } from '../../../services/manualSourceOverride';
-import { useAudioSettingsStore } from '../../../stores/useAudioSettingsStore';
+import { preferredQualityForSong } from '../../../stores/useAudioSettingsStore';
 import { useAudioToolsStore } from '../../../stores/useAudioToolsStore';
 import { useLxSourceStore } from '../../../stores/useLxSourceStore';
 import { usePlaybackStore } from '../../../stores/usePlaybackStore';
@@ -74,7 +74,7 @@ export const handleOnlineMediaFailure = async ({
     };
 
     const resolution = selectPlaybackResolution(song, failedSrc);
-    const preferredQuality = useAudioSettingsStore.getState().audioQuality;
+    const preferredQuality = resolution?.requestedQuality??preferredQualityForSong(song);
     const isSpatialFailure = (
         mediaCode === 3 // MediaError.MEDIA_ERR_DECODE
         || (audioElement.error as { nativeCode?: number } | null)?.nativeCode === 4001

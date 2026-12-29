@@ -58,7 +58,7 @@ import { adoptNativeTrackDisplay, setAudioSrc, setCachedCoverUrl, setCurrentLine
 import { useTranslation } from 'react-i18next';
 import { currentTime } from '../stores/motionSignals';
 import { setIsPanelOpen, setPanelTab } from '../stores/useAppViewStore';
-import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
+import { useAudioSettingsStore, preferredQualityForSong, refreshQualityNetwork } from '../stores/useAudioSettingsStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import { useSearchNavigationStore } from '../stores/useSearchNavigationStore';
 import { showLatticeFmNotice, usePlaybackEntryViewStore } from '../stores/usePlaybackEntryViewStore';
@@ -253,6 +253,8 @@ export function usePlaybackQueueController({
     // i18n, and App.tsx was naming 15 of them purely to hand them straight back.
     const { t } = useTranslation();
     const audioQuality = useAudioSettingsStore(state => state.audioQuality);
+    const qualityProfiles=useAudioSettingsStore(s=>s.qualityProfiles);
+    const qualityNetwork=useAudioSettingsStore(s=>s.qualityNetwork);
     const queueAddBehavior = useAudioSettingsStore(state => state.queueAddBehavior);
     const loopMode = useAudioSettingsStore(state => state.loopMode);
     const shuffleEnabled = useAudioSettingsStore(state => state.shuffleEnabled);
@@ -270,7 +272,7 @@ export function usePlaybackQueueController({
         previousShuffle.current = shuffleEnabled;
         if (currentSong && !isFmMode && !isNowPlayingStageActive)
             invalidateAndRefetch(currentSong, playQueue, audioQuality, userId);
-    }, [shuffleEnabled, currentSong, isFmMode, isNowPlayingStageActive, playQueue, audioQuality, userId]);
+    }, [shuffleEnabled, currentSong, isFmMode, isNowPlayingStageActive, playQueue, audioQuality, qualityProfiles, qualityNetwork, userId]);
 
     useEffect(() => {
         if (!isFmMode || !currentSong || playQueue.length === 0) {
@@ -588,6 +590,9 @@ export function usePlaybackQueueController({
             return;
         }
         const song = allowedSong;
+        if(!options.nativeHandoff) await refreshQualityNetwork();
+        if(!isLatestPlaybackRequest())return;
+        const audioQuality=preferredQualityForSong(song,useAudioSettingsStore.getState().audioQuality);
         // A pause still fading out belongs to the song being replaced. Run it now instead of
         // dropping it: the old song is still sounding and the new one can take seconds to load, so
         // dropping it would leave the old song at full volume under a PAUSED player. The fade node
@@ -1168,7 +1173,7 @@ export function usePlaybackQueueController({
             try {
                 noteLyricsDiagnostic('queue:load:start', song);
                 const isCurrentLyrics = () => currentSongRef.current === songKey && playbackGenerationRef.current === landedGeneration;
-                await loadOnlineSongLyrics(lyricSong, lyricSong===song?prefetched:getPrefetchedData(lyricSong,audioQuality), userId, {
+                await loadOnlineSongLyrics(lyricSong, lyricSong===song?prefetched:getPrefetchedData(lyricSong), userId, {
                     isCurrent: isCurrentLyrics,
                     onLyrics: resolvedLyrics => { if (isCurrentLyrics()) setLyrics(resolvedLyrics); },
                     onPureMusicChange: isPureMusic => {

@@ -5,7 +5,7 @@ import type { SongResult } from '../types';
 import type { AudioQualityPreference } from '../types/onlineMusic';
 import { isCapacitorAndroid } from '../platform/runtime';
 import { getTingyuPlayback } from '../platform/tingyuPlayback';
-import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
+import { preferredQualityForProvider,preferredQualityForSong,refreshQualityNetwork } from '../stores/useAudioSettingsStore';
 import { setStatusMessage } from '../stores/useStatusMessageStore';
 import { omni } from './onlineMusic/omni';
 import { toNativeResourcePayload } from './nativePlaylistSync';
@@ -51,7 +51,8 @@ export async function cacheAudioPlaylist(collection:LibraryCollectionDescriptor,
     try{
         const status=await audioCacheRequest();
         if(automatic&&!status.autoPlaylist)return;
-        const quality=useAudioSettingsStore.getState().audioQuality;
+        await refreshQualityNetwork();
+        const quality=preferredQualityForProvider(collection.providerId);
         await syncLxScriptToNative();
         const route=getAudioCacheRoute();
         const id=collection.providerId+':'+collection.id+':'+quality+':'+route;
@@ -76,7 +77,8 @@ export async function cacheAudioTrack(song: SongResult): Promise<void> {
         return;
     }
     try {
-        const quality = useAudioSettingsStore.getState().audioQuality;
+        await refreshQualityNetwork();
+        const quality=preferredQualityForSong(song);
         await syncLxScriptToNative();
         const route = getAudioCacheRoute();
         await audioCacheRequest({

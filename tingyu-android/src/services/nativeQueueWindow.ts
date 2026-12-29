@@ -1,4 +1,5 @@
 import { nativeTransition, nativeReplayGain } from './nativeAudioProcessing';
+import { preferredQualityForSong } from '../stores/useAudioSettingsStore';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { getPlaybackSongKey, isLocalPlaybackSong, isNavidromePlaybackSong } from '../utils/appPlaybackGuards';
 import { getPrefetchedData, resolvePrefetchAudioUrl, updatePrefetchedAudioUrl } from './prefetchService';
@@ -125,26 +126,28 @@ export const resolveNativeQueueWindow = async (
     for (const next of candidates) {
         if (!valid()) return undecided();
         let uri: string | null = null;
+        const requestedQuality=preferredQualityForSong(next,quality);
         if (isLocalPlaybackSong(next)) {
             const record = localSongs.find(candidate => candidate.id === next.localRef.songId);
             uri = record?.nativeAudioRef
                 ? await nativeAudioUrlForRef(record.nativeAudioRef)
                 : record?.nativeAudioUrl ?? null;
         } else if (!isNavidromePlaybackSong(next)) {
-            const existing = getPrefetchedData(next, quality);
+            const existing = getPrefetchedData(next, requestedQuality);
             const resolved = existing?.audioUrl && existing.audioUrl !== 'CACHED_IN_DB'
                 ? { audioUrl: existing.audioUrl, replayGain: existing.replayGain }
-                : await raceTimeout(resolvePrefetchAudioUrl(next, quality, signal), RESOLVE_TIMEOUT_MS);
+                : await raceTimeout(resolvePrefetchAudioUrl(next, requestedQuality, signal), RESOLVE_TIMEOUT_MS);
             uri = resolved?.audioUrl ?? null;
-            if (uri && uri !== 'CACHED_IN_DB') updatePrefetchedAudioUrl(next, uri, quality, resolved?.replayGain);
+            if (uri && uri !== 'CACHED_IN_DB') updatePrefetchedAudioUrl(next, uri, requestedQuality, resolved?.replayGain);
         }
-        if (!valid()) return undecided();
+        if (!valid()||requestedQuality!==preferredQualityForSong(next,quality)) return undecided();
         if (!uri || !/^(https?:|content:|file:)/.test(uri)) {
             if (++skips >= MAX_UNRESOLVED_SKIPS) break;
             continue;
         }
         const metadata = buildNativePlaybackPayload(next, true, 0, (next.durationMs ?? 0) / 1000);
         tracks.push({
+            qualityPreference:requestedQuality,
             songKey: getPlaybackSongKey(next),
             uri,
             title: metadata.title,

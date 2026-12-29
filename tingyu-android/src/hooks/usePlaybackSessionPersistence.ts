@@ -14,7 +14,7 @@ import { isCapacitorAndroid } from '../platform/runtime';
 export function usePlaybackSessionPersistence(audio:RefObject<HTMLAudioElement|null>){
     useEffect(()=>{
         if(!isCapacitorAndroid())return;
-        let priorQueue:unknown,priorSong='',priorMode='',dirty=true;
+        let priorQueue:unknown,priorSong='',priorMode='',priorOrder='',dirty=true;
         const mode=()=>{const s=useAudioSettingsStore.getState();return s.shuffleEnabled?'shuffle' as const:s.loopMode;};
         const save=()=>{
             const s=usePlaybackStore.getState();if(!recoveryReady()||s.activePlaybackContext!=='main'||isStagePlaybackSong(s.currentSong))return;
@@ -23,11 +23,22 @@ export function usePlaybackSessionPersistence(audio:RefObject<HTMLAudioElement|n
             if(!key&&!s.playQueue.length&&!priorSong)return;
             discardRecoveryPosition(key);
             const modeIdentity=mode()+'|'+useAudioSettingsStore.getState().loopMode;
-            if(dirty||priorQueue!==s.playQueue||priorSong!==key||priorMode!==modeIdentity){
-                priorQueue=s.playQueue;priorSong=key;priorMode=modeIdentity;dirty=false;
-                const order=useAudioSettingsStore.getState().shuffleEnabled?shufflePlayback.recoveryOrder():s.playQueue.map(getPlaybackSongKey);
-                void saveRecoverySnapshot(createQueueSnapshot(s.currentSong,s.playQueue,mode(),order,currentTime.get()*1000,resourceCollectionOrigin(key)??recoveryOrigin(key)??{context:s.activePlaybackContext},useAudioSettingsStore.getState().loopMode))
+            const cursorChanged=priorSong!==key;
+            const queueChanged=dirty||priorQueue!==s.playQueue||priorMode!==modeIdentity;
+            // A natural advance within the same logical queue only changes the
+            // small cursor. Rewrite the large queue only when its content, mode,
+            // origin or actual shuffle schedule changes.
+            const shuffled=useAudioSettingsStore.getState().shuffleEnabled;
+            const order=queueChanged||cursorChanged&&shuffled
+                ?(shuffled?shufflePlayback.recoveryOrder():s.playQueue.map(getPlaybackSongKey)):null;
+            const orderIdentity=order?JSON.stringify(order):priorOrder;
+            if(queueChanged||orderIdentity!==priorOrder||cursorChanged&&!s.playQueue.some(item=>getPlaybackSongKey(item)===key)){
+                priorQueue=s.playQueue;priorSong=key;priorMode=modeIdentity;priorOrder=orderIdentity;dirty=false;
+                void saveRecoverySnapshot(createQueueSnapshot(s.currentSong,s.playQueue,mode(),order??s.playQueue.map(getPlaybackSongKey),currentTime.get()*1000,resourceCollectionOrigin(key)??recoveryOrigin(key)??{context:s.activePlaybackContext},useAudioSettingsStore.getState().loopMode))
                     .catch(()=>{dirty=true;});
+            }else if(cursorChanged){
+                priorSong=key;
+                if(key)void checkpointRecovery(key,currentTime.get()*1000,mode()).catch(()=>{});
             }
         };
         const checkpoint=()=>{

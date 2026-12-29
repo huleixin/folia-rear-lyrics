@@ -1,5 +1,5 @@
 import type { SongResult } from '../../types';
-import { useAudioSettingsStore } from '../../stores/useAudioSettingsStore';
+import { preferredQualityForSong } from '../../stores/useAudioSettingsStore';
 import { useAudioToolsStore } from '../../stores/useAudioToolsStore';
 import { useLxSourceStore } from '../../stores/useLxSourceStore';
 import { useOnlineProviderAccountStore } from '../../stores/useOnlineProviderAccountStore';
@@ -76,7 +76,7 @@ export function buildSourceSwitchInventory(
     const playback = usePlaybackStore.getState();
     const song = override?.song !== undefined ? override.song : playback.currentSong;
     const audioSrc = override?.audioSrc !== undefined ? override.audioSrc : playback.audioSrc;
-    const preferredQuality = useAudioSettingsStore.getState().audioQuality;
+    const preferredQuality = preferredQualityForSong(song);
     const manualPin = useAudioToolsStore.getState().manualSource;
     const pinned = doesManualPinMatchSong(manualPin, song) ? manualPin : null;
     const accounts = useOnlineProviderAccountStore.getState().accounts;

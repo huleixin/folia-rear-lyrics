@@ -224,31 +224,37 @@ internal fun TyDialogFrame(
     onClose: () -> Unit,
     settingsLayout: Boolean = false,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
+    bottomAligned: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(enabled = true) { onClose() }
     val padWindow = LocalPadWindow.current
-    val maxDialogWidth = if (padWindow.tablet && settingsLayout) 520.dp else 400.dp
+    val sheet = bottomAligned && !padWindow.tablet
+    val maxDialogWidth = if (padWindow.tablet && settingsLayout) 520.dp else if(sheet) 640.dp else 400.dp
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .imePadding()
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = if(sheet) 0.dp else 16.dp, vertical = if(sheet) 0.dp else 16.dp),
+        contentAlignment = if(sheet) Alignment.BottomCenter else Alignment.Center,
     ) {
         val maxCardHeight = maxHeight.coerceAtMost(720.dp)
         val horizPad = if (settingsLayout) 24.dp else TyPanelDims.HorizontalPadding.dp
         Column(
             Modifier
                 .widthIn(max = maxDialogWidth)
-                .fillMaxWidth(if (padWindow.tablet && settingsLayout) 0.96f else 0.92f)
+                .fillMaxWidth(if(sheet) 1f else if (padWindow.tablet && settingsLayout) 0.96f else 0.92f)
                 .heightIn(max = maxCardHeight)
                 .liquidPanel("dialog")
-                .clip(RoundedCornerShape(TyPanelDims.DialogRadius.dp))
+                .clip(if(sheet) RoundedCornerShape(28.dp,28.dp,0.dp,0.dp) else RoundedCornerShape(TyPanelDims.DialogRadius.dp))
                 .background(theme.surface)
                 .testTag("ty-dialog-card"),
         ) {
+            if(sheet) {
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.align(Alignment.CenterHorizontally).size(36.dp,4.dp).clip(RoundedCornerShape(2.dp)).background(theme.muted.copy(alpha=0.42f)))
+            }
             if (title.isNotBlank()) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = horizPad).testTag("ty-dialog-header")) {
                     Spacer(Modifier.height(20.dp))

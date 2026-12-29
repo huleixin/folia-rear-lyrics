@@ -23,7 +23,7 @@ import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { useAudioSettingsStore } from '../../../stores/useAudioSettingsStore';
 import { resolveDisplaySoundEffectName } from '../../../audio/soundRecipe';
 import { QUALITY_LABELS } from '../../../stores/useAudioToolsStore';
-import { DEFAULT_SELECTABLE_QUALITY_PREFERENCES } from '../../../services/onlineMusic/qualityCapabilities';
+import { StreamingQualitySettings } from './StreamingQualitySettings';
 import { useSleepTimerStore } from '../../../stores/useSleepTimerStore';
 import { useAndroidLayoutSettingsStore } from '../../../stores/useAndroidLayoutSettingsStore';
 import { useOnlineProviderAccountStore } from '../../../stores/useOnlineProviderAccountStore';
@@ -72,7 +72,8 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
     const sleepWaiting = useSleepTimerStore(state => state.sleepTimerWaiting);
 
     const audioQuality = useAudioSettingsStore(state => state.audioQuality);
-    const setAudioQuality = useAudioSettingsStore(state => state.setAudioQuality);
+    const profiles = useAudioSettingsStore(state => state.qualityProfiles);
+    const profilePage=useSettingsModalStore(state=>state.settingsModalState.catalogScopes?.includes("streamingQualityProfiles"));
     const eqSettings = useAudioSettingsStore(state => state.audioEqualizerSettings);
     const setEqSettings = useAudioSettingsStore(state => state.handleSetAudioEqualizerSettings);
     const soundRecipeCollection = useAudioSettingsStore(state => state.soundRecipeCollection);
@@ -138,21 +139,6 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
             )
         : copy('设置定时关闭或播完当前歌曲后自动暂停', 'Schedule playback to pause automatically');
 
-    const qualityEnglishLabels: Record<string, string> = {
-        standard: 'Standard',
-        high: 'High',
-        lossless: 'Lossless',
-        flac24bit: '24-bit FLAC',
-        hires: 'Hi-Res',
-        master: 'Master',
-        atmos: 'Atmos',
-        atmos_plus: 'Atmos Plus',
-    };
-    const qualityOptions = DEFAULT_SELECTABLE_QUALITY_PREFERENCES.map(value => ({
-        value,
-        label: QUALITY_LABELS[value] || copy(qualityEnglishLabels[value] ?? value, qualityEnglishLabels[value] ?? value),
-    }));
-
     const durationValue = scanSettings.minDurationSec === null ? 'none' : String(scanSettings.minDurationSec);
     const durationOptions = [
         { value: 'none', label: t('localMusicScanSettings.unlimited', { defaultValue: copy('不限制', 'Unlimited') }) },
@@ -202,28 +188,25 @@ export const AndroidCategoryQuickAnchors: React.FC<AndroidCategoryQuickAnchorsPr
             </div>
 
             {/* 2. 音质偏好与当前歌曲（音质与音效分类） */}
+            {profilePage&&<StreamingQualitySettings isDaylight={isDaylight} settingsCardClass={settingsCardClass}/>}
             <div data-settings-anchor="audioQualityQuick" data-settings-layout="column">
                 <SettingsSectionHeading icon={AudioLines} label={copy('音质偏好与当前歌曲', 'Quality preference & current track')} />
                 <div className={`rounded-xl border overflow-hidden ${settingsCardClass}`} data-settings-style='{"radius":12,"border":true}' data-settings-layout="card">
-                    <div className={`p-4 space-y-3 border-b ${dividerClass}`} data-settings-style='{"gap":10,"divider":true,"padding":[16,14,16,14]}' data-settings-layout="column">
-                        <div className="space-y-1" data-settings-style='{"gap":4}' data-settings-layout="column">
-                            <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }} data-settings-style='{"font":14,"weight":500,"tone":"text"}' data-settings-layout="column">
-                                {copy('默认在线播放音质', 'Default streaming quality')}
-                            </div>
-                            <div className="text-xs opacity-55" style={{ color: 'var(--text-secondary)' }} data-settings-style='{"font":12,"tone":"muted"}' data-settings-layout="column">
-                                {copy('优先按所选音质请求在线音源，不支持时自动平滑降级', 'Request preferred quality first and fall back smoothly when unavailable')}
+                    <button type="button" className={`w-full p-4 text-left border-b ${dividerClass}`}
+                        data-settings-style='{"padding":[16,14,16,14],"divider":true}' data-settings-layout="row"
+                        onClick={()=>useSettingsModalStore.getState().pushSettingsDestination({
+                            initialTab:'options',initialSubview:'playback',catalogScopes:['streamingQualityProfiles'],
+                            catalogTitle:copy('默认在线播放音质','Default streaming quality'),
+                        })}>
+                        <div className="flex-1 min-w-0" data-settings-style='{"grow":true,"gap":4}' data-settings-layout="column">
+                            <div data-settings-style='{"font":14,"weight":500}' className="text-sm font-medium">{copy('默认在线播放音质','Default streaming quality')}</div>
+                            <div data-settings-style='{"font":12,"tone":"muted"}' className="text-xs opacity-60">
+                                {copy(`Wi-Fi：${QUALITY_LABELS[profiles.wifi.default]} · 移动数据：${QUALITY_LABELS[profiles.mobile.default]}`,
+                                    `Wi-Fi: ${QUALITY_LABELS[profiles.wifi.default]} · Mobile: ${QUALITY_LABELS[profiles.mobile.default]}`)}
                             </div>
                         </div>
-                        <CustomSelect
-                            value={audioQuality}
-                            onChange={val => setAudioQuality(val as typeof audioQuality)}
-                            options={qualityOptions}
-                            ariaLabel={copy('默认在线播放音质', 'Default streaming quality')}
-                            isDaylight={isDaylight}
-                            theme={theme}
-                            nativeSelect
-                        />
-                    </div>
+                        <ChevronRight size={18} className="shrink-0 opacity-55"/>
+                    </button>
                     <button
                         type="button"
                         onClick={() => openAudioTool('quality')}

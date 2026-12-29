@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { getTingyuPlayback } from '../platform/tingyuPlayback';
 import { attachNativeAudioElement } from '../services/nativeAudioElement';
 import type { NativeAudioPort } from '../types/nativeAudio';
-import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
+import { useAudioSettingsStore, preferredQualityForSong } from '../stores/useAudioSettingsStore';
 import { useAutomixSettingsStore } from '../stores/useAutomixSettingsStore';
 import { usePlaybackStore, setPlayerState } from '../stores/usePlaybackStore';
 import { usePlayerFrameDemand } from './usePlayerFrameDemand';
@@ -20,6 +20,7 @@ import { isAndroidNativeRuntime } from '../utils/platform';
 import { getPlaybackSongKey, isLocalPlaybackSong } from '../utils/appPlaybackGuards';
 import { setStatusMessage } from '../stores/useStatusMessageStore';
 import { PlayerState, type LocalSong } from '../types';
+import {selectPlaybackResolution} from '../services/playingAudioFormat';
 import { buildNativePlaybackPayload } from '../services/nativePlaybackBridge';
 import { ensureCompatibleSleepOutput, hasCompatibleSleepOutput, releaseCompatibleSleepOutput } from '../services/compatibleSleepOutput';
 
@@ -115,7 +116,7 @@ export function useNativeAudioDeck(audioRef: RefObject<HTMLAudioElement | null>,
         const position = restored?.source === current.source && restored.track === current.songKey
             ? restored.position
             : hasSource ? (consumeRecoveryPosition(current.songKey) ?? 0) / 1000 : 0;
-        value.setSource(current.source ?? '', current.songKey, {...(current.song ? buildNativePlaybackPayload(current.song, current.playing, position, (current.song.durationMs ?? 0) / 1000) : {}),playbackAttempt:current.attempt});
+        value.setSource(current.source ?? '', current.songKey, {...(current.song ? buildNativePlaybackPayload(current.song, current.playing, position, (current.song.durationMs ?? 0) / 1000) : {}),qualityPreference:selectPlaybackResolution(current.song,current.source)?.requestedQuality??preferredQualityForSong(current.song),playbackAttempt:current.attempt});
     };
     useLayoutEffect(() => {
         if (!android) return;

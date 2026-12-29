@@ -1,6 +1,6 @@
 import { isCapacitorAndroid } from '../platform/runtime';
 import { getPersistentAudioKey } from '../services/onlineMusic/resourceKeys';
-import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
+import { preferredQualityForSong } from '../stores/useAudioSettingsStore';
 import type { SongResult } from '../types';
 import { normalizeCatalogAudioSpecs } from '../types/catalogAudioSpecs';
 import { resolvePlayingQualityLevel } from './actualAudioFormat';
@@ -29,7 +29,7 @@ export function getCatalogBadges(song: CatalogBadgeSong, t: (key: string) => str
 /** Shared semantic frame for native song rows; includes the full known metadata for accessibility. */
 export function catalogBadgePageFields(song: CatalogBadgeSong & Partial<Pick<SongResult,'id'|'sourceRef'|'name'>>, t: (key: string, options?: Record<string, unknown>) => string, local = false):{audioCacheKey?:string;audioSpecs?:string[];audioSpecsLabel?:string;audioFormatLabel?:string} {
     const badges = getCatalogBadges(song, t);
-    const cacheFields=!local&&song.id!==undefined&&isCapacitorAndroid()?{audioCacheKey:getPersistentAudioKey(song as SongResult,useAudioSettingsStore.getState().audioQuality)}:{};
+    const cacheFields=!local&&song.id!==undefined&&isCapacitorAndroid()?{audioCacheKey:getPersistentAudioKey(song as SongResult,preferredQualityForSong(song as SongResult))}:{};
     if (!badges.length) return cacheFields;
     if (resolvePlayingQualityLevel(song.fileAudioFormat)) return { ...cacheFields, audioSpecs: [badges[0].id], audioFormatLabel: badges[0].label, audioSpecsLabel: badges[0].label };
     const labels = (normalizeCatalogAudioSpecs(song.catalogAudioSpecs) || []).map(spec => t(`catalogAudioSpecs.${spec}`));

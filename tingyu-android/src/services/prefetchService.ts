@@ -25,7 +25,7 @@ import { ensureTrackProfile, setAnalysisScope } from './automix/profileService';
 import { modeNeedsBeatGrid } from './automix/transitionStrategy';
 import { useLyricSettingsStore } from '../stores/useLyricSettingsStore';
 import { useAutomixSettingsStore } from '../stores/useAutomixSettingsStore';
-import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
+import { useAudioSettingsStore, preferredQualityForSong } from '../stores/useAudioSettingsStore';
 import { classifyPlaybackError } from './playbackRecovery/onlinePlaybackFailure';
 import { getProviderPlaybackCooldown, noteProviderFailure } from './playbackRecovery/providerPlaybackCooldown';
 
@@ -77,7 +77,7 @@ const analyseForAutomix = (song: SongResult, audioUrl: string | null | undefined
         song,
         audioUrl: audioUrl === 'CACHED_IN_DB' ? null : audioUrl ?? null,
         enableMediaCache: settingsAudioSettings.enableMediaCache,
-        audioQuality: settingsAudioSettings.audioQuality,
+        audioQuality: preferredQualityForSong(song,settingsAudioSettings.audioQuality),
         wantGrid: modeNeedsBeatGrid(settingsAutomixSettings.transitionMode),
     });
 };
@@ -186,7 +186,7 @@ export const resolvePrefetchAudioUrl = async (
     const sourceRef = getPlaybackSourceRef(song);
     const providerId = sourceRef.kind === 'online' ? sourceRef.providerId : undefined;
     try {
-        const audioExists = !selectedLxScript() && await hasCachedSongAudio(song);
+        const audioExists = !selectedLxScript() && await hasCachedSongAudio(song,audioQuality);
         if (signal.aborted) return null;
         if (audioExists) {
             console.log(`[Prefetch] Audio already cached for: ${song.name}`);
@@ -203,7 +203,7 @@ export const resolvePrefetchAudioUrl = async (
         if (signal.aborted) return null;
         const url = toPlayableAudioUrl(audioSource?.url);
         if (!url || audioSource?.qualityFallbackReason) return null;
-        registerPlaybackResolution(song, url, audioSource);
+        registerPlaybackResolution(song, url, audioSource,false,undefined,undefined,{requestedQuality:audioQuality});
         console.log(`[Prefetch] Got audio URL for: ${song.name} (quality: ${audioQuality})`);
         return { audioUrl: url, replayGain: audioSource?.replayGain };
     } catch (e) {
@@ -554,7 +554,7 @@ export const prefetchNearbySongs = async (
             requestIdleCallback(
                 async () => {
                     if (signal.aborted) return;
-                    await prefetchSong(song, audioQuality, signal, userId);
+                    await prefetchSong(song, preferredQualityForSong(song,audioQuality), signal, userId);
                     prefetchWithIdle(songs, index + 1);
                 },
                 { timeout: 5000 }
@@ -563,7 +563,7 @@ export const prefetchNearbySongs = async (
             // Fallback for browsers without requestIdleCallback
             setTimeout(async () => {
                 if (signal.aborted) return;
-                await prefetchSong(song, audioQuality, signal, userId);
+                await prefetchSong(song, preferredQualityForSong(song,audioQuality), signal, userId);
                 prefetchWithIdle(songs, index + 1);
             }, 100);
         }

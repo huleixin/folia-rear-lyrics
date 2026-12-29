@@ -70,6 +70,16 @@ describe('nativeMinimalQueue', () => {
             `${getPlaybackSongKey(song('a', 'one'))}#1`,
         ]);
     });
+    it('shows every restored large-playlist row and routes the last row to the original logical index',()=>{
+        const h=handlers();registerNativeQueue(h);
+        const queue=Array.from({length:509},(_,i)=>song(String(i+1),'track-'+i));
+        setQueue(queue);
+        const current=getPlaybackSongKey(queue[420]),snapshot=readNativeQueue(current)!;
+        expect(snapshot.n).toBe(509);expect(snapshot.items).toHaveLength(509);
+        expect(snapshot.i).toBe(420);expect(snapshot.items.at(-1)!.k).toBe(getPlaybackSongKey(queue[508]));
+        expect(runNativeQueueAction('play',508)).toBe(true);
+        expect(h.onPlaySong).toHaveBeenCalledWith(queue[508],queue);
+    });
 
     it('bumps the version only when the queue array changes', () => {
         registerNativeQueue(handlers());

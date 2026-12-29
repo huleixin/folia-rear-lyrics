@@ -27,6 +27,8 @@ vi.mock('../../src/services/nativeChrome', () => ({
 }));
 
 vi.mock('../../src/stores/useAudioSettingsStore', () => ({
+    preferredQualityForSong:()=> 'lossless',
+    preferredQualityForProvider:()=> 'lossless',
     useAudioSettingsStore: {
         getState: () => ({
             audioQuality: 'lossless',

@@ -1,3 +1,4 @@
+import {preferredQualityForSong,refreshQualityNetwork} from '../../../stores/useAudioSettingsStore';
 import { assertOwnedPlaybackScope, type OwnedPlaybackSong } from '../../../services/ownedPlaylistService';
 import i18n from '../../../i18n/config';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
@@ -299,7 +300,8 @@ const restoreSource = async (
         return 'failed';
     }
 
-    const audioResult = await loadOnlineSongAudioSource(song, audioQuality, null, hasFallbackSource
+    await refreshQualityNetwork();
+    const audioResult = await loadOnlineSongAudioSource(song, preferredQualityForSong(song,audioQuality), null, hasFallbackSource
         ? { stage: 'restore' }
         : { stage: 'restore', retry: { isCurrent } });
     if (!isCurrent()) {

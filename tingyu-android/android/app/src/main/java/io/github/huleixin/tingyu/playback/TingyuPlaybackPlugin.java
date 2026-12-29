@@ -98,7 +98,20 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
     private NativeAudioEngine engine;
     private JSObject prepared,lastState;
     private final Consumer<JSObject> events=value->{if(!"spectrum".equals(value.optString("type")))lastState=value;notifyListeners("state",value,value.optInt("status")==4&&!"spectrum".equals(value.optString("type")));};
+    private final Consumer<String> qualityNetworkEvent=network->notifyListeners("qualityNetwork",new JSObject().put("network",network));
+    @PluginMethod public void setQualityProfiles(PluginCall call){
+        QualityPreference.initialize(getContext());
+        if(!QualityPreference.setProfiles(call.getData().optJSONObject("profiles"))){call.reject("Invalid quality profiles");return;}
+        call.resolve(new JSObject().put("network",QualityPreference.network()));
+    }
+    @PluginMethod public void getQualityNetwork(PluginCall call){
+        QualityPreference.initialize(getContext());
+        call.resolve(new JSObject().put("network",QualityPreference.network()));
+    }
+
     @Override public void load(){
+        QualityPreference.initialize(getContext());
+        QualityPreference.addListener(qualityNetworkEvent);
         if(ENABLED)PlaybackTestDiagnostics.initialize(getContext());
         lxSessions=new io.github.huleixin.tingyu.lx.LxForegroundSessions(getContext().getApplicationContext());
         PlaylistResourceCache cache=PlaylistResourceCache.get(getContext());
@@ -120,6 +133,12 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
         SleepTimerController timer=SleepTimerController.get(getContext());timer.observe(sleepEvents);timer.check();call.resolve(timer.snapshot());
     });}
     @PluginMethod public void readPlaybackRecovery(PluginCall call) {
+        readPlaybackRecovery(call,false);
+    }
+    @PluginMethod public void readPlaybackRecoveryPage(PluginCall call) {
+        readPlaybackRecovery(call,true);
+    }
+    private void readPlaybackRecovery(PluginCall call,boolean page) {
         getActivity().runOnUiThread(() -> {
             JSObject live=NativeAudioEngine.peekRecoveryState();
             JSObject tag=live==null?null:NativeAudioEngine.currentTrackTag();
@@ -131,11 +150,13 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             }
             PlaybackSessionPersistence p=PlaybackSessionPersistence.get(getContext());
             p.io.execute(() -> { try {
-                JSObject out=JSObject.fromJSONObject(p.store.read());
+                JSObject out=JSObject.fromJSONObject(page
+                    ?p.store.readPage(call.getData().optLong("epoch",-1),call.getData().optInt("offset",-1))
+                    :Boolean.TRUE.equals(call.getBoolean("paged",false))?p.store.readHeader():p.store.read());
                 if(live!=null)out.put("live",live).put("liveTrack",tag).put("liveLoopAll",NativePlaylist.get().loopAll()).put("liveMode",
                     NativePlaylist.get().mode()==NativePlaylist.Mode.SHUFFLE?"shuffle":NativePlaylist.get().mode()==NativePlaylist.Mode.REPEAT_ONE?"one":(NativePlaylist.get().mode()==NativePlaylist.Mode.LOOP_ALL||NativePlaylist.get().loopAll())?"all":"off");
-                PlaybackSessionPersistence.note(live!=null?"live-reused":out.optString("status"),live==null?"":live.optString("songKey"));
-                if(live==null&&"restored".equals(out.optString("status")))
+                if(!page)PlaybackSessionPersistence.note(live!=null?"live-reused":out.optString("status"),live==null?"":live.optString("songKey"));
+                if(!page&&live==null&&"restored".equals(out.optString("status")))
                     PlaybackSessionPersistence.note("cold-paused-await-user-resolver",out.optJSONObject("snapshot").optString("currentKey"));
                 call.resolve(out);
             } catch(Exception error){call.reject("Session snapshot unavailable");} });
@@ -147,10 +168,7 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
         getActivity().runOnUiThread(() -> {
             JSObject live=NativeAudioEngine.peekRecoveryState();
             if(snapshot!=null&&live!=null&&live.optString("songKey").equals(snapshot.optString("currentKey"))) {
-                try{snapshot.put("positionMs",Math.round(live.optDouble("position")*1000)).put("capturedAt",System.currentTimeMillis());
-                    NativePlaylist.Mode mode=NativePlaylist.get().mode();
-                    snapshot.put("mode",mode==NativePlaylist.Mode.SHUFFLE?"shuffle":mode==NativePlaylist.Mode.REPEAT_ONE?"one":mode==NativePlaylist.Mode.LOOP_ALL?"all":"off");
-                    snapshot.put("loopMode",mode==NativePlaylist.Mode.SHUFFLE?(NativePlaylist.get().loopAll()?"all":"off"):snapshot.optString("mode"));}catch(Exception ignored){}
+                captureRecoveryCursor(snapshot,live);
             }
             p.io.execute(() -> { try {
                 String liveKey=NativeAudioEngine.currentKey();
@@ -158,6 +176,53 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
                 PlaybackSessionPersistence.note("queue-saved",snapshot.optString("currentKey"));
                 call.resolve(new JSObject().put("revision",revision));
             }catch(Exception error){PlaybackSessionPersistence.note("save-rejected-"+error.getMessage(),"");call.reject("Session snapshot rejected");} });
+        });
+    }
+    private static void captureRecoveryCursor(org.json.JSONObject dest,JSObject live){
+        try{
+            dest.put("positionMs",Math.round(live.optDouble("position")*1000)).put("capturedAt",System.currentTimeMillis());
+            NativePlaylist.Mode mode=NativePlaylist.get().mode();
+            dest.put("mode",mode==NativePlaylist.Mode.SHUFFLE?"shuffle":mode==NativePlaylist.Mode.REPEAT_ONE?"one":mode==NativePlaylist.Mode.LOOP_ALL?"all":"off");
+            dest.put("loopMode",mode==NativePlaylist.Mode.SHUFFLE?(NativePlaylist.get().loopAll()?"all":"off"):dest.optString("mode"));
+        }catch(Exception ignored){}
+    }
+    /** Large logical queues use bounded bridge messages with one atomic native commit. */
+    @PluginMethod public void savePlaybackRecoveryPage(PluginCall call){
+        PlaybackSessionPersistence p=PlaybackSessionPersistence.get(getContext());
+        String action=call.getString("action",""),token=call.getString("token","");
+        if("commit".equals(action)){
+            getActivity().runOnUiThread(()->{
+                JSObject live=NativeAudioEngine.peekRecoveryState();
+                String capturedKey=live==null?"":live.optString("songKey");
+                org.json.JSONObject update=live==null?null:new org.json.JSONObject();
+                if(update!=null)captureRecoveryCursor(update,live);
+                p.io.execute(()->{
+                    try{
+                        String liveKey=NativeAudioEngine.currentKey();
+                        long revision=p.store.commitWrite(token,liveKey,capturedKey.equals(liveKey)?update:null);
+                        PlaybackSessionPersistence.note("queue-saved",liveKey);
+                        call.resolve(new JSObject().put("revision",revision));
+                    }catch(Exception error){PlaybackSessionPersistence.note("save-rejected-"+error.getMessage(),"");call.reject("Session snapshot rejected");}
+                });
+            });
+            return;
+        }
+        p.io.execute(()->{
+            try{
+                JSObject result=new JSObject();
+                switch(action){
+                    case "begin":
+                        result.put("token",p.store.beginWrite(call.getObject("header"),call.getData().optLong("revision"),
+                            call.getData().optInt("total",-1)));
+                        break;
+                    case "append":
+                        p.store.appendWrite(token,call.getData().optInt("offset",-1),call.getData().optJSONArray("rows"),call.getData().optJSONArray("order"));
+                        break;
+                    case "abort":p.store.abortWrite(token);break;
+                    default:throw new IllegalArgumentException("page-action");
+                }
+                call.resolve(result.put("revision",p.store.revision()));
+            }catch(Exception error){call.reject("Session snapshot page rejected");}
         });
     }
     @PluginMethod public void checkpointPlaybackRecovery(PluginCall call) {
@@ -771,5 +836,5 @@ if("catalog".equals(action))jobs.catalog(d);if("enqueue".equals(action))jobs.enq
             call.reject("USB 音频设置更新失败："+error.getClass().getSimpleName());
         }
     }
-    @Override protected void handleOnDestroy(){if(lxSessions!=null)lxSessions.destroy();SleepTimerController timer=SleepTimerController.get(getContext());timer.unobserve(sleepEvents);timer.compatibilityDestroyed(getBridge().getWebView());if(engine!=null)engine.unlisten(events);super.handleOnDestroy();}
+    @Override protected void handleOnDestroy(){QualityPreference.removeListener(qualityNetworkEvent);if(lxSessions!=null)lxSessions.destroy();SleepTimerController timer=SleepTimerController.get(getContext());timer.unobserve(sleepEvents);timer.compatibilityDestroyed(getBridge().getWebView());if(engine!=null)engine.unlisten(events);super.handleOnDestroy();}
 }
