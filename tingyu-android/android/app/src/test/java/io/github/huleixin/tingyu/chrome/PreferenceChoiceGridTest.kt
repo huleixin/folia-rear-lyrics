@@ -89,6 +89,37 @@ class PreferenceChoiceGridTest {
         }
     }
 
+    @Test fun streamingQualityGridUsesOutlinedRadioCardsAcrossThemesAndFontScale() {
+        val labels = listOf("Follow default", "Standard", "QQ high resolution FLAC", "Premium surround 5.1")
+        val actions = TySettingsPage.parse(JSONObject("""{"nodes":[${labels.mapIndexed { i,label -> """{"id":"quality-$i","kind":"action","title":"$label"}""" }.joinToString(",")}]}""")).nodes
+        var selected by mutableStateOf("quality-0")
+        var light by mutableStateOf(true)
+        val events = mutableListOf<String>()
+        compose.setContent {
+            CompositionLocalProvider(LocalInterfacePalette provides InterfacePalette(light, "glacier"), LocalDensity provides Density(1f, 1.4f)) {
+                val group = SettingsLayoutNode.parse(JSONObject("""{"id":"streaming-quality","kind":"grid","style":{"columns":2,"tone":"stage-grid","gap":9},
+                    "children":[${actions.joinToString(",") { item -> """{"kind":"control","id":"layout-${item.id}","ref":"${item.id}","style":{"tone":"stage-grid-choice","font":13,"border":true,"fill":true,"minHeight":48,"center":true},
+                    "children":[{"kind":"row","children":[{"kind":"text","text":"${item.title}"}]}]}""" }}]}"""))
+                SettingsLayoutView(group, actions.associate { it.id to it.copy(detail = if (selected == it.id) "?" else "") }, settingsFlowTheme(),
+                    { id, _, _ -> events.add(id); selected = id.removePrefix("act:") }, Modifier.width(320.dp))
+            }
+        }
+        for (day in listOf(true,false)) {
+            compose.runOnIdle { light = day }
+            val cells = labels.map(::bounds)
+            assertTrue(cells.toString(), cells.all { it.bottom - it.top >= 48.dp && it.right - it.left == 155.dp })
+            assertEquals(cells.map { it.bottom - it.top }.distinct().size,1)
+            labels.forEach { label ->
+                compose.onNodeWithText(label).assert(radio).assertIsDisplayed().performClick().assertIsSelected()
+                assertEquals(cells,labels.map(::bounds))
+                val child = compose.onNodeWithText(label,useUnmergedTree=true).getUnclippedBoundsInRoot()
+                val cell = bounds(label)
+                assertTrue(child.left >= cell.left && child.right <= cell.right && child.top >= cell.top && child.bottom <= cell.bottom)
+            }
+        }
+        assertEquals(8,events.size)
+    }
+
     @Test fun existingHelpAndDisabledOptionsGrowTogetherAtLargeFontScale() {
         val node = TySettingsPage.parse(JSONObject("""{"nodes":[
             {"id":"strategy","kind":"select","inputType":"cards","value":"a","options":[

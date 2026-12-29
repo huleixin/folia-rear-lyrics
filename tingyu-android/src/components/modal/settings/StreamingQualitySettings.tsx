@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {ChevronRight,Check,Wifi,Signal} from 'lucide-react';
+import {ChevronRight,Check} from 'lucide-react';
 import {useTranslation} from 'react-i18next';
 import {useAudioSettingsStore} from '../../../stores/useAudioSettingsStore';
 import {defaultQualityLabel,getDefaultQualityOptionsForProvider,PROFILE_PROVIDERS,type QualityNetwork} from '../../../services/qualityProfiles';
@@ -22,7 +22,7 @@ export function StreamingQualitySettings({settingsCardClass,isDaylight}:{setting
         getDefaultQualityOptionsForProvider(provider).find(o=>o.id===q)?.label??defaultQualityLabel(q);
     const row=(provider:string|null,title:string,hint:string,divider:boolean)=>(
         <button type="button" key={provider??'universal'} onClick={()=>setEditing(provider)}
-            className="w-full p-4 text-left" data-settings-style={JSON.stringify({padding:[14,14,14,14],divider})} data-settings-layout="row">
+            className="w-full p-4 text-left" data-settings-style={JSON.stringify({padding:[14,14,14,14],gap:6,divider})} data-settings-layout="row">
             <div className="flex-1 min-w-0" data-settings-style='{"grow":true,"gap":4}' data-settings-layout="column">
                 <div className="text-sm font-medium" data-settings-style='{"font":14,"weight":500}'>{title}</div>
                 {provider===null && <div className="text-xs opacity-60" data-settings-style='{"font":12,"tone":"muted"}'>{hint}</div>}
@@ -44,8 +44,8 @@ export function StreamingQualitySettings({settingsCardClass,isDaylight}:{setting
         <div data-settings-layout="segment" data-settings-style='{"columns":2,"gap":6,"radius":16,"fill":true,"padding":[4,4,4,4]}'
              className="grid grid-cols-2 gap-1 rounded-2xl p-1">
             {(['wifi','mobile'] as const).map(net=><button type="button" key={net} aria-pressed={network===net}
-                onClick={()=>{setNetwork(net);setEditing(undefined);}} data-settings-style='{"radius":12,"padding":[10,12,10,12],"minHeight":44}'
-                className="rounded-xl py-3 flex items-center justify-center gap-2 text-sm">{net==='wifi'?<Wifi size={18}/>:<Signal size={18}/>}
+                onClick={()=>{setNetwork(net);setEditing(undefined);}} data-settings-style='{"radius":12,"padding":[10,12,10,12],"minHeight":44,"center":true}'
+                className="rounded-xl py-3 flex items-center justify-center text-sm">
                 {net==='wifi'?'Wi-Fi':copy('移动数据','Mobile data')}</button>)}
         </div>
         <div className="text-xs opacity-60" data-settings-style='{"font":12,"tone":"muted"}'>
@@ -72,14 +72,14 @@ export function StreamingQualitySettings({settingsCardClass,isDaylight}:{setting
             title={editing===null?copy(`通用 · ${networkLabel} 音质`,`Default · ${networkLabel}`):
                 `${getProviderDisplayLabel(editing)} · ${networkLabel} ${copy('音质','quality')}`}
             description={copy('按首选档位请求，不支持时自动降档','Request preferred quality and fall back if unsupported')} panelKind="streaming-quality">
-            <div data-settings-layout="grid" data-settings-style='{"columns":2,"gap":10}' className="grid grid-cols-2 gap-2.5">
+            <div data-settings-layout="grid" data-settings-style='{"columns":2,"gap":9,"tone":"stage-grid"}' className="grid grid-cols-2 gap-2.5">
                 {editing!==null&&editing!==undefined&&<button type="button" aria-pressed={current===undefined}
-                    data-settings-style='{"radius":12,"border":true,"minHeight":48}'
-                    onClick={()=>select(null)} className="col-span-2 rounded-xl border p-3 text-sm">{copy('跟随通用设置','Follow default')}</button>}
+                    data-settings-style='{"radius":12,"border":true,"fill":true,"minHeight":48,"center":true,"tone":"stage-grid-choice","font":13,"gap":4}' data-settings-layout="row"
+                    onClick={()=>select(null)} className="rounded-xl border p-3 text-sm">{current===undefined&&<Check size={14} data-settings-style='{"width":14,"height":14}'/>}{copy('跟随通用设置','Follow default')}</button>}
                 {options.map(o=><button type="button" key={o.id} aria-pressed={current===o.id}
-                    data-settings-style='{"radius":12,"border":true,"minHeight":48,"padding":[10,12,10,12]}'
-                    className="rounded-xl border p-3 text-sm text-left" onClick={()=>select(o.id as AudioQualityPreference)}>
-                    {o.label}{current===o.id&&<Check size={16}/>}
+                    data-settings-style='{"radius":12,"border":true,"fill":true,"minHeight":48,"center":true,"tone":"stage-grid-choice","font":13,"gap":4}' data-settings-layout="row"
+                    className="rounded-xl border p-3 text-sm text-center" onClick={()=>select(o.id as AudioQualityPreference)}>
+                    {current===o.id&&<Check size={14} data-settings-style='{"width":14,"height":14}'/>}{o.label}
                 </button>)}
             </div>
         </ThemedDialog>
