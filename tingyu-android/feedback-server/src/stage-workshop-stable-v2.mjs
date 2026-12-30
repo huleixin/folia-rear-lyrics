@@ -7,7 +7,7 @@ import { allowedPublicOrigin, validateStaticWebp, signCatalogEnvelope, readBound
 
 // Separate production inventory; neither legacy stable nor either private-preview catalogue is mutated.
 const P='/api/stage-workshop/stable-v2', A='/api/admin/stage-workshop/stable-v2', LEGACY='/api/stage-workshop/stable';
-const P3='/api/stage-workshop/stable-v3';
+const P3='/api/stage-workshop/stable-v3', P4='/api/stage-workshop/stable-v4';
 const NO_STORE={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'};
 const fail=(error,status=400)=>json({error},status,NO_STORE);
 const HASH=/^[a-f0-9]{64}$/;
@@ -20,12 +20,29 @@ export const STABLE_V2_APPROVED=Object.freeze({
  'ext:tingyu.word-tide':['70dcc3f9e8024b62be6b41fdb05a23e0f845bd36aef237d235255da73e9a8eee',2848,'68714b37fb4c25fa0b726819f207180e274ff6d4718c85446d653f6572313cf4',5176],
  'ext:tingyu.vinyl':['8117d52ec59e84b83e8c034447f6863da1734f401825734ec4f53c233d91af4e',2059,'8a336c3a0ca16ae96d33afaedc2800566f221f2117989f123e0c713731d3f390',4520],
 });
+// Immutable reviewed 619 shared-resource bytes (preferred source commit 287b74647207a938ab072a28085c936e1557e61b).
+// This is a distinct formal publication decision, not private-beta authorization or a general wildcard.
+export const STABLE_V4_APPROVED=Object.freeze({
+ "ext:tingyu.letterpress":["c21ade7ba57bf45ea09c1cce963db90d6cb10ea4ae46195e0d293d2fb737c230",1505,"581ca95516ed887cc85a72d35dd02a512bbf6873f937b6e155590f146d706326",4552],
+ "ext:tingyu.stellar-stub":["19bef5b0ed646c9e2662e9384669d84f86ef90cc50e99acc2967e5d3d3ed1c0f",1821,"d8551200f6ce43404f3cf5eabd38e2a1866afc889b5da66bbe6514dc43787575",4916],
+ "ext:tingyu.sandglint":["01d40df6100439dfdd462da4b2a5efdefe1ee1b45e54160a50003e54f9332866",5155,"f9b3a48e33a787cc1c81a7fc01f780bc2c4f1c089306be9cbb62d8c062bd07c8",9392],
+ "ext:tingyu.lizi-665-color-gazette":["18df831403e193cf67e2c131c141325c12a0fc6169ab5c04eca973eb0accbd7a",1903,"43ce1125591db002607b0a708885edf26711c621f0dfb1249fc182e370c55b83",4334],
+ "ext:tingyu.lizi-663-spring-verse":["64bdfa50fa721a8694c3ffc61bbb5ef2feae1dd7965d4005933bf810c56c3c58",1953,"88b064b0f0c50ceac0fcf7fe416180a8cbbfd88091e430d4003969cd25c5ce8f",5070],
+ "ext:tingyu.lizi-664-deep-specimen":["c827eae59ea4cc00170a1e88e07192b513a6bfea0e54ae324b94a3dd3d2fc3bc",2014,"8a44319c1235f04a345a31e991863346fc40192898420ce32cebc6ea44d6d6a1",5454],
+});
+const fourthIds=Object.keys(STABLE_V4_APPROVED);
+const fourthIdSql=fourthIds.map(id=>"'"+id+"'").join(',');
+const fourthPin=id=>STABLE_V4_APPROVED[id];
+const pinnedFourthManifest=m=>fourthBatchId(m.id)&&!!fourthPin(m.id)&&m.versionCode===1&&m.schemaVersion===2&&m.hostApi===2&&m.entryType==='declarative-v2'&&m.minAppVersionCode===618&&m.license==='AGPL-3.0'&&m.sourceCommit==='287b74647207a938ab072a28085c936e1557e61b'&&m.access==='pro';
+const pinnedFourthArtifact=(id,digest,size)=>!!fourthPin(id)&&fourthPin(id)[0]===digest&&fourthPin(id)[1]===size;
+const pinnedFourthPreview=(id,digest,size)=>!!fourthPin(id)&&fourthPin(id)[2]===digest&&fourthPin(id)[3]===size;
+
 const ids=Object.keys(STABLE_V2_APPROVED);
 const second=id=>Object.hasOwn(STABLE_V2_APPROVED,id);
 const RESERVED=new Set([...ids,'ext:cloudy.huanjing','ext:folium.moonfall','ext:wjk.sweet-lyrics','ext:zilux.pixel-journey']);
 const extensionId=id=>typeof id==='string'&&ID.test(id)&&!RESERVED.has(id);
 const extensionKey=(id,v,digest)=>`stage-workshop/stable/v2/scenes/${id}/${v}/${digest}.zip`;
-const admittedExtension=m=>!fourthBatchId(m.id)&&(Object.hasOwn(THIRD_BATCH_SCHEMAS,m.id)
+const admittedExtension=m=>fourthBatchId(m.id)?pinnedFourthManifest(m):(Object.hasOwn(THIRD_BATCH_SCHEMAS,m.id)
  ?m.schemaVersion===2&&m.hostApi===2&&m.entryType==='declarative-v2'&&m.minAppVersionCode>=thirdBatchMinHost(m.id)&&!!thirdBatchSchema(m.id,m.versionCode)
  :m.schemaVersion===1&&m.hostApi===1&&m.entryType==='declarative-v1'&&m.minAppVersionCode>=608);
 const keyFor=(id,digest)=>`stage-workshop/stable/v2/${id}/2/${digest}.zip`;
@@ -40,7 +57,7 @@ function manifestOf(row,fresh){
   const [digest,size]=STABLE_V2_APPROVED[row.id];
   if(m.versionCode!==2||m.versionName!=='1.0.1'||m.schemaVersion!==2||m.hostApi!==2||m.minAppVersionCode!==602||row.sha256!==digest||row.size_bytes!==size||row.object_key!==keyFor(row.id,digest))throw Error('catalogue_integrity');
  }else if(fresh){
-  if(!extensionId(row.id)||!admittedExtension(m)||row.object_key!==extensionKey(row.id,row.version_code,row.sha256))throw Error('catalogue_integrity');
+  if(!extensionId(row.id)||!admittedExtension(m)||fourthBatchId(row.id)&&!pinnedFourthArtifact(row.id,row.sha256,row.size_bytes)||row.object_key!==extensionKey(row.id,row.version_code,row.sha256))throw Error('catalogue_integrity');
  }else if(row.object_key!==stableObjectKey(row.id,row.version_code,row.sha256))throw Error('catalogue_integrity');
  return m;
 }
@@ -51,7 +68,7 @@ async function entry(origin,row,fresh,publicPrefix=P){
  if(row.base64){
   const bytes=decode(row.base64);
   validateStaticWebp(bytes);
-  if(encode(bytes)!==row.base64||await sha(bytes)!==row.preview_sha||fresh&&second(row.id)&&(row.preview_sha!==STABLE_V2_APPROVED[row.id][2]||bytes.length!==STABLE_V2_APPROVED[row.id][3]))throw Error('preview_integrity');
+  if(encode(bytes)!==row.base64||await sha(bytes)!==row.preview_sha||fresh&&second(row.id)&&(row.preview_sha!==STABLE_V2_APPROVED[row.id][2]||bytes.length!==STABLE_V2_APPROVED[row.id][3])||fresh&&fourthBatchId(row.id)&&!pinnedFourthPreview(row.id,row.preview_sha,bytes.length))throw Error('preview_integrity');
   preview={mime:'image/webp',width:320,height:200,sha256:row.preview_sha,base64:row.base64};
  }
  return {manifest:m,downloadUrl:`${origin}${fresh?publicPrefix:LEGACY}/packages/${encodeURIComponent(row.id)}/${row.version_code}`,size:row.size_bytes,sha256:row.sha256,...(preview?{preview}:{})};
@@ -75,7 +92,7 @@ async function rowFor(env,id,v){
 const bump=env=>env.DB.prepare('UPDATE workshop_stable_v2_state SET sequence=sequence+1,issued_at=? WHERE id=1').bind(Date.now());
 async function validScene(env,raw){
  const p=await validateStage(raw),m=p.manifest;
- if(!extensionId(m.id)||m.access!=='pro'||!admittedExtension(m)||p.stage.renderer!==(thirdBatchSchema(m.id,m.versionCode)?.renderer??'lyrics-scene-v1')||await env.DB.prepare('SELECT id FROM workshop_stable_packages WHERE id=? LIMIT 1').bind(m.id).first())throw Error('scene_policy');
+ if(!extensionId(m.id)||m.access!=='pro'||!admittedExtension(m)||fourthBatchId(m.id)&&!pinnedFourthArtifact(m.id,p.sha256,p.size)||p.stage.renderer!==(thirdBatchSchema(m.id,m.versionCode)?.renderer??'lyrics-scene-v1')||await env.DB.prepare('SELECT id FROM workshop_stable_packages WHERE id=? LIMIT 1').bind(m.id).first())throw Error('scene_policy');
  return p;
 }
 async function adminScene(req,env,path){
@@ -102,6 +119,7 @@ async function adminScene(req,env,path){
   if(!extensionId(id)||!Number.isSafeInteger(v)||v<1||req.headers.get('Content-Type')!=='image/webp')return fail('invalid_preview');
   const raw=await readBoundedBytes(req,24*1024);validateStaticWebp(raw);
   const digest=await sha(raw),r=await extRow(env,id,v);
+  if(fourthBatchId(id)&&(v!==1||!pinnedFourthPreview(id,digest,raw.length)))return fail('unreviewed_preview',409);
   if(!r||r.status==='retired')return fail('not_available',404);
   if(r.preview_sha)return r.preview_sha===digest?json({ok:true,sha256:digest},200,NO_STORE):fail('preview_immutable',409);
   const updated=await env.DB.prepare("UPDATE workshop_stable_v2_scenes SET preview_sha=?,base64=? WHERE id=? AND version_code=? AND status='staged' AND preview_sha IS NULL").bind(digest,encode(raw),id,v).run();
@@ -110,6 +128,7 @@ async function adminScene(req,env,path){
  }
  if((path===A+'/scene/activate'||path===A+'/scene/retire')&&req.method==='POST'){
   const b=await limitedJson(req,2048),id=b?.id,v=b?.versionCode;
+  if(fourthBatchId(id))return fail('fourth_batch_atomic_required',409);
   if(b?.confirm!==true||!extensionId(id)||!Number.isSafeInteger(v)||v<1||!HASH.test(b.sha256))return fail('confirmation_required');
   const r=await extRow(env,id,v);
   if(!r||r.sha256!==b.sha256)return fail('not_available',404);
@@ -141,13 +160,55 @@ async function adminScene(req,env,path){
    AND NOT EXISTS(SELECT 1 FROM workshop_stable_packages WHERE id=?)
    AND (COALESCE((SELECT SUM(length(CAST(manifest_json AS BLOB))+COALESCE(length(q.base64),0)+1024) FROM workshop_stable_packages p LEFT JOIN workshop_stable_previews q ON p.id=q.id AND p.version_code=q.version_code WHERE p.status='live'),0)
    + COALESCE((SELECT SUM(length(CAST(manifest_json AS BLOB))+length(base64)+1024) FROM workshop_stable_v2_packages),0)
-   + COALESCE((SELECT SUM(length(CAST(manifest_json AS BLOB))+length(base64)+1024) FROM workshop_stable_v2_scenes WHERE status='live'),0)
+   + COALESCE((SELECT SUM(length(CAST(manifest_json AS BLOB))+length(base64)+1024) FROM workshop_stable_v2_scenes WHERE status='live' AND id NOT IN (${fourthIdSql})),0)
    + length(CAST(manifest_json AS BLOB))+length(base64)+1024+2048)<280000`).bind(id,v,b.sha256,r.preview_sha,id,v,id),bump(env)]);
   if(out[0].meta?.changes!==1)return fail('activation_conflict',409);
   await audit(env,'scene_activate',{id,versionCode:v,sha256:r.sha256});
   return json({ok:true,status:'live'},200,NO_STORE);
  }
  return fail('not_found',404);
+}
+// Atomic six-stage activation or retirement. Validate every immutable object and preview before a
+// single guarded SQL transition. Any partial/corrupt set remains invisible; no generic endpoint
+// can transition an individual fourth-batch row. Old catalogues exclude these IDs explicitly.
+async function adminFourth(req,env,path){
+ const rows=await Promise.all(fourthIds.map(id=>extRow(env,id,1)));
+ if(path===A+'/fourth/state'&&req.method==='GET')return json({approved:STABLE_V4_APPROVED,records:rows.filter(Boolean).map(({id,version_code,sha256,size_bytes,status,preview_sha})=>({id,versionCode:version_code,sha256,size:size_bytes,status,previewSha256:preview_sha}))},200,NO_STORE);
+ if(req.method!=='POST'||![A+'/fourth/activate',A+'/fourth/retire'].includes(path))return fail('not_found',404);
+ const b=await limitedJson(req,4096),activate=path.endsWith('/activate'),from=activate?'staged':'live',to=activate?'live':'retired';
+ if(b?.confirm!==true||!Array.isArray(b.entries)||b.entries.length!==fourthIds.length||!fourthIds.every(id=>b.entries.filter(x=>x?.id===id&&x.versionCode===1&&x.sha256===fourthPin(id)[0]&&x.previewSha256===fourthPin(id)[2]).length===1))return fail('confirmation_required');
+ if(activate&&(b.licenseReviewed!==true||b.compatibilityReviewed!==true||b.securityReviewed!==true))return fail('review_required',409);
+ if(rows.some(r=>!r))return fail('incomplete_fourth_batch',409);
+ for(const r of rows){
+  if(!pinnedFourthArtifact(r.id,r.sha256,r.size_bytes)||r.preview_sha!==fourthPin(r.id)[2])return fail('artifact_integrity',409);
+  // Withdrawal must still work when a published object/preview has become unreadable.
+  if(activate){if(!r.base64)return fail('artifact_integrity',409);
+   await entry('https://feedback.20262000.xyz',r,true,P4);
+   const bytes=await readBytes(env,r.object_key,r.sha256,r.size_bytes);if(!bytes)return fail('artifact_integrity',409);
+   const parsed=await validScene(env,bytes);if(JSON.stringify(parsed.manifest)!==r.manifest_json)return fail('artifact_integrity',409);}
+ }
+ if(rows.every(r=>r.status===to))return json({ok:true,status:to,count:fourthIds.length},200,NO_STORE);
+ if(rows.some(r=>r.status!==from))return fail('state_conflict',409);
+ const checks=fourthIds.map(()=>'(id=? AND version_code=1 AND sha256=? AND size_bytes=? AND preview_sha=?'+(activate?' AND base64 IS NOT NULL':'')+')').join(' OR ');
+ const pins=fourthIds.flatMap(id=>[id,fourthPin(id)[0],fourthPin(id)[1],fourthPin(id)[2]]);
+ // Stable v2/v3 visibility and old per-stage rows stay unchanged. Capacity predicates match
+ // the preexisting bounded catalogue policy, counting all six staged candidates together.
+ const capacity=activate?`AND (SELECT COUNT(DISTINCT id) FROM workshop_stable_v2_scenes WHERE status IN ('live','retired'))+6<=56
+ AND (SELECT COUNT(*) FROM workshop_stable_v2_scenes WHERE status IN ('live','retired'))+6<=508
+ AND (COALESCE((SELECT SUM(length(CAST(manifest_json AS BLOB))+COALESCE(length(q.base64),0)+1024) FROM workshop_stable_packages p LEFT JOIN workshop_stable_previews q ON p.id=q.id AND p.version_code=q.version_code WHERE p.status='live'),0)
+ + COALESCE((SELECT SUM(length(CAST(manifest_json AS BLOB))+length(base64)+1024) FROM workshop_stable_v2_packages),0)
+ + COALESCE((SELECT SUM(length(CAST(manifest_json AS BLOB))+length(base64)+1024) FROM workshop_stable_v2_scenes WHERE status='live'),0)
+ + COALESCE((SELECT SUM(length(CAST(manifest_json AS BLOB))+length(base64)+1024) FROM workshop_stable_v2_scenes WHERE status='staged' AND (${checks})),0)+2048)<480000`:'';
+ // New stable-v4 has its own bounded 512 KiB decoded / 768 KiB envelope; the old
+ // stable-v2/v3 still use the original bounds and omit this set. 480000 is conservative.
+ const mutation=env.DB.prepare(`UPDATE workshop_stable_v2_scenes SET status=? WHERE status=? AND (${checks})
+ AND (SELECT COUNT(*) FROM workshop_stable_v2_scenes WHERE status=? AND (${checks}))=6
+ ${capacity}`).bind(to,from,...pins,from,...pins,...(activate?pins:[]));
+ const bumpExact=env.DB.prepare('UPDATE workshop_stable_v2_state SET sequence=sequence+1,issued_at=? WHERE id=1 AND changes()=6').bind(Date.now());
+ const result=await env.DB.batch([mutation,bumpExact]);
+ if(result[0].meta?.changes!==6)return fail('fourth_batch_conflict',409);
+ await audit(env,activate?'fourth_activate':'fourth_retire',{count:6,versionCode:1});
+ return json({ok:true,status:to,count:6},200,NO_STORE);
 }
 const stableGate=env=>env.DB.prepare('SELECT enabled FROM workshop_stable_state WHERE id=1').first();
 async function liveGrant(env,ticket){
@@ -203,13 +264,15 @@ async function promote(env,body){
 }
 export async function routeStageWorkshopStableV2(req,env){
  const url=new URL(req.url),p=url.pathname;
- const currentPrefix=p.startsWith(P3+"/")?P3:P,compiledCatalogue=currentPrefix===P3;
+ const currentPrefix=p.startsWith(P4+"/")?P4:p.startsWith(P3+"/")?P3:P,formalFourth=currentPrefix===P4,compiledCatalogue=currentPrefix!==P;
+ const visible=id=>fourthBatchId(id)?formalFourth:compiledCatalogue||!Object.hasOwn(THIRD_BATCH_SCHEMAS,id);
  if(!stageWorkshopStableConfigured(env))return fail('stage_workshop_disabled',503);
  try{
   if(p.startsWith(A+'/')){
    if(req.headers.get('X-Tingyu-Product')!=='android')return fail('product_mismatch',403);
    const role=await identity(req,env);if(role!=='admin')return fail('admin_required',role?403:401);
    if(p.startsWith(A+'/scene/'))return await adminScene(req,env,p);
+   if(p.startsWith(A+'/fourth/'))return await adminFourth(req,env,p);
    if(p===A+'/state'&&req.method==='GET')return json({state:await state(env),approved:STABLE_V2_APPROVED},200,NO_STORE);
    if(p===A+'/activate'&&req.method==='POST')return await promote(env,await limitedJson(req,2048));
    if(p===A+'/deactivate'&&req.method==='POST'){
@@ -240,14 +303,15 @@ export async function routeStageWorkshopStableV2(req,env){
     if(fixed.length!==ids.length)return fail('catalogue_integrity',503);
     for(const r of fixed)entries.push(await entry(origin,r,true,currentPrefix));
    }
-   for(const r of scenes)if(compiledCatalogue||!Object.hasOwn(THIRD_BATCH_SCHEMAS,r.id))entries.push(await entry(origin,r,true,currentPrefix));
-   const revoked=[...(fresh.retired===1?ids.map(id=>({id,versionCode:2})):[]),...retired.filter(r=>compiledCatalogue||!Object.hasOwn(THIRD_BATCH_SCHEMAS,r.id)).map(r=>({id:r.id,versionCode:r.version_code}))];
+   for(const r of scenes)if(visible(r.id))entries.push(await entry(origin,r,true,currentPrefix));
+   const revoked=[...(fresh.retired===1?ids.map(id=>({id,versionCode:2})):[]),...retired.filter(r=>visible(r.id)).map(r=>({id:r.id,versionCode:r.version_code}))];
    if((await env.DB.prepare('SELECT sequence FROM workshop_stable_state WHERE id=1').first())?.sequence!==legacy.sequence||(await state(env))?.sequence!==fresh.sequence)continue;
-   const issuedAt=Math.max(Number(legacy.issued_at),Number(fresh.issued_at)),sequence=(compiledCatalogue?3_000_000_000:OFFSET)+Number(legacy.sequence)+Number(fresh.sequence);
+   const issuedAt=Math.max(Number(legacy.issued_at),Number(fresh.issued_at)),sequence=(formalFourth?5_000_000_000:compiledCatalogue?3_000_000_000:OFFSET)+Number(legacy.sequence)+Number(fresh.sequence);
    if(!Number.isSafeInteger(sequence)||!Number.isSafeInteger(issuedAt)||entries.length>64||revoked.length>512)return fail('catalogue_integrity',503);
    const payload={schemaVersion:1,sequence,issuedAt,expiresAt:issuedAt+24*3600_000,channel:'stable',entries,revoked};
+   if(formalFourth&&new TextEncoder().encode(JSON.stringify(payload)).length>512*1024)return fail('catalogue_size',503);
    const envelope=await signCatalogEnvelope(payload,env.WORKSHOP_STABLE_SIGNING_PKCS8);
-   return JSON.stringify(envelope).length<=384*1024?json(envelope,200,NO_STORE):fail('catalogue_size',503);
+   return new TextEncoder().encode(JSON.stringify(envelope)).length<=(formalFourth?768*1024:384*1024)?json(envelope,200,NO_STORE):fail('catalogue_size',503);
    }
    return fail('catalogue_changed',503);
   }
@@ -259,7 +323,7 @@ export async function routeStageWorkshopStableV2(req,env){
    if(!g.active)return fail('pro_grant_required',403);
    const id=String(auth.body?.id||''),v=Number(auth.body?.versionCode);
    if(!ID.test(id)||!Number.isSafeInteger(v)||v<1)return fail('invalid_stage_request');
-   if(!compiledCatalogue&&Object.hasOwn(THIRD_BATCH_SCHEMAS,id))return fail("not_available",404);
+   if(!visible(id))return fail("not_available",404);
    const row=await rowFor(env,id,v);
    if(!row)return fail('not_available',404);
    manifestOf(row,true);
@@ -273,7 +337,7 @@ export async function routeStageWorkshopStableV2(req,env){
    let id;try{id=decodeURIComponent(match[1]);}catch{return fail('not_found',404);}
    const v=Number(match[2]);
    if(!ID.test(id)||!Number.isSafeInteger(v)||v<1)return fail('not_found',404);
-   if(!compiledCatalogue&&Object.hasOwn(THIRD_BATCH_SCHEMAS,id))return fail("not_available",404);
+   if(!visible(id))return fail("not_available",404);
    const r=await rowFor(env,id,v);
    if(!r)return fail('not_available',404);
    manifestOf(r,true);

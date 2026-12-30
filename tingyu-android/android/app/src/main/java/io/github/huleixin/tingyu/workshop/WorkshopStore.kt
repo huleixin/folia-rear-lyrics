@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.system.Os
 import android.system.OsConstants
 import android.util.Base64
+import io.github.huleixin.tingyu.BuildConfig
 import io.github.huleixin.tingyu.RearNativeTrack
 import io.github.huleixin.tingyu.ThemeWorkshopProjection
 import io.github.huleixin.tingyu.RearFixedBuiltinMode
@@ -56,6 +57,15 @@ internal class WorkshopDisk(context:Context, dirName:String = "stage-workshop-v1
 internal fun workshopProEntitled(a:ProEntitlementRecord,now:Long=System.currentTimeMillis()):Boolean =
     a.hasUnifiedPro(now)
 
+/** Namespace is captured by the original verified store, never inferred from newly selected channel. */
+internal fun fourthEntryAccessAllowed(id:String,resourceNamespace:String,activeNamespace:String,hostVersion:Int,
+    betaExpiryMs:Long?,now:Long,subscribeEntitlement:Boolean=true):Boolean {
+    if(!WorkshopThirdBatch.isFourth(id)||!subscribeEntitlement)return true
+    if(resourceNamespace!=activeNamespace)return false
+    return if(resourceNamespace=="stable-v4") hostVersion>=627
+    else resourceNamespace=="private_beta-v4"&&betaExpiryMs?.let{it==0L||it>now}==true
+}
+
 /** First-frame decision, not a new capability or entitlement. The unknown local inspect must
  * finish before we can tell whether the user has a saved workshop stage. Definite local
  * invalidity/absent intent settles even if an unrelated request is still running. */
@@ -74,7 +84,8 @@ internal class WorkshopStore internal constructor(
     private val testEntitlementReadPending:(()->Boolean)?=null,
     legacyCatalogueLedger:WorkshopPersistence?=null,
     legacyCataloguePolicy:WorkshopPolicy?=null,
-    minimumCatalogueSequence:Long=1L
+    minimumCatalogueSequence:Long=1L,
+    private val resourceNamespace:String=WorkshopOnlineBootstrap.catalogueNamespace(context)
 ) {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO.limitedParallelism(3))
     private val startupAccessCheck=java.util.concurrent.atomic.AtomicBoolean(subscribeEntitlement&&policy!=null&&transport!=null)
@@ -239,8 +250,8 @@ internal class WorkshopStore internal constructor(
     internal fun fixedGeneration()=repository.fixedBuiltinGeneration()
     internal fun fixedCandidates()=repository.fixedBuiltinCandidates().let{it.copy(rows=it.rows.filter{c->betaEntryAllowed(c.id)})}
     internal fun fixedCandidate(id:String,version:Int,sha:String,generation:Long)=if(betaEntryAllowed(id))repository.fixedBuiltinCandidate(id,version,sha,generation)else null
-    private fun betaEntryAllowed(id:String)=!WorkshopThirdBatch.isFourth(id)||!subscribeEntitlement||
-        (WorkshopOnlineBootstrap.catalogueNamespace(app)=="private_beta-v4"&&betaExpiryMs?.let{it==0L||it>System.currentTimeMillis()}==true)
+    private fun betaEntryAllowed(id:String):Boolean = fourthEntryAccessAllowed(id,resourceNamespace,
+        WorkshopOnlineBootstrap.catalogueNamespace(app),BuildConfig.VERSION_CODE,betaExpiryMs,System.currentTimeMillis(),subscribeEntitlement)
     internal fun lspFixedSelected()=if(lspRear())repository.fixedSelectedRear()?.takeIf{betaEntryAllowed(it.candidate.id)}else null
     internal fun lspFixedDescriptor()=if(lspRear())repository.cachedStage("rear")?.takeIf{betaEntryAllowed(it.optJSONObject("manifest")?.optString("id").orEmpty())}else null
     fun close(){rearPrefs.unregisterOnSharedPreferenceChangeListener(rearCapabilityListener);RearHostUpdates.unobserve(hostListener);betaPrefs.unregisterOnSharedPreferenceChangeListener(betaListener);scope.cancel()}

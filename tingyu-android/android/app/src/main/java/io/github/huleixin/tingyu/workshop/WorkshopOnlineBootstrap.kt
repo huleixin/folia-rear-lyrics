@@ -28,8 +28,11 @@ internal object WorkshopOnlineBootstrap {
     internal fun activeChannel(@Suppress("UNUSED_PARAMETER") context:Context):String = "stable"
     internal fun privateV4NamespaceEligible(debug:Boolean,packageName:String,hostVersion:Int,channel:String):Boolean =
         !debug&&packageName==UpdateTrustAnchors.APP_ID&&hostVersion>=618&&channel=="private_beta"
+    internal fun stableV4NamespaceEligible(debug:Boolean,packageName:String,hostVersion:Int):Boolean =
+        !debug&&packageName==UpdateTrustAnchors.APP_ID&&hostVersion>=627
     internal fun catalogueNamespace(context:Context):String =
-        if(privateV4NamespaceEligible(BuildConfig.DEBUG,context.packageName,BuildConfig.VERSION_CODE,UpdateStateStore(context).getPreferredChannel("stable")))"private_beta-v4" else activeChannel(context)
+        if(privateV4NamespaceEligible(BuildConfig.DEBUG,context.packageName,BuildConfig.VERSION_CODE,UpdateStateStore(context).getPreferredChannel("stable")))"private_beta-v4"
+        else if(stableV4NamespaceEligible(BuildConfig.DEBUG,context.packageName,BuildConfig.VERSION_CODE))"stable-v4" else activeChannel(context)
     internal fun betaV4Authorized(context:Context):Boolean =
         catalogueNamespace(context)=="private_beta-v4"&&io.github.huleixin.tingyu.update.BetaAuthStore(context.applicationContext).loadAuthorization()?.isCurrentlyValid()==true
     fun create(context:Context):WorkshopStore {
@@ -38,9 +41,11 @@ internal object WorkshopOnlineBootstrap {
         return try {
             val stableV3=BuildConfig.VERSION_CODE>=610
             val stableV2=BuildConfig.VERSION_CODE>=608
-            val transport=WorkshopStableTransport(app,STABLE_HOSTS,previewCatalog=!stableV2&&BuildConfig.VERSION_CODE>=601,previewCatalogueVersion=if(BuildConfig.VERSION_CODE>=602)2 else 1,stableCatalogueV2=stableV2,stableCatalogueV3=stableV3)
-            val policy=WorkshopPolicy(BuildConfig.VERSION_CODE,"stable",STABLE_SIGNING_PUBLIC_KEY_SPKI,AndroidWorkshopBase64,transport::approvedUrl,setOf("front","rear"))
-            if(catalogueNamespace(app)=="private_beta-v4"){
+            val namespace=catalogueNamespace(app)
+            val stableV4=namespace=="stable-v4"
+            val transport=WorkshopStableTransport(app,STABLE_HOSTS,previewCatalog=!stableV2&&BuildConfig.VERSION_CODE>=601,previewCatalogueVersion=if(BuildConfig.VERSION_CODE>=602)2 else 1,stableCatalogueV2=stableV2,stableCatalogueV3=stableV3,stableCatalogueV4=stableV4)
+            val policy=WorkshopPolicy(BuildConfig.VERSION_CODE,"stable",STABLE_SIGNING_PUBLIC_KEY_SPKI,AndroidWorkshopBase64,transport::approvedUrl,setOf("front","rear"),stableV4Catalogue=stableV4)
+            if(namespace=="private_beta-v4"){
                 // One existing private beta proof exchange per network operation, shared
                 // within this store; offline cold-start still reads the prior signed ledger.
                 val protected by lazy { access(app).transport }
@@ -49,7 +54,7 @@ internal object WorkshopOnlineBootstrap {
                 return WorkshopStore(app,previewPolicy,preview,WorkshopDisk(app,"stage-workshop-private-v4"),
                     legacyCatalogueLedger=WorkshopDisk(app,"stage-workshop-stable-v3"),
                     legacyCataloguePolicy=historicalStablePolicy(app,BuildConfig.VERSION_CODE),
-                    minimumCatalogueSequence=4_000_000_000L)
+                    minimumCatalogueSequence=4_000_000_000L,resourceNamespace=namespace)
             }
             // The old private ledger is only inspected after an explicit successful stable install.
             // It is never a selector, a network source, or input to the stable ledger's trust floors.
@@ -63,10 +68,13 @@ internal object WorkshopOnlineBootstrap {
                 }
                 WorkshopRepository(betaPolicy,offline,readOnly,AndroidWorkshopBase64,{false},supportedTargets=setOf("front","rear"))
             }
-            val previousLedger=WorkshopDisk(app,if(stableV3)"stage-workshop-stable-v2" else "stage-workshop-stable-v1")
+            val previousLedger:WorkshopPersistence=if(stableV4) object:WorkshopPersistence {
+                override fun read():ByteArray? = listOf("stage-workshop-stable-v3","stage-workshop-stable-v2","stage-workshop-stable-v1").firstNotNullOfOrNull { WorkshopDisk(app,it).read() }
+                override fun replace(bytes:ByteArray){throw WorkshopException("read_only")}
+            } else WorkshopDisk(app,if(stableV3)"stage-workshop-stable-v2" else "stage-workshop-stable-v1")
             if(stableV2){
                 val historicalPolicy=historicalStablePolicy(app,BuildConfig.VERSION_CODE)
-                WorkshopStore(app,policy,transport,WorkshopDisk(app,if(stableV3)"stage-workshop-stable-v3" else "stage-workshop-stable-v2"),legacyParameters={id -> legacy.legacyParameterOverrides(id)},legacyCatalogueLedger=previousLedger,legacyCataloguePolicy=historicalPolicy,minimumCatalogueSequence=if(stableV3)3_000_000_000L else 2_000_000_000L)
+                WorkshopStore(app,policy,transport,WorkshopDisk(app,if(stableV4)"stage-workshop-stable-v4" else if(stableV3)"stage-workshop-stable-v3" else "stage-workshop-stable-v2"),legacyParameters={id -> legacy.legacyParameterOverrides(id)},legacyCatalogueLedger=previousLedger,legacyCataloguePolicy=historicalPolicy,minimumCatalogueSequence=if(stableV4)5_000_000_000L else if(stableV3)3_000_000_000L else 2_000_000_000L,resourceNamespace=namespace)
             }else WorkshopStore(app,policy,transport,previousLedger,legacyParameters={id -> legacy.legacyParameterOverrides(id)})
         }catch(_:Exception){WorkshopStore(app,null,null)}
     }

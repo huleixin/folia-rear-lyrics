@@ -320,4 +320,48 @@ class WorkshopStableTransportTest {
         assertEquals(null, stablePackMgr.state.value.errorCode)
         assertEquals(true, betaLedger.isFile)
     }
+    @Test fun stableV4IsSeparateFromOldPublicAndPrivatePathsWithNoBetaHeaders() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val primary="feedback.20262000.xyz";val backup="tingyu-feedback-api.2473297053.workers.dev"
+        val old=WorkshopStableTransport(context,listOf(primary),stableCatalogueV2=true,stableCatalogueV3=true)
+        val modern=WorkshopStableTransport(context,listOf(primary),stableCatalogueV2=true,stableCatalogueV3=true,stableCatalogueV4=true)
+        val path="/api/stage-workshop/stable-v4/packages/ext%3Atingyu.letterpress/1"
+        val url="https://$primary$path"
+        assertTrue(modern.approvedUrl(url));assertFalse(old.approvedUrl(url))
+        assertFalse(modern.approvedUrl(url.replace("stable-v4","stable-v3")))
+        assertFalse(modern.approvedUrl(url.replace("stable-v4","private_beta/v4")))
+        assertFalse(modern.approvedUrl(url.replace("/1","/2")))
+        assertTrue(modern.approvedUrl("https://$primary/api/stage-workshop/stable/packages/ext%3Acloudy.huanjing/3"))
+        assertTrue(modern.approvedUrl("https://$primary/api/stage-workshop/stable-v4/packages/ext%3Atingyu.cinerama/1"))
+        assertFalse(WorkshopOnlineBootstrap.stableV4NamespaceEligible(false,"io.github.huleixin.tingyu",626))
+        assertTrue(WorkshopOnlineBootstrap.stableV4NamespaceEligible(false,"io.github.huleixin.tingyu",627))
+        assertFalse(WorkshopOnlineBootstrap.stableV4NamespaceEligible(true,"io.github.huleixin.tingyu",627))
+        assertFalse(WorkshopOnlineBootstrap.stableV4NamespaceEligible(false,"io.github.huleixin.tingyu.drive",627))
+        val now=1_800_000_000_000L
+        val pro=ProAuthStore(context);pro.clearDeviceBinding();pro.saveEntitlement(unifiedPro(now))
+        io.github.huleixin.tingyu.update.BetaAuthStore(context).clearAuthorization()
+        val blob=byteArrayOf(1,2,3);val raw=JSONObject().put("id","ext:tingyu.letterpress")
+        val entry=WorkshopEntry(WorkshopManifest(raw,"ext:tingyu.letterpress",1,"pro",setOf("front","rear"),true),url,blob.size,blob.sha256())
+        var deny=false;val trace=mutableListOf<String>()
+        val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).addInterceptor{chain->
+            val req=chain.request();trace+=req.url.host+req.url.encodedPath
+            assertNull(req.header("X-Beta-Token"));assertNull(req.header("X-Beta-Signature"))
+            val builder=Response.Builder().request(req).protocol(Protocol.HTTP_1_1).message("fixture")
+            if(req.url.host==primary){
+                if(deny)return@addInterceptor builder.code(403).body("{}".toResponseBody()).build()
+                throw java.io.IOException("fixture primary unavailable")
+            }
+            if(req.url.encodedPath.endsWith("/pro-ticket")){
+                assertEquals("/api/stage-workshop/stable-v4/pro-ticket",req.url.encodedPath)
+                assertEquals(pro.loadEntitlement().deviceToken,req.header("X-Pro-Token"));assertTrue(!req.header("X-Pro-Signature").isNullOrBlank())
+                return@addInterceptor builder.code(200).body("{\"token\":\"fixture\"}".toResponseBody()).build()
+            }
+            assertEquals(path,req.url.encodedPath);assertEquals("Bearer fixture",req.header("Authorization"))
+            builder.code(200).body(blob.toResponseBody()).build()
+        }.build()
+        val t=WorkshopStableTransport(context,listOf(primary,backup),client=client,clock={now},stableCatalogueV2=true,stableCatalogueV3=true,stableCatalogueV4=true)
+        assertArrayEquals(blob,t.getPackage(entry,{false}){});assertEquals(3,trace.size);assertTrue(trace[0].startsWith(primary));assertTrue(trace[2].startsWith(backup))
+        trace.clear();deny=true;assertTrue(runCatching{t.getPackage(entry,{false}){}}.isFailure);assertEquals(1,trace.size)
+        pro.clearDeviceBinding();trace.clear();assertTrue(runCatching{t.getPackage(entry,{false}){}}.isFailure);assertTrue(trace.isEmpty())
+    }
 }

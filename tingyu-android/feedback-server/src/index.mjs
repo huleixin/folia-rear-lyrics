@@ -160,7 +160,7 @@ async function route(req, env, trace, ctx) {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204 });
   if (p.startsWith('/api/stage-workshop/test/')) return routeStageWorkshopQa(req,env,workshopQaDeps);
   if (p.startsWith('/api/stage-workshop/stable/')) return routeStageWorkshopStable(req, env);
-  if (p.startsWith('/api/stage-workshop/stable-v2/') || p.startsWith('/api/stage-workshop/stable-v3/')) return routeStageWorkshopStableV2(req, env);
+  if (p.startsWith('/api/stage-workshop/stable-v2/') || p.startsWith('/api/stage-workshop/stable-v3/') || p.startsWith('/api/stage-workshop/stable-v4/')) return routeStageWorkshopStableV2(req, env);
   if (p.startsWith('/api/stage-workshop/mobile-preview-v1/') || p === '/api/stage-workshop/mobile-preview-v2/catalog') return routeStageWorkshopPreview(req,env);
 
   // Public user feedback & signed update policy endpoints (zero impact from admin auth)

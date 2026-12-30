@@ -12,4 +12,17 @@ public class ThemeRearPackagesTest {
    m.put("minVersionCode",615);assertFalse(ThemeRearPackages.exactStableTheme138History(m,617));m.put("minVersionCode",616).put("channel","private_beta");assertFalse(ThemeRearPackages.exactStableTheme138History(m,617));
    m.put("channel","stable").put("themeBuildId","wrong");assertFalse(ThemeRearPackages.exactStableTheme138History(m,617));m.put("themeBuildId",ThemeWorkshopProjection.MAML_138).put("sha256","000");assertFalse(ThemeRearPackages.exactStableTheme138History(m,617));
  }
+ @Test public void exactStable139HistoryIs627OnlyAndPinsCompleteCnbIdentity()throws Exception{
+   JSONObject m=new JSONObject().put("channel","stable").put("protocolVersion",2).put("minVersionCode",627).put("themeVersion","1.2.39")
+       .put("themeBuildId",ThemeWorkshopProjection.MAML_139).put("rendererVersion",ThemeWorkshopProjection.JS_139)
+       .put("sha256","009a8700bc346d17ad22b62dd727da0e74cf21a8b1ea6c6afcdb65124d90ce84").put("fileSize",11424418)
+       .put("downloadUrl","https://cnb.cool/tingyu-2026/releases/-/releases/download/theme-v1.2.39/tingyu-theme-1.2.39.zip");
+   assertFalse(ThemeRearPackages.exactStableTheme139History(m,626));assertTrue(ThemeRearPackages.exactStableTheme139History(m,627));
+   assertFalse(ThemeRearPackages.exactStableTheme139History(new JSONObject(m.toString()).put("minVersionCode",619),627));
+   assertFalse(ThemeRearPackages.exactStableTheme139History(new JSONObject(m.toString()).put("channel","private_beta"),627));
+   assertFalse(ThemeRearPackages.exactStableTheme139History(new JSONObject(m.toString()).put("rendererVersion",ThemeWorkshopProjection.JS_138),627));
+   assertFalse(ThemeRearPackages.exactStableTheme139History(new JSONObject(m.toString()).put("sha256","wrong"),627));
+   assertFalse(ThemeRearPackages.exactStableTheme139History(new JSONObject(m.toString()).put("fileSize",11424417),627));
+   assertFalse(ThemeRearPackages.exactStableTheme139History(new JSONObject(m.toString()).put("downloadUrl","https://github.com/fixture.zip"),627));
+ }
 }

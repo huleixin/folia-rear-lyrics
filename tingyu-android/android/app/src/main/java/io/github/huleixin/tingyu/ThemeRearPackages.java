@@ -83,9 +83,29 @@ private static boolean compatibleFor(JSONObject m,int hostVersion){return m!=nul
          &&history.optInt("minVersionCode")==616&&ThemeWorkshopProjection.exactTheme138Build(history.optString("themeBuildId"))
          &&"5366c5d5016be9496e0e31802ada18c0f58379637db9bd5ec5683ed43aa2f563".equalsIgnoreCase(history.optString("sha256"));
  }
+ static boolean exactStableTheme139History(JSONObject history,int host){
+     return host>=627&&preferPublishedTheme(history,host)&&"1.2.39".equals(history.optString("themeVersion"))
+         &&history.optInt("minVersionCode")==627&&ThemeWorkshopProjection.exactTheme139Build(history.optString("themeBuildId"))
+         &&ThemeWorkshopProjection.JS_139.equals(history.optString("rendererVersion"))
+         &&history.optLong("fileSize")==11424418L
+         &&"009a8700bc346d17ad22b62dd727da0e74cf21a8b1ea6c6afcdb65124d90ce84".equalsIgnoreCase(history.optString("sha256"))
+         &&"https://cnb.cool/tingyu-2026/releases/-/releases/download/theme-v1.2.39/tingyu-theme-1.2.39.zip".equals(history.optString("downloadUrl"));
+ }
  private static JSONObject readStableManifest(Context c)throws Exception{
      JSONObject manifest=null;Exception failure=null;
      try{manifest=readStableManifestAt(stableManifestUrl());}catch(Exception e){failure=e;}
+     // 627+ discovers the reviewed public 1.2.39 history; never publish over the old
+     // canonical pointer (its older minVersionCode protects older Android hosts).
+     if(BuildConfig.VERSION_CODE>=627&&(!preferPublishedTheme(manifest,BuildConfig.VERSION_CODE)
+         ||compareThemeVersions(manifest,new JSONObject().put("themeVersion","1.2.39"))<0
+         ||("1.2.39".equals(manifest.optString("themeVersion"))&&!exactStableTheme139History(manifest,BuildConfig.VERSION_CODE))))try{
+         JSONObject history=readStableManifestAt(stableHistoryUrl("1.2.39"));
+         if(!exactStableTheme139History(history,BuildConfig.VERSION_CODE))throw new IOException("theme_history_mismatch");
+         return history;
+     }catch(Exception e){
+         synchronized(ThemeRearPackages.class){if(exactStableTheme139History(latest,BuildConfig.VERSION_CODE))throw e;}
+         if(manifest!=null&&"1.2.39".equals(manifest.optString("themeVersion")))manifest=null;
+     }
      // Keep the canonical stable pointer compatible with pre-608 hosts. New hosts
      // independently discover the reviewed versioned package without changing old readers.
      if(BuildConfig.VERSION_CODE>=616&&(!preferPublishedTheme(manifest,BuildConfig.VERSION_CODE)

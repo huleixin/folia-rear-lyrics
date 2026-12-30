@@ -304,9 +304,10 @@ internal class WorkshopStableTransport(
     private val previewCatalogueVersion:Int=1,
     private val stableCatalogueV2:Boolean=false,
     private val stableCatalogueV3:Boolean=false,
+    private val stableCatalogueV4:Boolean=false,
 ):WorkshopTransport {
     private val stablePrefix="/api/stage-workshop/stable/"
-    private val stableV2Prefix=if(stableCatalogueV3)"/api/stage-workshop/stable-v3/" else "/api/stage-workshop/stable-v2/"
+    private val stableV2Prefix=if(stableCatalogueV4)"/api/stage-workshop/stable-v4/" else if(stableCatalogueV3)"/api/stage-workshop/stable-v3/" else "/api/stage-workshop/stable-v2/"
     private val firstBatch=setOf(WORKSHOP_SWEET_ID,WORKSHOP_SCENE_ID,WORKSHOP_PIXEL_ID,WORKSHOP_MOON_ID)
     private val previewPrefix="/api/stage-workshop/mobile-preview-v1/"
     private val prefix=if(stableCatalogueV2)stableV2Prefix else if(previewCatalog&&previewCatalogueVersion==2)"/api/stage-workshop/mobile-preview-v2/" else if(previewCatalog)previewPrefix else stablePrefix
@@ -352,7 +353,10 @@ internal class WorkshopStableTransport(
             stableV2Prefix->id !in firstBatch&&(id !in WORKSHOP_SECOND_BATCH_RENDERERS||version==2)
             else->false
         }else (pathPrefix==previewPrefix)==(id in WORKSHOP_SECOND_BATCH_RENDERERS)
-        return if(WORKSHOP_ID.matches(id)&&routeAllowed&&!WorkshopThirdBatch.isFourth(id))id to version else null
+        // Fourth batch remains strictly private on historical stable routes; the new public
+        // stable-v4 route admits only the exact reviewed version. Signed catalogue policy pins bytes.
+        val fourthAllowed=!WorkshopThirdBatch.isFourth(id)||(stableCatalogueV4&&pathPrefix==stableV2Prefix&&version==1)
+        return if(WORKSHOP_ID.matches(id)&&routeAllowed&&fourthAllowed)id to version else null
     }
 
     private fun isApprovedCnbPackageUrl(u:URI):Boolean {
@@ -424,7 +428,7 @@ internal class WorkshopStableTransport(
         for(host in hosts) {
             if(canceled())throw WorkshopException("canceled")
             val req=Request.Builder().url("https://$host${prefix}catalog").header("Accept-Encoding","identity").build()
-            try { return readBytes(req,"catalog",WORKSHOP_CATALOG_LIMIT,null,canceled){} }
+            try { return readBytes(req,"catalog",if(stableCatalogueV4)WORKSHOP_V4_CATALOG_LIMIT else WORKSHOP_CATALOG_LIMIT,null,canceled){} }
             catch(e:WorkshopException) { lastError=e }
         }
         throw lastError?:WorkshopException("network_io")

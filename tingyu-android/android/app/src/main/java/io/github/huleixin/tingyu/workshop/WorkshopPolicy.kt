@@ -174,7 +174,8 @@ internal class WorkshopPolicy(
     private val hostVersion:Int, private val channel:String,
     publicKeySpki:String, private val b64:WorkshopBase64, private val approvedUrl:(String)->Boolean,
     private val supportedTargets:Set<String> = setOf("front"),
-    private val privateV4Catalogue:Boolean=false
+    private val privateV4Catalogue:Boolean=false,
+    private val stableV4Catalogue:Boolean=false
 ) {
     private val key:ECPublicKey=(KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(b64.decode(publicKeySpki))) as? ECPublicKey?:throw WorkshopException("trust"))
         .also { val parameters=AlgorithmParameters.getInstance("EC");parameters.init(ECGenParameterSpec("secp256r1"));val p=parameters.getParameterSpec(ECParameterSpec::class.java)
@@ -246,6 +247,12 @@ internal class WorkshopPolicy(
         val m=manifest(root.getJSONObject("manifest"))
         val size=root.integer("size");demand(size in 1..workshopZipLimit(m.abi,m.id),"zip_size")
         val hash=root.text("sha256");demand(WORKSHOP_HASH.matches(hash))
+        if(channel=="stable"&&WorkshopThirdBatch.isFourth(m.id)) {
+            val path=runCatching{java.net.URI(url).rawPath.replace("ext%3A","ext:").replace("ext%3a","ext:")}.getOrNull()
+            demand(stableV4Catalogue&&hostVersion>=627&&m.access=="pro"&&m.version==1&&
+                path=="/api/stage-workshop/stable-v4/packages/${m.id}/1"&&
+                FixedBuiltinReviewed.pinFor(m.id,m.version)?.sha==hash,"fourth_stable_pin")
+        }
         val preview=if(root.has("preview")){
             demand((m.abi==2&&(m.id==WORKSHOP_SWEET_ID||m.id in WORKSHOP_DATA_RENDERERS))||(m.abi==1&&m.access=="pro"&&m.json.integer("minAppVersionCode")>=608),"preview_target")
             val p=root.getJSONObject("preview");p.exact(setOf("mime","width","height","sha256","base64"))
@@ -261,17 +268,18 @@ internal class WorkshopPolicy(
     }
     fun catalog(envelope:ByteArray, now:Long, requireFresh:Boolean=true):WorkshopCatalog {
         try{
-            val limit=if(privateV4Catalogue)WORKSHOP_V4_CATALOG_LIMIT else WORKSHOP_CATALOG_LIMIT
+            val limit=if(privateV4Catalogue||stableV4Catalogue)WORKSHOP_V4_CATALOG_LIMIT else WORKSHOP_CATALOG_LIMIT
             val root=StrictWorkshopJson.objectOf(envelope,limit)
             root.exact(setOf("payload","signature"))
             val payload=b64.decode(root.text("payload",limit));val signature=b64.decode(root.text("signature",256))
             demand(signature.size in 8..72,"signature")
             demand(Signature.getInstance("SHA256withECDSA").run{initVerify(key);update(payload);verify(signature)},"signature")
-            val c=StrictWorkshopJson.objectOf(payload,if(privateV4Catalogue)512*1024 else 256*1024)
+            val c=StrictWorkshopJson.objectOf(payload,if(privateV4Catalogue||stableV4Catalogue)512*1024 else 256*1024)
             c.exact(setOf("schemaVersion","sequence","issuedAt","expiresAt","channel","entries","revoked"))
             demand(c.integer("schemaVersion")==1&&c.text("channel")==channel,"channel")
             val seq=c.longInt("sequence");val issued=c.longInt("issuedAt");val expires=c.longInt("expiresAt")
             demand(seq>0&&issued>0&&expires>issued&&expires-issued<=86400000,"catalog_clock")
+            if(stableV4Catalogue)demand(channel=="stable"&&hostVersion>=627&&seq>=5_000_000_000L,"catalog_namespace")
             if(requireFresh)demand(issued<=now+300000&&expires>now,"catalog_expired")
             val entries=c.getJSONArray("entries");demand(entries.length()<=64)
             val result=ArrayList<WorkshopEntry>()

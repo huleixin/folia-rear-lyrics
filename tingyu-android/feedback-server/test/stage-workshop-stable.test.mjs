@@ -974,9 +974,90 @@ test('610 compiled painters stage independently and retain paid-Pro download and
   const request=await device.signReq(P+'/pro-ticket',{id,versionCode:1},auth.deviceToken);
   const ticket=await f.call(P+'/pro-ticket',{method:'POST',headers:request.headers,body:await request.text()});assert.equal(ticket.status,200,await ticket.clone().text());
   const token=(await ticket.json()).token,download=await f.call(path,{headers:{Authorization:'Bearer '+token}});assert.equal(download.status,200);assert.deepEqual(Buffer.from(await download.arrayBuffer()),pack.zip);
+  // New stable-v4 clients still read old compiled resources through their own route;
+  // older namespace tickets cannot be replayed against new namespace.
+  const V4='/api/stage-workshop/stable-v4',v4path=V4+'/packages/'+encodeURIComponent(id)+'/1';
+  assert.equal((await f.call(v4path,{headers:{Authorization:'Bearer '+token}})).status,403);
+  const v4req=await device.signReq(V4+'/pro-ticket',{id,versionCode:1},auth.deviceToken);
+  const v4ticket=await f.call(V4+'/pro-ticket',{method:'POST',headers:v4req.headers,body:await v4req.text()});assert.equal(v4ticket.status,200);
+  const v4download=await f.call(v4path,{headers:{Authorization:'Bearer '+(await v4ticket.json()).token}});assert.equal(v4download.status,200);assert.deepEqual(Buffer.from(await v4download.arrayBuffer()),pack.zip);
   const retired=await post(A+'/scene/retire',{confirm:true,id,versionCode:1,sha256:pack.sha256});assert.equal(retired.status,200,await retired.text());
   assert.equal((await f.call(path,{headers:{Authorization:'Bearer '+token}})).status,404);
  }
  const legacy=await(await f.call('/api/stage-workshop/stable/catalog')).json();assert.equal(JSON.parse(Buffer.from(legacy.payload,'base64').toString()).entries.length,1);
  f.sql.close();
+});
+
+
+test('627 formal fourth batch exact six-byte pins, atomic activation, isolated old catalogues and paid-Pro downloads', {skip:!process.env.WORKSHOP_FOURTH_PACK_DIR}, async()=>{
+ const {STABLE_V4_APPROVED}=await import('../src/stage-workshop-stable-v2.mjs');
+ const d=process.env.WORKSHOP_FOURTH_PACK_DIR,f=fixture(),pub=setupWorkshopEnv(f);
+ try{
+ const A='/api/admin/stage-workshop/stable-v2',P='/api/stage-workshop/stable-v4',OLD='/api/stage-workshop/stable-v3',headers={...admin,'X-Tingyu-Product':'android'};
+ const post=(path,body)=>f.call(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const baseline=makeStagePackage({id:'ext:test.formal-fourth-baseline'});
+ assert.equal((await f.call('/api/admin/stage-workshop/stable/package',{method:'PUT',headers,body:baseline.zipBytes})).status,201);
+ assert.equal((await post('/api/admin/stage-workshop/stable/activate',{confirm:true})).status,200);
+ const cat=async(path,host='https://feedback.20262000.xyz')=>{
+  const r=await worker.fetch(new Request(host+path+'/catalog'),f.env);assert.equal(r.status,200,await r.clone().text());
+  const env=await r.json(), raw=Buffer.from(env.payload,'base64');
+  assert.equal(verify('sha256',raw,pub,Buffer.from(env.signature,'base64')),true);
+  return JSON.parse(raw.toString());
+ };
+ const oldBefore=await cat(OLD),before=await cat(P);
+ assert.equal(before.entries.length,1); assert.ok(before.sequence>=5_000_000_000);
+ const entries=Object.entries(STABLE_V4_APPROVED).map(([id,pin])=>({id,versionCode:1,sha256:pin[0],previewSha256:pin[2]}));
+ const action={confirm:true,entries,licenseReviewed:true,compatibilityReviewed:true,securityReviewed:true};
+ assert.equal((await post(A+'/fourth/activate',action)).status,409);
+ for(const [i,e] of entries.entries()){
+  const slug=e.id.split('.')[1],bin=readFileSync(join(d,slug+'-v1.zip')),preview=readFileSync(join(d,slug+'.webp'));
+  const bad=Buffer.from(bin);bad[bad.length-1]^=1;
+  assert.equal((await f.call(A+'/scene/package',{method:'PUT',headers,body:bad})).status,400);
+  const pack=await f.call(A+'/scene/package',{method:'PUT',headers,body:bin});assert.equal(pack.status,201,await pack.clone().text());
+  const previewHeaders={...headers,'X-Stage-ID':e.id,'X-Stage-Version':'1','Content-Type':'image/webp'};
+  if(i===0)assert.equal((await f.call(A+'/scene/preview',{method:'PUT',headers:previewHeaders,body:PREVIEW_WEBP})).status,409);
+  const p=await f.call(A+'/scene/preview',{method:'PUT',headers:previewHeaders,body:preview});assert.equal(p.status,200,await p.clone().text());
+  assert.equal((await post(A+'/scene/activate',{...action,id:e.id,versionCode:1,sha256:e.sha256})).status,409);
+  if(i<5)assert.equal((await post(A+'/fourth/activate',action)).status,409);
+  assert.equal((await cat(P)).entries.length,1);
+ }
+ assert.equal((await post(A+'/fourth/activate',{...action,licenseReviewed:false})).status,409);
+ const activated=await post(A+'/fourth/activate',action); assert.equal(activated.status,200,await activated.clone().text());
+ const after=await cat(P),oldAfter=await cat(OLD);
+ assert.equal(after.entries.length,7);assert.ok(after.sequence>before.sequence);
+ const backup=await cat(P,'https://tingyu-feedback-api.2473297053.workers.dev');
+ assert.deepEqual(backup.entries,after.entries);assert.equal(backup.sequence,after.sequence);
+ assert.ok(after.entries.filter(e=>entries.some(x=>x.id===e.manifest.id)).every(e=>e.downloadUrl.startsWith('https://feedback.20262000.xyz'+P+'/packages/')));
+ assert.deepEqual(oldAfter.entries,oldBefore.entries);assert.deepEqual(oldAfter.revoked,oldBefore.revoked);
+ assert.equal((await post(A+'/fourth/activate',action)).status,200);
+ const anon=await f.call(A+'/fourth/state');assert.equal(anon.status,401);
+ const grants=async cardType=>{
+  const issued=await createAdminProCardsBatch(new Request('https://test.invalid/api/admin/pro/cards/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cardType,count:1})}),f.env,'admin');
+  const {codes}=await issued.json(),device=await createSignedDevice(randomUUID()),auth=await(await redeemProCard(await device.redemption(codes[0]),f.env)).json();assert.ok(auth.deviceToken);
+  return {device,token:auth.deviceToken};
+ };
+ const paid=await grants('full_lifetime'),partial=await grants('hifi_lifetime');
+ const getTicket=async(prefix,grant,id)=>{const r=await grant.device.signReq(prefix+'/pro-ticket',{id,versionCode:1},grant.token);return f.call(prefix+'/pro-ticket',{method:'POST',headers:r.headers,body:await r.text()});};
+ const tickets=[];
+ for(const e of entries){
+  const tail='/packages/'+encodeURIComponent(e.id)+'/1',path=P+tail;
+  assert.equal((await f.call(OLD+tail)).status,404);
+  assert.equal((await getTicket(OLD,paid,e.id)).status,404);
+  assert.equal((await f.call(path)).status,403);
+  assert.equal((await getTicket(P,partial,e.id)).status,403);
+  const ok=await getTicket(P,paid,e.id);assert.equal(ok.status,200,await ok.clone().text());const token=(await ok.json()).token;tickets.push([path,token]);
+  for(const host of ['https://feedback.20262000.xyz','https://tingyu-feedback-api.2473297053.workers.dev']){
+   const download=await worker.fetch(new Request(host+path,{headers:{Authorization:'Bearer '+token}}),f.env);assert.equal(download.status,200);
+   assert.equal(createHash('sha256').update(Buffer.from(await download.arrayBuffer())).digest('hex'),e.sha256);
+  }
+  assert.equal((await f.call(OLD+tail,{headers:{Authorization:'Bearer '+token}})).status,404);
+ }
+ assert.equal((await post(A+'/scene/retire',{...action,id:entries[0].id,versionCode:1,sha256:entries[0].sha256})).status,409);
+ assert.equal((await post(A+'/fourth/retire',action)).status,200);
+ const retired=await cat(P),unchanged=await cat(OLD);
+ assert.ok(retired.sequence>after.sequence);assert.equal(retired.entries.length,1);assert.equal(retired.revoked.length,6);
+ assert.deepEqual(unchanged.entries,oldBefore.entries);assert.deepEqual(unchanged.revoked,oldBefore.revoked);
+ for(const [path,token] of tickets)assert.equal((await f.call(path,{headers:{Authorization:'Bearer '+token}})).status,404);
+ assert.equal((await post(A+'/fourth/activate',action)).status,409);
+ }finally{f.sql.close();}
 });
