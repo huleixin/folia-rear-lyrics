@@ -296,7 +296,8 @@ internal fun UpdateDialogSurface(
                     )
                     val metaParts = buildList {
                         add("当前 v${state.currentVersionName}")
-                        if (manifest.apkSizeBytes > 0L) add(UpdateManager.formatSizeMb(manifest.apkSizeBytes))
+                        if (dl.isDelta && dl.totalBytes > 0L) add("增量包 ${UpdateManager.formatSizeMb(dl.totalBytes)}")
+                        else if (manifest.apkSizeBytes > 0L) add(UpdateManager.formatSizeMb(manifest.apkSizeBytes))
                     }
                     Text(
                         text = metaParts.joinToString(" · "),
@@ -443,9 +444,9 @@ internal fun UpdateDialogSurface(
                 DownloadPhase.AWAITING_CELLULAR_CONFIRM -> "继续下载（移动网络）"
                 DownloadPhase.DOWNLOADING -> {
                     val pct = dl.progressFraction?.let { "${(it * 100).toInt()}%" } ?: "下载中"
-                    "正在下载 $pct"
+                    if (dl.isDelta) "正在下载增量包 $pct" else "正在下载 $pct"
                 }
-                DownloadPhase.VERIFYING -> "校验安装包签名中…"
+                DownloadPhase.VERIFYING -> if (dl.isDelta) "正在合成安装包…" else "校验安装包签名中…"
                 DownloadPhase.READY_TO_INSTALL -> "立即安装"
                 DownloadPhase.AWAITING_INSTALL_PERMISSION -> "授权安装权限"
                 DownloadPhase.FAILED -> "重试下载"
@@ -838,7 +839,7 @@ private fun UpdateDownloadStatusBlock(
                     }
                     Text(sizeInfo, color = colors.muted, fontSize = 12.sp)
                     val rightInfo = if (dl.phase == DownloadPhase.VERIFYING) {
-                        "校验签名中…"
+                        if (dl.isDelta) "合成安装包…" else "校验签名中…"
                     } else {
                         val pctText = fraction?.let { "${(it * 100).toInt()}% · " }.orEmpty()
                         val speedText = formatSpeed(dl.speedBytesPerSec)

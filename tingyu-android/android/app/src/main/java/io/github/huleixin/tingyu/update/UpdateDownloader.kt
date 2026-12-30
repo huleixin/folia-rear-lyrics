@@ -1,12 +1,16 @@
 package io.github.huleixin.tingyu.update
 
 import android.content.Context
+import io.github.huleixin.tingyu.BuildConfig
+import java.util.UUID
 import android.os.StatFs
 import android.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -26,6 +30,7 @@ class UpdateDownloader(
     private val context: Context,
     private val httpClient: OkHttpClient = defaultDownloadHttpClient(),
 ) {
+    private val downloadMutex = Mutex()
     fun updatesDirectory(): File = File(context.filesDir, "updates").apply { mkdirs() }
 
     fun targetApkFile(manifest: UpdateManifest): File =
@@ -47,7 +52,7 @@ class UpdateDownloader(
     }
 
     sealed class DownloadResult {
-        data class Success(val apkFile: File, val node: DownloadMirror) : DownloadResult()
+        data class Success(val apkFile: File, val node: DownloadMirror, val usedDelta: Boolean = false) : DownloadResult()
         data class NodeFailure(val nodeId: String, val errorCode: String, val message: String)
         data class Failed(
             val errorCode: String,
@@ -60,7 +65,7 @@ class UpdateDownloader(
         manifest: UpdateManifest,
         preferredMirrorId: String = "",
         onProgress: (DownloadSnapshot) -> Unit,
-    ): DownloadResult = withContext(Dispatchers.IO) {
+    ): DownloadResult = downloadMutex.withLock { withContext(Dispatchers.IO) {
         val finalFile = targetApkFile(manifest)
         val partFile = partApkFile(manifest)
 
@@ -73,6 +78,19 @@ class UpdateDownloader(
             } else {
                 runCatching { finalFile.delete() }
             }
+        }
+
+        // A paused full download remains a full download. Otherwise try the signed, exact-base
+        // delta once; missing library, invalid baseline, corrupt transport and low space fall back.
+        if (!partFile.exists() && !File(partFile.parentFile, "${partFile.name}.enc").exists()) {
+            var deltaProgressSeen = false
+            val deltaResult = tryDelta(manifest, preferredMirrorId, finalFile) { snapshot ->
+                deltaProgressSeen = true
+                onProgress(snapshot)
+            }
+            if (deltaResult != null) return@withContext deltaResult
+            if (deltaProgressSeen) onProgress(DownloadSnapshot(phase = DownloadPhase.DOWNLOADING,
+                totalBytes = manifest.apkSizeBytes, isDelta = false))
         }
 
         // 检查可用存储空间（预留至少 32 MiB 安全余量）
@@ -100,8 +118,23 @@ class UpdateDownloader(
             } else {
                 partFile
             }
+            if (mirror.encoding == "aes-256-ctr") {
+                // Encrypted transport needs space for both ciphertext and resulting APK.
+                val need = manifest.apkSizeBytes * 2 + DeltaPolicy.STORAGE_RESERVE_BYTES - mirrorPartFile.length()
+                val free = runCatching { StatFs(updatesDirectory().absolutePath).availableBytes }.getOrDefault(0L)
+                if (free < need) {
+                    nodeFailures += DownloadResult.NodeFailure(mirror.id, "insufficient_storage", "加密下载需要额外存储空间。")
+                    continue
+                }
+            }
             val attempt = downloadFromSingleMirror(manifest, mirror, mirrorPartFile, finalFile, onProgress)
             if (attempt is DownloadResult.Success) {
+                if (mirror.encoding == "aes-256-ctr" &&
+                    ApkVerifier.computeFileSha256(attempt.apkFile) != manifest.sha256) {
+                    attempt.apkFile.delete()
+                    nodeFailures += DownloadResult.NodeFailure(mirror.id, "sha256_mismatch", "加密安装包完整性校验未通过。")
+                    continue
+                }
                 return@withContext attempt
             } else if (attempt is DownloadResult.Failed) {
                 nodeFailures += attempt.nodeFailures.ifEmpty {
@@ -119,6 +152,94 @@ class UpdateDownloader(
             errorMessage = nodeFailures.joinToString("；") { "${it.nodeId}: ${it.message}" }.ifBlank { "下载失败，请检查网络连接后重试。" },
             nodeFailures = nodeFailures,
         )
+    } }
+
+    private suspend fun tryDelta(
+        manifest: UpdateManifest,
+        preferredMirrorId: String,
+        finalFile: File,
+        onProgress: (DownloadSnapshot) -> Unit,
+    ): DownloadResult? {
+        if (manifest.deltaPackages.isEmpty()) return null
+        val source = File(context.applicationInfo.sourceDir)
+        val delta = try {
+            DeltaPolicy.select(manifest, BuildConfig.VERSION_CODE.toLong(), source,
+                !context.applicationInfo.splitSourceDirs.isNullOrEmpty())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            return null
+        } ?: return null
+        val available = runCatching { StatFs(updatesDirectory().absolutePath).availableBytes }.getOrDefault(0L)
+        if (available < DeltaPolicy.requiredSpace(delta, manifest.apkSizeBytes)) return null
+        val name = "tingyu-${manifest.latestVersionCode}-${manifest.sha256.take(12)}-delta-${delta.patchSha256.take(16)}"
+        // Safe on the serialized download path: remove only this target's abandoned temporary outputs.
+        updatesDirectory().listFiles()?.filter { it.name.startsWith("$name-") && it.name.endsWith(".rebuilt.apk") }
+            ?.forEach { it.delete() }
+        val patch = File(updatesDirectory(), "$name.patch")
+        val partial = File(updatesDirectory(), "$name.patch.part")
+        // Independent temporary output, never a file the installer can see while patching.
+        val reconstructed = File(updatesDirectory(), "$name-${UUID.randomUUID()}.rebuilt.apk")
+        var cancelled = false
+        try {
+            val mirrors = buildOrderedMirrors(delta.mirrors, preferredMirrorId)
+            val patchManifest = manifest.copy(apkSizeBytes = delta.patchSizeBytes, sha256 = delta.patchSha256,
+                downloadUrls = mirrors, deltaPackages = emptyList())
+            var node: DownloadMirror? = null
+            for (mirror in mirrors) {
+                coroutineContext.ensureActive()
+                val mirrorPart = if (mirror.encoding == "aes-256-ctr") File(partial.parentFile, "${partial.name}.enc") else partial
+                val attempt = downloadFromSingleMirror(patchManifest, mirror, mirrorPart, patch,
+                    onProgress = { snap -> onProgress(snap.copy(isDelta = true)) }, strictSize = true)
+                if (attempt is DownloadResult.Success) {
+                    if (patch.length() == delta.patchSizeBytes &&
+                        ApkVerifier.computeFileSha256(patch) == delta.patchSha256) {
+                        node = mirror
+                        break
+                    }
+                    // A corrupt mirror cannot feed the native decoder or be reused as a resume base.
+                    patch.delete()
+                    mirrorPart.delete()
+                } else if (attempt is DownloadResult.Failed && manifest.channel == "private_beta" && mirror.encoding.isEmpty() &&
+                    attempt.errorCode in setOf("credential_expired", "device_authorization_invalid")) {
+                    // Reuse existing private policy refresh; do not bypass an explicit denial via
+                    // an alternate node. Preserve the normal 401/403 handling in UpdateManager.
+                    return attempt.copy(nodeFailures = listOf(DownloadResult.NodeFailure(mirror.id,
+                        attempt.errorCode, attempt.errorMessage)))
+                }
+            }
+            if (node == null) return null
+            coroutineContext.ensureActive()
+            onProgress(DownloadSnapshot(phase = DownloadPhase.VERIFYING, downloadedBytes = delta.patchSizeBytes,
+                totalBytes = delta.patchSizeBytes, activeNodeId = node.id, activeNodeLabel = node.label, isDelta = true))
+            // Verify the current installed base again after download, before invoking the decoder.
+            if (source.length() != delta.baseSizeBytes || ApkVerifier.computeFileSha256(source) != delta.baseSha256) return null
+            val status = DeltaNative.apply(source.absolutePath, patch.absolutePath, reconstructed.absolutePath,
+                delta.baseSizeBytes, delta.patchSizeBytes, manifest.apkSizeBytes)
+            coroutineContext.ensureActive()
+            if (status != 0 || reconstructed.length() != manifest.apkSizeBytes) return null
+            if (ApkVerifier.computeFileSha256(reconstructed) != manifest.sha256) return null
+            // Same verifier as the complete download pipeline, before exposing the target file.
+            if (ApkVerifier.verifyDownloadedApk(context, reconstructed, manifest,
+                    BuildConfig.VERSION_CODE.toLong()) !is ApkVerifyResult.Valid) return null
+            coroutineContext.ensureActive()
+            if (!reconstructed.renameTo(finalFile)) return null
+            return DownloadResult.Success(finalFile, node, usedDelta = true)
+        } catch (ce: CancellationException) {
+            cancelled = true
+            throw ce
+        } catch (_: LinkageError) {
+            return null
+        } catch (_: Exception) {
+            return null
+        } finally {
+            reconstructed.delete()
+            patch.delete()
+            if (!cancelled) {
+                partial.delete()
+                File(partial.parentFile, "${partial.name}.enc").delete()
+            }
+        }
     }
 
     private suspend fun downloadFromSingleMirror(
@@ -127,6 +248,7 @@ class UpdateDownloader(
         partFile: File,
         finalFile: File,
         onProgress: (DownloadSnapshot) -> Unit,
+        strictSize: Boolean = false,
     ): DownloadResult {
         var resumeFrom = if (partFile.exists()) partFile.length() else 0L
         if (manifest.apkSizeBytes > 0L && resumeFrom > manifest.apkSizeBytes) {
@@ -143,7 +265,12 @@ class UpdateDownloader(
         }
 
         return try {
-            httpClient.newCall(reqBuilder.build()).execute().use { response ->
+            // Delta tickets must not be forwarded by redirects; stable assets may redirect to HTTPS CDN.
+            val client = if (strictSize) httpClient.newBuilder().followSslRedirects(false)
+                .followRedirects(manifest.channel != "private_beta" || mirror.encoding == "aes-256-ctr")
+                .connectTimeout(7, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+                .callTimeout(40, TimeUnit.SECONDS).build() else httpClient
+            client.newCall(reqBuilder.build()).execute().use { response ->
                 if (response.code == 416) {
                     // Range 越界：重置分片文件
                     runCatching { partFile.delete() }
@@ -209,6 +336,11 @@ class UpdateDownloader(
                             val read = input.read(buffer)
                             if (read < 0) break
                             if (read == 0) continue
+                            if (strictSize && downloaded + read > manifest.apkSizeBytes) {
+                                output.close()
+                                partFile.delete()
+                                return DownloadResult.Failed("size_overflow", "增量包超出签名清单规定大小。")
+                            }
                             output.write(buffer, 0, read)
                             downloaded += read
                             windowBytes += read
@@ -251,6 +383,10 @@ class UpdateDownloader(
 
                 if (finalFile.exists()) runCatching { finalFile.delete() }
                 if (mirror.encoding == "aes-256-ctr") {
+                    if (mirror.ciphertextSha256.isNotEmpty() && ApkVerifier.computeFileSha256(partFile) != mirror.ciphertextSha256) {
+                        partFile.delete()
+                        return DownloadResult.Failed("ciphertext_sha_mismatch", "加密下载包完整性校验未通过。")
+                    }
                     val keyBytes = Base64.decode(mirror.assetKeyB64, Base64.NO_WRAP)
                     val ivBytes = Base64.decode(mirror.ivB64, Base64.NO_WRAP)
                     if (keyBytes.size != 32 || ivBytes.size != 16) {

@@ -141,3 +141,14 @@
 1. 发布 `private_beta` 时，服务端与 `release-cli.mjs` 严禁修改 `stable` 与 `testing` 的更新策略，严禁同步至任何公开 CNB 静态分支或 GitHub Release。
 2. 旧版 `testing` 迁移通道仅允许引用 D1 中**已处于 `published` 状态的同 `versionCode` + `sha256` 的 `stable` 正式版本**，并强制禁止包含 `/api/beta/download` 地址。
 3. 正式发布后的版本可作为 `testing` 迁移目标，但不得暴露任何私有内测下载凭据；`release-cli.mjs` 在执行 `private_beta` 发布前后自动校验公开 `stable` 与 `testing` 策略未发生未经授权的变更。
+
+## 7. APK 增量更新（向后兼容的 Schema v1 扩展）
+
+- 增量是完整 APK 的传输优化，不是热更新，也不是动态执行代码。首次支持版本 Build 623 仍通过完整 APK 安装；后续版本可根据实际发布记录生成差分。
+- 可选 `deltaPackages` 数组参与既有 ECDSA-P256 规范化签名及候选审批摘要。每条绑定产品渠道、基线 releaseId / versionCode / SHA-256 / 文件长度、目标 releaseId / versionCode / SHA-256、差分算法、SHA-256、长度及下载节点。字段异常、缺失、协议未知时仅忽略差分，完整包策略仍可用。正式、内测及历史 testing 通道互不借用基线。
+- Android 仅使用当前已安装的原始 `ApplicationInfo.sourceDir`，拒绝 split APK 或无法精确命中哈希的基线；不扫描用户文件、不修改已安装 APK。HDiffPatch v5.1.3 MIT 的 HDIFFSF20/zlib 单线程解码器从已固定源代码编译，限制差分 32 MiB、目标 APK 512 MiB、步进工作区 512 KiB、I/O 缓冲 4 MiB、目标输出长度和剩余磁盘空间；差分过大（超过完整包 70%）不使用。
+- 下载后验证签名清单规定的差分 SHA-256，再次校验原始 APK SHA-256，合成临时 APK，验证完整目标 SHA-256、APK 包名、versionCode、原签名证书、SDK/ABI 和大小，然后复用现有安装器覆盖安装。失败清除失败差分及临时输出并下载完整包；取消不触发全量，私有票据失效走原 PoP 刷新，明确授权拒绝不会绕道公开节点。
+- 标准 `release-cli.mjs upload` 在上传完整包后，自动寻找最近三条同渠道已发布且代码 ≥623 的实际本地签名包。找不到匹配原包、差分工具不可达、比率不合适、合成 SHA-256 不一致或远端完整下载/Range 读回失败均跳过差分，不阻断完整包发布。`--delta-base-dir` 可指定本地历史 APK 档案根目录；`--no-delta` 显式仅发完整包。
+- 正式差分可使用 CNB 主节点公开附件（仅正式基线与正式目标），备用为同一 Worker 的 R2 公共路由。私有差分保存在私有 R2，通过已授权的 `POST /api/beta/policy` 发放仅 15 分钟有效、用途固定为 beta_delta 的短票，下载时重新检查设备有效状态和当前签名发布策略。
+- 内测国内 CNB 传输：现有 `sync-beta-vault` 同时为当前已验证完整包及本地可用差分生成独立随机 AES-256-CTR 加密附件，验证远端密文 SHA-256 / Range 后才将密钥、IV、密文摘要及原始目标/基线摘要写入经过**当前策略签名密钥**签名的设备专用 transport policy，再放入既有 ECDH-P256/HKDF/AES-GCM 加密 envelope。公开 CNB 不存明文私有差分或密钥。客户端必须先在线 PoP 成功，再读取并验签同设备、同版本、同一 policyRevision、同 SHA-256 的 envelope；启动下载时再次在线校验。旧 envelope 不能作为离线授权；传输密钥仅在内存使用，存储仍保留原在线签名策略。缺失或无法验证的 CNB 差分不会启用，回退授权 R2 差分及完整 APK；已获授权并已取得密钥的传输无法通过静态 CDN 事后撤回，这是与原加密仓一致的物理边界。
+- D1 增量迁移 `0024_release_delta_objects.sql` 仅创建差分元数据表，现有授权和发布记录不改。只有候选状态允许上传，后台保护读回完整/Range 验证确认后纳入审批和签名；正式获取时校验当前已发布版本。私有 R2 差分对象按渠道保留最近两批已发布目标及所有审查中的候选，旧对象退役后清理；完整 APK 的既有保留机制不变。独立云端一键转正流程没有可用本地差分生成器时保留全量更新。

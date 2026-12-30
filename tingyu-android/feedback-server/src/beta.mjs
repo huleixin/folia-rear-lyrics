@@ -5,6 +5,7 @@ import {
     derToP1363,
     base64ToBytes,
 } from '../../shared/updateProtocol.mjs';
+import { privateDeltaDescriptors } from './release-deltas.mjs';
 import { json, hash, equal, random, limitedJson, rate, ipKey, signed, verified } from './security.mjs';
 import { appendAuditLog, getSigningCredentials } from './releases.mjs';
 import { scopedBetaAnnouncementFeed, privateAnnouncementCnbImages, scopePrivateReleaseNotes } from './announcements.mjs';
@@ -406,6 +407,7 @@ export async function getPrivateBetaPolicy(req, env, reqUrl) {
         {
             ...unsigned,
             downloadUrls: ticketUrls,
+            ...(Array.isArray(unsigned.deltaPackages) ? { deltaPackages: await privateDeltaDescriptors(baseManifest, auth, env, origin) } : {}),
         },
         signing.privateKeyJwk,
         signing.keyId,

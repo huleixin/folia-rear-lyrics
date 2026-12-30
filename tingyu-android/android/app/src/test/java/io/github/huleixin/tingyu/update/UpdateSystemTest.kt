@@ -12,6 +12,17 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import io.github.huleixin.tingyu.BuildConfig
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import okhttp3.Protocol
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.robolectric.shadows.ShadowStatFs
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import java.nio.charset.StandardCharsets
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -78,6 +89,7 @@ class UpdateSystemTest {
         abis: List<String> = listOf("arm64-v8a", "armeabi-v7a"),
         signingKey: KeyPair = keyPair,
         signingKeyId: String = keyId,
+        deltaPackages: JSONArray? = null,
     ): String {
         val obj = JSONObject().apply {
             put("schemaVersion", 1)
@@ -108,6 +120,7 @@ class UpdateSystemTest {
                     .put(JSONObject().put("id", "cnb").put("label", "CNB 国内节点").put("url", "https://cnb.cool/tingyu-2026/releases/-/releases/download/v1.5.79/tingyu-1.5.79-release.apk").put("priority", 1))
                     .put(JSONObject().put("id", "github").put("label", "GitHub 备用节点").put("url", "https://github.com/huleixin/folia-rear-lyrics/releases/download/v1.5.79/tingyu-1.5.79-release.apk").put("priority", 2)),
             )
+            if (deltaPackages != null) put("deltaPackages", deltaPackages)
             put("signatureAlgorithm", UpdateTrustAnchors.SIGNATURE_ALGORITHM)
             put("keyId", signingKeyId)
         }
@@ -118,6 +131,294 @@ class UpdateSystemTest {
         val sigB64 = Base64.encodeToString(signer.sign(), Base64.NO_WRAP)
         obj.put("signature", sigB64)
         return obj.toString()
+    }
+
+    private val testPatch = ByteArray(64 * 1024) { 0x35 }
+    private fun deltaEntry(base: File, targetHash: String, channel: String = "stable",
+                           versionCode: Long = BuildConfig.VERSION_CODE.toLong() + 1): JSONObject {
+        val patchFile = File(context.cacheDir, "test-delta-sha").apply { writeBytes(testPatch) }
+        val patchHash = ApkVerifier.computeFileSha256(patchFile)
+        patchFile.delete()
+        return JSONObject()
+            .put("algorithm", DeltaPolicy.ALGORITHM).put("channel", channel)
+            .put("baseReleaseId", "rel-base").put("baseVersionCode", versionCode - 1)
+            .put("baseSha256", ApkVerifier.computeFileSha256(base)).put("baseSizeBytes", base.length())
+            .put("targetReleaseId", "rel-1.5.79-$versionCode").put("targetVersionCode", versionCode)
+            .put("targetSha256", targetHash).put("patchSha256", patchHash).put("patchSizeBytes", testPatch.size)
+            .put("downloadUrls", JSONArray().put(JSONObject().put("id", "delta-primary").put("label", "delta").put("url",
+                if (channel == "private_beta") "https://feedback.20262000.xyz/api/beta/delta?token=fixture"
+                else "https://cnb.cool/delta-test.hdiff").put("priority", 1)))
+    }
+
+    @Test fun signedDeltaExtensionBindsTargetAndInstalledShaAndRejectsSplit() {
+        val base = File(context.cacheDir, "base-delta-fixture.apk").apply { writeBytes(ByteArray(1024) { 12 }) }
+        val targetHash = "a".repeat(64)
+        val currentCode = BuildConfig.VERSION_CODE.toLong()
+        val descriptor = deltaEntry(base, targetHash)
+        val raw = buildSignedManifestJson(latestVersionCode = currentCode + 1, deltaPackages = JSONArray().put(descriptor))
+        val manifest = (UpdatePolicy.verifyManifest(raw, trustedKeys) as ManifestVerifyResult.Valid).manifest
+        assertEquals(1, manifest.deltaPackages.size)
+        assertNotNull(DeltaPolicy.select(manifest, currentCode, base, false))
+        assertNull(DeltaPolicy.select(manifest, currentCode, base, true))
+        assertNull(DeltaPolicy.select(manifest, currentCode - 1, base, false))
+        base.writeBytes(ByteArray(1024) { 13 })
+        assertNull(DeltaPolicy.select(manifest, currentCode, base, false))
+        val tamper = JSONObject(raw)
+        tamper.getJSONArray("deltaPackages").getJSONObject(0).put("baseSha256", "b".repeat(64))
+        assertEquals("invalid_signature", (UpdatePolicy.verifyManifest(tamper.toString(), trustedKeys) as ManifestVerifyResult.Invalid).code)
+    }
+
+    private fun signFixture(obj: JSONObject): JSONObject {
+        obj.remove("signature")
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(keyPair.private)
+        signer.update(UpdatePolicy.canonicalizeJsonObject(obj, stripTopSignature = true).toByteArray(StandardCharsets.UTF_8))
+        return obj.put("signature", Base64.encodeToString(signer.sign(), Base64.NO_WRAP))
+    }
+
+    private fun encryptedMirrorJson(cipherHash: String): JSONObject =
+        JSONObject().put("url", "https://cnb.cool/tingyu-2026/releases/-/releases/download/beta-vault/test.enc")
+            .put("encoding", "aes-256-ctr").put("assetKeyB64", Base64.encodeToString(ByteArray(32) { 1 }, Base64.NO_WRAP))
+            .put("ivB64", Base64.encodeToString(ByteArray(16) { 2 }, Base64.NO_WRAP)).put("ciphertextSha256", cipherHash)
+
+    @Test fun cnBTransportRequiresSignedCurrentDeviceBoundPolicyAndDoesNotPersistKeys() {
+        val base = File(context.cacheDir, "base-delta-fixture.apk").apply { writeBytes(ByteArray(1024) { 12 }) }
+        val currentCode = BuildConfig.VERSION_CODE.toLong()
+        val descriptor = deltaEntry(base,"a".repeat(64),"private_beta")
+        val liveRaw = buildSignedManifestJson(latestVersionCode = currentCode+1,channel = "private_beta",
+            deltaPackages = JSONArray().put(descriptor))
+        val live = (UpdatePolicy.verifyManifest(liveRaw,trustedKeys) as ManifestVerifyResult.Valid).manifest
+        val full = encryptedMirrorJson("c".repeat(64)).put("apkSha256",live.sha256).put("apkSizeBytes",live.apkSizeBytes)
+        val diff = encryptedMirrorJson("d".repeat(64)).put("patchSha256",descriptor.optString("patchSha256"))
+            .put("patchSizeBytes",descriptor.optLong("patchSizeBytes")).put("baseReleaseId",descriptor.optString("baseReleaseId"))
+            .put("baseVersionCode",descriptor.optLong("baseVersionCode")).put("baseSha256",descriptor.optString("baseSha256"))
+        val vault = JSONObject().put("deviceId","fixture-device").put("generatedAtMs",baseNow)
+            .put("expiresAtMs",baseNow+30*60_000).put("full",full).put("deltas",JSONArray().put(diff))
+        val transport = signFixture(JSONObject(liveRaw).put("vaultTransport",vault))
+        val envelope = JSONObject().put("status","active").put("deviceId","fixture-device").put("expiresAtMs",0)
+            .put("vaultTransportPolicy",transport)
+        val mirrors = BetaVaultTransport.select(live,envelope,"fixture-device",baseNow,trustedKeys)
+        assertEquals("cnb-beta-primary",mirrors.full?.id)
+        assertEquals("cnb-beta-delta-primary",mirrors.deltas[descriptor.optString("patchSha256")]?.id)
+        val merged=BetaVaultTransport.merge(live,mirrors)
+        assertEquals("cnb-beta-delta-primary",merged.deltaPackages.single().mirrors.first().id)
+        assertEquals("cnb-beta-primary",merged.downloadUrls.first().id)
+        assertEquals(liveRaw,merged.rawJson) // only live signed policy is persisted
+        assertFalse(merged.rawJson.contains("assetKeyB64"))
+        assertEquals(0,BetaVaultTransport.select(live,envelope,"another-device",baseNow,trustedKeys).deltas.size)
+        assertNull(BetaVaultTransport.select(live.copy(policyRevision=2),envelope,"fixture-device",baseNow,trustedKeys).full)
+        assertNull(BetaVaultTransport.select(live,envelope,"fixture-device",baseNow+31*60_000,trustedKeys).full)
+        val tampered=JSONObject(envelope.toString())
+        tampered.getJSONObject("vaultTransportPolicy").getJSONObject("vaultTransport").getJSONObject("full")
+            .put("assetKeyB64",Base64.encodeToString(ByteArray(32) { 9 }, Base64.NO_WRAP))
+        assertNull(BetaVaultTransport.select(live,tampered,"fixture-device",baseNow,trustedKeys).full)
+        val mismatched=JSONObject(envelope.toString())
+        val mismatchedPolicy=mismatched.getJSONObject("vaultTransportPolicy")
+        mismatchedPolicy.getJSONObject("vaultTransport").getJSONArray("deltas").getJSONObject(0)
+            .put("baseSha256","f".repeat(64))
+        signFixture(mismatchedPolicy)
+        assertTrue(BetaVaultTransport.select(live,mismatched,"fixture-device",baseNow,trustedKeys).deltas.isEmpty())
+        assertTrue(BetaVaultTransport.merge(merged,BetaVaultTransport.Mirrors()).downloadUrls.all { it.encoding.isEmpty() })
+    }
+
+    @Test fun encryptedCnbFullTransportDecryptionMatchesExactTargetThroughExistingDownloader() {
+        val target=ByteArray(2 * 1024 * 1024) { 0x42 }
+        val targetFile=File(context.cacheDir,"vault-target-fixture").apply { writeBytes(target) }
+        val targetHash=ApkVerifier.computeFileSha256(targetFile)
+        val cipher=Cipher.getInstance("AES/CTR/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE,SecretKeySpec(ByteArray(32) { 1 },"AES"),IvParameterSpec(ByteArray(16) { 2 }))
+        val encrypted=cipher.doFinal(target)
+        val encryptedFile=File(context.cacheDir,"vault-encrypted-fixture").apply { writeBytes(encrypted) }
+        val ciphertextHash=ApkVerifier.computeFileSha256(encryptedFile)
+        val raw=buildSignedManifestJson(latestVersionCode=BuildConfig.VERSION_CODE.toLong()+1,channel="private_beta",
+            apkSizeBytes=target.size.toLong(),sha256=targetHash)
+        val live=(UpdatePolicy.verifyManifest(raw,trustedKeys) as ManifestVerifyResult.Valid).manifest
+        val row=encryptedMirrorJson(ciphertextHash).put("apkSha256",targetHash).put("apkSizeBytes",target.size)
+        val envelope=JSONObject().put("status","active").put("deviceId","fixture-device")
+            .put("vaultTransportPolicy",signFixture(JSONObject(raw).put("vaultTransport",
+                JSONObject().put("deviceId","fixture-device").put("generatedAtMs",baseNow)
+                    .put("expiresAtMs",baseNow+600000).put("full",row))))
+        val manifest=BetaVaultTransport.merge(live,BetaVaultTransport.select(live,envelope,"fixture-device",baseNow,trustedKeys))
+        val requested=mutableListOf<String>()
+        val client=OkHttpClient.Builder().addInterceptor { chain ->
+            val req=chain.request(); requested+=req.url.host
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
+                .body(encrypted.toResponseBody()).build()
+        }.build()
+        val downloader=UpdateDownloader(context,client)
+        val directory=downloader.updatesDirectory()
+        ShadowStatFs.registerStats(directory,100_000,100_000,100_000)
+        try {
+            val result=runBlocking { downloader.downloadApk(manifest) {} } as UpdateDownloader.DownloadResult.Success
+            assertEquals("cnb-beta-primary",result.node.id)
+            assertEquals(targetHash,ApkVerifier.computeFileSha256(result.apkFile))
+            assertEquals(listOf("cnb.cool"),requested)
+        } finally { downloader.cleanObsoleteFiles(); ShadowStatFs.unregisterStats(directory) }
+    }
+
+    @Test fun signedButUnsupportedOrCrossChannelDeltaFallsBackWithoutBreakingFullManifest() {
+        val base = File(context.cacheDir, "base-delta-fixture.apk").apply { writeBytes(ByteArray(1024) { 12 }) }
+        val currentCode = BuildConfig.VERSION_CODE.toLong()
+        val variants = listOf(
+            deltaEntry(base, "a".repeat(64)).put("algorithm", "unknown"),
+            deltaEntry(base, "a".repeat(64)).put("targetSha256", "b".repeat(64)),
+            deltaEntry(base, "a".repeat(64)).put("patchSizeBytes", 4 * 1024 * 1024),
+            deltaEntry(base, "a".repeat(64)).put("channel", "private_beta"),
+        )
+        for (entry in variants) {
+            val raw = buildSignedManifestJson(latestVersionCode = currentCode + 1, deltaPackages = JSONArray().put(entry))
+            val manifest = (UpdatePolicy.verifyManifest(raw, trustedKeys) as ManifestVerifyResult.Valid).manifest
+            assertTrue(manifest.deltaPackages.isEmpty())
+            assertEquals(2, manifest.downloadUrls.size)
+        }
+        val private = deltaEntry(base, "a".repeat(64), "private_beta")
+        private.getJSONArray("downloadUrls").getJSONObject(0).put("url", "https://cnb.cool/leaked-private.hdiff")
+        val raw = buildSignedManifestJson(latestVersionCode = currentCode + 1, channel = "private_beta",
+            deltaPackages = JSONArray().put(private))
+        val verified = (UpdatePolicy.verifyManifest(raw, trustedKeys) as ManifestVerifyResult.Valid).manifest
+        assertTrue(verified.deltaPackages.isEmpty())
+    }
+
+    private fun downloadFixture(channel: String, status: Int, corrupt: Boolean = false, cancel: Boolean = false,
+                                wrongBase: Boolean = false, lowSpace: Boolean = false): Pair<List<String>, UpdateDownloader.DownloadResult?> {
+        val info = context.applicationInfo
+        val original = info.sourceDir
+        val originalSplits = info.splitSourceDirs
+        val source = File(context.cacheDir, "installed-test.apk").apply { writeBytes(ByteArray(1024) { 12 }) }
+        val target = ByteArray(2 * 1024 * 1024) { 0x42 }
+        val targetFile = File(context.cacheDir, "target-test.apk").apply { writeBytes(target) }
+        val targetHash = ApkVerifier.computeFileSha256(targetFile)
+        val current = BuildConfig.VERSION_CODE.toLong()
+        val descriptor = deltaEntry(source, targetHash, channel)
+        if (wrongBase) source.writeBytes(ByteArray(1024) { 13 })
+        val raw = buildSignedManifestJson(latestVersionCode = current+1, channel = channel, apkSizeBytes = target.size.toLong(),
+            sha256 = targetHash, deltaPackages = JSONArray().put(descriptor))
+        val manifest = (UpdatePolicy.verifyManifest(raw, trustedKeys) as ManifestVerifyResult.Valid).manifest
+        val requests = mutableListOf<String>()
+        val progress = mutableListOf<DownloadSnapshot>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val isDelta = req.url.encodedPath.endsWith(".hdiff") || req.url.encodedPath == "/api/beta/delta"
+            requests += if (isDelta) "delta" else "full"
+            val body = if (isDelta) {
+                if (corrupt) ByteArray(testPatch.size) { 0x44 } else testPatch
+            } else target
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(if (isDelta) status else 200)
+                .message("fixture").body(body.toResponseBody()).build()
+        }.build()
+        val downloader = UpdateDownloader(context, client)
+        val directory = downloader.updatesDirectory()
+        val free = ((DeltaPolicy.STORAGE_RESERVE_BYTES + target.size + if (lowSpace) 0 else 1024L*1024) /
+            ShadowStatFs.BLOCK_SIZE).toInt()
+        ShadowStatFs.registerStats(directory, free*2, free, free)
+        downloader.cleanObsoleteFiles()
+        info.sourceDir=source.absolutePath
+        info.splitSourceDirs=null
+        try {
+            var outcome: UpdateDownloader.DownloadResult? = null
+            try {
+                outcome = runBlocking {
+                    downloader.downloadApk(manifest) { snap ->
+                        progress += snap
+                        if(cancel && snap.isDelta) throw CancellationException("test_cancel")
+                    }
+                }
+                assertFalse("cancellation must propagate",cancel)
+            } catch (ce: CancellationException) {
+                assertTrue(cancel)
+            }
+            if(outcome is UpdateDownloader.DownloadResult.Success) {
+                assertEquals(targetHash, ApkVerifier.computeFileSha256(outcome.apkFile))
+                assertFalse(outcome.apkFile.name.endsWith(".patch"))
+            }
+            if(requests.firstOrNull()=="delta" && status==200) assertTrue(progress.any { it.isDelta })
+            assertFalse(directory.listFiles().orEmpty().any { it.name.endsWith(".rebuilt.apk") })
+            return requests.toList() to outcome
+        } finally {
+            info.sourceDir=original;info.splitSourceDirs=originalSplits
+            downloader.cleanObsoleteFiles()
+            ShadowStatFs.unregisterStats(directory)
+        }
+    }
+
+    @Test fun corruptEncryptedCnbDifferenceFallsBackToAuthorizedR2ThenFull() {
+        val info = context.applicationInfo
+        val original = info.sourceDir
+        val originalSplits = info.splitSourceDirs
+        val source = File(context.cacheDir, "installed-cnb-test.apk").apply { writeBytes(ByteArray(1024) { 12 }) }
+        val target=ByteArray(2*1024*1024) { 0x42 }
+        val targetFile=File(context.cacheDir,"cnb-target-test.apk").apply { writeBytes(target) }
+        val targetHash=ApkVerifier.computeFileSha256(targetFile)
+        val current=BuildConfig.VERSION_CODE.toLong()
+        val descriptor=deltaEntry(source,targetHash,"private_beta")
+        val raw=buildSignedManifestJson(latestVersionCode=current+1,channel="private_beta",apkSizeBytes=target.size.toLong(),
+            sha256=targetHash,deltaPackages=JSONArray().put(descriptor))
+        val live=(UpdatePolicy.verifyManifest(raw,trustedKeys) as ManifestVerifyResult.Valid).manifest
+        val cipher=Cipher.getInstance("AES/CTR/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE,SecretKeySpec(ByteArray(32) { 1 },"AES"),IvParameterSpec(ByteArray(16) { 2 }))
+        val encrypted=cipher.doFinal(testPatch)
+        val encryptedFile=File(context.cacheDir,"cnb-patch-encrypted-fixture").apply { writeBytes(encrypted) }
+        val mirror=encryptedMirrorJson(ApkVerifier.computeFileSha256(encryptedFile))
+            .put("patchSha256",descriptor.optString("patchSha256")).put("patchSizeBytes",descriptor.optLong("patchSizeBytes"))
+            .put("baseReleaseId",descriptor.optString("baseReleaseId")).put("baseVersionCode",descriptor.optLong("baseVersionCode"))
+            .put("baseSha256",descriptor.optString("baseSha256"))
+        val envelope=JSONObject().put("status","active").put("deviceId","fixture-device")
+            .put("vaultTransportPolicy",signFixture(JSONObject(raw).put("vaultTransport",
+                JSONObject().put("deviceId","fixture-device").put("generatedAtMs",baseNow)
+                    .put("expiresAtMs",baseNow+600000).put("deltas",JSONArray().put(mirror)))))
+        val manifest=BetaVaultTransport.merge(live,BetaVaultTransport.select(live,envelope,"fixture-device",baseNow,trustedKeys))
+        val requests=mutableListOf<String>();val progress=mutableListOf<DownloadSnapshot>()
+        val client=OkHttpClient.Builder().addInterceptor { chain ->
+            val req=chain.request()
+            val name=when {
+                req.url.encodedPath.endsWith(".enc")->"cnb"
+                req.url.encodedPath=="/api/beta/delta"->"r2"
+                else->"full"
+            }
+            requests+=name
+            val payload=if(name=="full") target else ByteArray(testPatch.size) { 0x44 }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
+                .body(payload.toResponseBody()).build()
+        }.build()
+        val downloader=UpdateDownloader(context,client)
+        val directory=downloader.updatesDirectory();ShadowStatFs.registerStats(directory,100_000,100_000,100_000)
+        info.sourceDir=source.absolutePath;info.splitSourceDirs=null
+        try {
+            val result=runBlocking{downloader.downloadApk(manifest){ progress+=it }} as UpdateDownloader.DownloadResult.Success
+            assertEquals(listOf("cnb","r2","full"),requests)
+            assertEquals(targetHash,ApkVerifier.computeFileSha256(result.apkFile))
+            assertTrue(progress.any { it.isDelta })
+            assertFalse(progress.last().isDelta)
+            assertFalse(directory.listFiles().orEmpty().any { it.name.endsWith(".enc") || it.name.contains("-delta-") })
+        } finally { info.sourceDir=original;info.splitSourceDirs=originalSplits;downloader.cleanObsoleteFiles()
+            ShadowStatFs.unregisterStats(directory) }
+    }
+
+    @Test fun corruptDifferenceFallsBackToExactlyOneFullDownload() {
+        val (requests, result) = downloadFixture("stable", 200, corrupt=true)
+        assertEquals(listOf("delta","full"), requests)
+        assertTrue(result is UpdateDownloader.DownloadResult.Success)
+    }
+
+    @Test fun unavailableDeltaAndBaseMismatchAndLowSpaceUseFullDownload() {
+        assertEquals(listOf("delta","full"), downloadFixture("stable",404).first)
+        assertEquals(listOf("full"), downloadFixture("stable",200,wrongBase=true).first)
+        assertEquals(listOf("full"), downloadFixture("stable",200,lowSpace=true).first)
+    }
+
+    @Test fun privateTicketExpiryAndRevocationDoNotBypassToFullOrPublicNode() {
+        for (status in listOf(401,403)) {
+            val (requests,result) = downloadFixture("private_beta",status)
+            assertEquals(listOf("delta"),requests)
+            assertEquals(if(status==401) "credential_expired" else "device_authorization_invalid",
+                (result as UpdateDownloader.DownloadResult.Failed).errorCode)
+        }
+    }
+
+    @Test fun cancelledDeltaDoesNotTriggerFullDownload() {
+        val (requests,result)=downloadFixture("stable",200,cancel=true)
+        assertEquals(listOf("delta"),requests)
+        assertNull(result)
     }
 
     @Test

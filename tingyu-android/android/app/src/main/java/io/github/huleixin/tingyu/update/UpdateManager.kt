@@ -271,12 +271,9 @@ class UpdateManager internal constructor(
                         )
                         val m = selection.manifest
                         if (m != null && selection.selectedNodeId != null) {
-                            val mergedMirrors = if (betaRes.extraPrimaryMirror != null && m.updateEnabled) {
-                                listOf(betaRes.extraPrimaryMirror) + m.downloadUrls.filter { it.id != betaRes.extraPrimaryMirror.id }
-                            } else {
-                                m.downloadUrls
-                            }
-                            UpdateApi.FetchOutcome.Success(selection.selectedNodeId, m.copy(downloadUrls = mergedMirrors), selection.rejections)
+                            val merged = BetaVaultTransport.merge(m, BetaVaultTransport.Mirrors(
+                                betaRes.extraPrimaryMirror, betaRes.extraDeltaMirrors))
+                            UpdateApi.FetchOutcome.Success(selection.selectedNodeId, merged, selection.rejections)
                         } else {
                             val rejCode = selection.rejections.firstOrNull()?.second ?: "invalid_private_beta_policy"
                             UpdateApi.FetchOutcome.Failure(rejCode, selection.rejections)
@@ -547,6 +544,48 @@ class UpdateManager internal constructor(
             )
 
             var activeManifest = manifest
+            if (activeManifest.channel == "private_beta") {
+                // Reconfirm live authority at download time; only the fresh matching response may
+                // provide in-memory encrypted CNB transport keys. Network failure keeps existing R2
+                // ticket semantics but strips any previously loaded vault keys.
+                activeManifest = BetaVaultTransport.merge(activeManifest, BetaVaultTransport.Mirrors())
+                when (val fresh = betaAuth.fetchPrivateBetaPolicy("private_beta")) {
+                    is BetaAuthManager.PrivatePolicyResult.Success -> {
+                        val selected = UpdatePolicy.selectAuthoritativeManifest(
+                            candidates = listOf(UpdatePolicy.NodeCandidate(fresh.nodeId, fresh.rawJson)),
+                            expectedChannel = "private_beta", nowMs = System.currentTimeMillis(),
+                            minAcceptedRevision = store.getHighestPolicyRevision("private_beta"),
+                        ).manifest
+                        if (selected == null || selected.latestVersionCode != manifest.latestVersionCode ||
+                            selected.sha256 != manifest.sha256 || !selected.updateEnabled) {
+                            _state.update { it.copy(download = DownloadSnapshot(phase = DownloadPhase.FAILED,
+                                errorCode = "download_policy_changed", errorMessage = "更新配置已变化，请重新检查更新。")) }
+                            return@launch
+                        }
+                        store.saveVerifiedPolicy(selected, System.currentTimeMillis())
+                        activeManifest = BetaVaultTransport.merge(selected, BetaVaultTransport.Mirrors(
+                            fresh.extraPrimaryMirror, fresh.extraDeltaMirrors))
+                        val refreshedDecision = UpdatePolicy.evaluateDecision(currentVersionCode, activeManifest,
+                            System.currentTimeMillis(), System.currentTimeMillis())
+                        _state.update { it.copy(decision = refreshedDecision) }
+                    }
+                    is BetaAuthManager.PrivatePolicyResult.Revoked -> {
+                        handleBetaAuthorizationRevoked(triggerCheck = false)
+                        return@launch
+                    }
+                    is BetaAuthManager.PrivatePolicyResult.NoPublishedPolicy -> {
+                        _state.update { it.copy(download = DownloadSnapshot(phase = DownloadPhase.FAILED,
+                            errorCode = "policy_not_published", errorMessage = "暂无可用内测更新，请重新检查。")) }
+                        return@launch
+                    }
+                    is BetaAuthManager.PrivatePolicyResult.AuthFailure -> {
+                        _state.update { it.copy(download = DownloadSnapshot(phase = DownloadPhase.FAILED,
+                            errorCode = "beta_auth_failure", errorMessage = "内测授权校验失败，请重新检查更新。")) }
+                        return@launch
+                    }
+                    else -> Unit
+                }
+            }
             var dl = downloader.downloadApk(activeManifest, preferredId) { progressSnap ->
                 _state.update { s -> s.copy(download = progressSnap, selectedMirrorId = progressSnap.activeNodeId.ifBlank { s.selectedMirrorId }) }
             }
@@ -565,14 +604,15 @@ class UpdateManager internal constructor(
                         if (newManifest != null && newManifest.latestVersionCode == activeManifest.latestVersionCode &&
                             newManifest.sha256.equals(activeManifest.sha256, ignoreCase = true) && newManifest.updateEnabled) {
                             store.saveVerifiedPolicy(newManifest, System.currentTimeMillis())
-                            activeManifest = newManifest
+                            activeManifest = BetaVaultTransport.merge(newManifest, BetaVaultTransport.Mirrors(
+                                refreshed.extraPrimaryMirror, refreshed.extraDeltaMirrors))
                             val refreshedDecision = UpdatePolicy.evaluateDecision(
-                                currentVersionCode, newManifest, System.currentTimeMillis(), System.currentTimeMillis(),
+                                currentVersionCode, activeManifest, System.currentTimeMillis(), System.currentTimeMillis(),
                             )
                             _state.update { state ->
                                 state.copy(
                                     decision = refreshedDecision,
-                                    selectedMirrorId = newManifest.downloadUrls.firstOrNull()?.id.orEmpty(),
+                                    selectedMirrorId = activeManifest.downloadUrls.firstOrNull()?.id.orEmpty(),
                                     checkPhase = CheckPhase.UPDATE_AVAILABLE,
                                     checkMessage = "内测下载凭证已刷新，正在恢复下载。",
                                 )
@@ -597,6 +637,7 @@ class UpdateManager internal constructor(
                         it.copy(
                             download = it.download.copy(
                                 phase = DownloadPhase.VERIFYING,
+                                isDelta = false,
                                 downloadedBytes = activeManifest.apkSizeBytes,
                                 totalBytes = activeManifest.apkSizeBytes,
                                 speedBytesPerSec = 0L,
@@ -635,7 +676,7 @@ class UpdateManager internal constructor(
                                 channel = activeManifest.channel,
                                 mirrorId = dl.node.id,
                             )
-                            recordDiagnostic("apk-verified", "vc=${activeManifest.latestVersionCode} node=${dl.node.id}")
+                            recordDiagnostic("apk-verified", "vc=${activeManifest.latestVersionCode} node=${dl.node.id} delta=${dl.usedDelta}")
                             launchInstall(activity)
                         }
                         is ApkVerifyResult.Invalid -> {
@@ -717,6 +758,8 @@ class UpdateManager internal constructor(
     }
 
     fun launchInstall(activity: Activity?) {
+        val manifest = _state.value.decision.manifest ?: return
+        if (manifest.channel == "private_beta" && (activeChannel != "private_beta" || !betaAuth.hasActiveAuthorization())) return
         val path = _state.value.download.verifiedApkPath ?: return
         val apkFile = File(path)
         when (val res = ApkInstaller.launchSystemInstaller(activity ?: appContext, apkFile)) {
@@ -769,6 +812,11 @@ class UpdateManager internal constructor(
             return "stable"
         }
         checkJob?.cancel()
+        if (requested != activeChannel) {
+            downloadJob?.cancel(CancellationException("channel_switched"))
+            store.clearVerifiedApkRecord()
+            _state.update { it.copy(download = DownloadSnapshot()) }
+        }
         store.setPreferredChannel(requested)
         _state.update {
             it.copy(

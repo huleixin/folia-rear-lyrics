@@ -13,6 +13,7 @@ data class DownloadMirror(
     val encoding: String = "",
     val assetKeyB64: String = "",
     val ivB64: String = "",
+    val ciphertextSha256: String = "",
 )
 
 data class UpdateManifest(
@@ -44,6 +45,7 @@ data class UpdateManifest(
     val keyId: String,
     val signature: String,
     val rawJson: String,
+    val deltaPackages: List<ApkDelta> = emptyList(),
 )
 
 enum class UpdateDecisionMode {
@@ -86,6 +88,7 @@ data class DownloadSnapshot(
     val verifiedApkPath: String? = null,
     val errorCode: String? = null,
     val errorMessage: String? = null,
+    val isDelta: Boolean = false,
 ) {
     val progressFraction: Float?
         get() = if (totalBytes > 0L && downloadedBytes >= 0L) {

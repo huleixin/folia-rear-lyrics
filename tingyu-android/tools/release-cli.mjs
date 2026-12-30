@@ -25,6 +25,7 @@ import { pipeline } from 'node:stream/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildStableFromSource, readStableBuildReceipt, checkPublicStableSource } from './stable-release-source.mjs';
+import { eligibleReleaseBases,findBaseApk,pinnedDeltaTool,createVerifiedDelta,patchAssetName,encryptVaultTransportBytes } from './apk-delta-release.mjs';
 import { verifyPublicAssetRanges } from './verifiedPublicDownload.mjs';
 import { stableSourceLocation } from '../shared/stableReleaseSource.mjs';
 import {
@@ -563,6 +564,104 @@ async function uploadApkToGitHubRelease({ tag, title, body, apkPath, assetName, 
     };
 }
 
+/** Optional difference generation: exact published same-channel archive only, no grants or live generation. */
+async function prepareCandidateDeltas(draft,apkPath,flags,stableCnbReleaseId=null) {
+    if (flags['no-delta'] || flags.register === 'false' || !['stable','private_beta'].includes(draft.channel)) return [];
+    if (draft.versionCode <= 623) return []; // first SDK-equipped release must be installed whole
+    const cred = readDpapiSlot('release_prepare');
+    const baseUrl = (cred.url || CONSOLE_API_BASE).replace(/\/+$/, '');
+    const candidates = await consoleRequest(`/api/admin/releases?channel=${draft.channel}&status=published`, {slot:'release_prepare'});
+    const bases = eligibleReleaseBases(candidates.items,draft).map(row=>({
+        row, file:findBaseApk(row,apkPath,String(flags['delta-base-dir'] || process.env.TINGYU_RELEASE_ARCHIVE_DIR || ''))
+    })).filter(item=>item.file);
+    if (!bases.length) return [];
+    const hdiff = await pinnedDeltaTool(WORK_DIR);
+    const results = [];
+    // Validate the actual target and baseline APK files through the same official APK inspector.
+    const target = inspectLocalApk(apkPath);
+    if (target.sha256!==draft.sha256 || target.versionCode!==draft.versionCode || target.apkSizeBytes!==draft.apkSizeBytes)
+        throw Error('delta_candidate_apk_mismatch');
+    for (const {row,file} of bases) {
+        try {
+            const old=inspectLocalApk(file);
+            if (old.sha256!==row.sha256 || old.versionCode!==row.version_code || old.apkCertSha256!==draft.apkCertSha256) continue;
+            const patch=createVerifiedDelta({tools:hdiff,oldApk:file,newApk:apkPath,base:row,draft,
+                outDir:path.join(WORK_DIR,'deltas',draft.id)});
+            if (!patch) continue;
+            // Private beta never uploads a plaintext delta to CNB/GitHub. Its complete encrypted CNB
+            // fallback remains unchanged. Stable-only pairs may use the normal public CNB release.
+            let cnbUrl='';
+            if (draft.channel==='stable' && stableCnbReleaseId) {
+                cnbUrl=await uploadStableDeltaToCnb(draft,stableCnbReleaseId,patch);
+            }
+            const url=`${baseUrl}/api/admin/releases/deltas/${encodeURIComponent(draft.id)}/${encodeURIComponent(row.id)}`;
+            const headers={Authorization:`Bearer ${cred.token}`,'X-Delta-Sha256':patch.patchSha256};
+            const response=await fetch(url,{method:'PUT',redirect:'error',headers:{...headers,
+                'Content-Type':'application/octet-stream','X-Delta-Target-Sha256':draft.sha256,
+                'X-Delta-Base-Sha256':row.sha256,...(cnbUrl?{'X-Delta-Cnb-Url':cnbUrl}:{})},
+                body:readFileSync(patch.path),signal:AbortSignal.timeout(120000)});
+            if (!response.ok) throw Error(`delta_upload_http_${response.status}`);
+            const reply=await response.json();
+            if (reply.patchSha256!==patch.patchSha256 || reply.patchSizeBytes!==patch.patchSizeBytes)
+                throw Error('delta_upload_receipt_mismatch');
+            // Read back exact protected bytes and actual Range from the same candidate object before
+            // allowing approval to sign its descriptor. No beta test entitlement is created.
+            for (const [origin,nid] of [[baseUrl,'primary'],['https://tingyu-feedback-api.2473297053.workers.dev','backup']]) {
+                const node=origin+new URL(url).pathname;
+                const whole=await fetch(node,{headers,redirect:'error',signal:AbortSignal.timeout(120000)});
+                if(!whole.ok) throw Error(`delta_verify_${nid}_http_${whole.status}`);
+                const bytes=Buffer.from(await whole.arrayBuffer());
+                if(bytes.length!==patch.patchSizeBytes || createHash('sha256').update(bytes).digest('hex')!==patch.patchSha256)
+                    throw Error(`delta_verify_${nid}_hash`);
+                const range=await fetch(node,{headers:{...headers,Range:'bytes=0-0'},redirect:'error',signal:AbortSignal.timeout(30000)});
+                if(range.status!==206 || range.headers.get('content-range')!==`bytes 0-0/${patch.patchSizeBytes}` ||
+                    (await range.arrayBuffer()).byteLength!==1) throw Error(`delta_verify_${nid}_range`);
+            }
+            const verified=await fetch(url,{method:'POST',headers,redirect:'error'});
+            if(!verified.ok) throw Error('delta_verification_commit_failed');
+            results.push({baseReleaseId:row.id,baseVersionCode:row.version_code,baseSha256:row.sha256,
+                patchSha256:patch.patchSha256,patchSizeBytes:patch.patchSizeBytes,
+                generatedMs:patch.generatedMs,appliedMs:patch.appliedMs,cnbVerified:Boolean(cnbUrl),r2Verified:true});
+        } catch (error) {
+            // A bad difference is optional; do not break the existing full-release workflow.
+            const reason=/^delta_[a-z0-9_]+$/.test(String(error?.message||''))?error.message:'delta_failed';
+            console.warn(`[delta] baseline ${row.version_code} skipped: ${reason}`);
+        }
+    }
+    return results;
+}
+
+async function uploadStableDeltaToCnb(draft,releaseId,patch) {
+    if (draft.channel!=='stable') throw Error('delta_private_public_upload_forbidden');
+    const assetName=path.basename(patch.path);
+    const meta=runCnbJson(['releases','post-release-asset-upload-url','--repo',CNB_REPO,'--release-id',
+        String(releaseId),'--asset-name',assetName,'--size',String(patch.patchSizeBytes),'--overwrite']);
+    const uploaded=await fetch(meta.upload_url,{method:'PUT',headers:{'Content-Type':'application/octet-stream',
+        'Content-Length':String(patch.patchSizeBytes)},body:readFileSync(patch.path)});
+    if(!uploaded.ok) throw Error('delta_cnb_upload_failed');
+    if (meta.verify_url) {
+        const loc=new URL(meta.verify_url,'https://api.cnb.cool');
+        const m=/\/asset-upload-confirmation\/([^/]+)\/(.+)$/.exec(loc.pathname);
+        const token=loc.searchParams.get('upload_token') || loc.searchParams.get('token') || (m?decodeURIComponent(m[1]):'');
+        const assetPath=loc.searchParams.get('asset_path') || (m?decodeURIComponent(m[2]):'');
+        if(!token || !assetPath) throw Error('delta_cnb_confirmation_invalid');
+        runCnbJson(['releases','post-release-asset-upload-confirmation','--repo',CNB_REPO,'--release-id',
+            String(releaseId),'--upload-token',token,'--asset-path',assetPath]);
+    }
+    const url=`https://cnb.cool/${CNB_REPO}/-/releases/download/v${draft.versionName}/${assetName}`;
+    const check=await fullDownloadAndVerifyUrl(url,patch.patchSha256,patch.patchSizeBytes);
+    if(!check.accessible) throw Error('delta_cnb_integrity_failed');
+    const range=await fetch(url,{headers:{Range:'bytes=0-0'}});
+    if(range.status!==206 || range.headers.get('content-range')!==`bytes 0-0/${patch.patchSizeBytes}` ||
+        (await range.arrayBuffer()).byteLength!==1) throw Error('delta_cnb_range_failed');
+    return url;
+}
+
+async function optionalCandidateDeltas(draft,apkPath,flags,stableCnbReleaseId=null) {
+    try { return await prepareCandidateDeltas(draft,apkPath,flags,stableCnbReleaseId); }
+    catch { console.warn('[delta] optional difference generation unavailable; complete APK retained'); return []; }
+}
+
 async function cmdUpload(flags) {
     const channel = String(flags.channel || 'private_beta');
     if (channel === 'testing') {
@@ -612,9 +711,12 @@ async function cmdUpload(flags) {
         if (!upRes.ok) {
             throw new Error(`上传私有内测 APK 至 R2 失败 (HTTP ${upRes.status}): ${upJson?.error || upText.slice(0, 200)}`);
         }
+        draft.deltaReceipts = await optionalCandidateDeltas(draft,apkPath,flags);
+        writeFileSync(draftPath, JSON.stringify(draft, null, 2) + '\n', 'utf8');
         console.log(JSON.stringify({
             ok: true,
             stage: 'private_beta_r2_uploaded',
+            deltaReceipts: draft.deltaReceipts,
             updateEnabledChanged: false,
             releaseId: draft.id,
             objectKey: upJson.objectKey,
@@ -795,9 +897,12 @@ async function cmdUpload(flags) {
         });
     }
 
+    draft.deltaReceipts = await optionalCandidateDeltas(draft,apkPath,flags,refreshed.id);
+    writeFileSync(draftPath, JSON.stringify(draft, null, 2) + '\n', 'utf8');
     console.log(JSON.stringify({
         ok: true,
         stage: isFormalRelease ? 'formal_assets_uploaded' : 'candidate_uploaded_prerelease_only',
+        deltaReceipts: draft.deltaReceipts,
         updateEnabledChanged: false,
         cnbTag: tag,
         cnbReleaseId: refreshed.id,
@@ -1131,7 +1236,7 @@ function rawEcPublicKeyToSpkiBase64(rawPoint) {
     return Buffer.concat([header, rawPoint]).toString('base64');
 }
 
-function encryptEnvelopeForDevice(deviceSpkiB64, plaintextObj) {
+export function encryptEnvelopeForDevice(deviceSpkiB64, plaintextObj) {
     const recipientPubRaw = spkiBase64ToRawEcPublicKey(deviceSpkiB64);
     const eph = createECDH('prime256v1');
     eph.generateKeys();
@@ -1151,12 +1256,55 @@ function encryptEnvelopeForDevice(deviceSpkiB64, plaintextObj) {
     };
 }
 
+/** Upload only encrypted private delta bytes; the verified AES key goes inside a per-device signed, encrypted envelope. */
+async function syncPrivateDeltaVaultAsset(manifest,desc,vaultReleaseId) {
+    if (manifest.channel!=='private_beta' || desc.channel!=='private_beta' ||
+        desc.targetReleaseId!==manifest.releaseId || desc.targetSha256!==manifest.sha256 ||
+        desc.targetVersionCode!==manifest.latestVersionCode || !/^[A-Za-z0-9._-]{1,96}$/.test(manifest.releaseId) ||
+        !Number.isSafeInteger(desc.baseVersionCode) || !Number.isSafeInteger(desc.patchSizeBytes) ||
+        !/^[a-f0-9]{64}$/.test(desc.patchSha256) ||
+        desc.patchSizeBytes<1 || desc.patchSizeBytes>32*1024*1024) return null;
+    const local=path.join(WORK_DIR,'deltas',manifest.releaseId,
+        patchAssetName(desc.baseVersionCode,manifest.latestVersionCode,desc.patchSha256));
+    if (!existsSync(local)) return null;
+    const {encrypted,assetKeyB64,ivB64,ciphertextSha256:cipherHash}=encryptVaultTransportBytes(
+        readFileSync(local),desc.patchSha256,desc.patchSizeBytes);
+    const assetName=`private-beta-delta-${desc.baseVersionCode}-${manifest.latestVersionCode}-${cipherHash.slice(0,24)}.enc`;
+    const meta=runCnbJson(['releases','post-release-asset-upload-url','--repo',CNB_REPO,'--release-id',
+        String(vaultReleaseId),'--asset-name',assetName,'--size',String(encrypted.length),'--overwrite']);
+    const response=await fetch(meta.upload_url,{method:'PUT',headers:{'Content-Type':'application/octet-stream',
+        'Content-Length':String(encrypted.length)},body:encrypted});
+    if(!response.ok) throw Error('delta_vault_upload_failed');
+    if(meta.verify_url) {
+        const loc=new URL(meta.verify_url,'https://api.cnb.cool');
+        const m=/\/asset-upload-confirmation\/([^/]+)\/(.+)$/.exec(loc.pathname);
+        const token=loc.searchParams.get('upload_token') || loc.searchParams.get('token') || (m?decodeURIComponent(m[1]):'');
+        const assetPath=loc.searchParams.get('asset_path') || (m?decodeURIComponent(m[2]):'');
+        if(!token || !assetPath) throw Error('delta_vault_confirmation_invalid');
+        runCnbJson(['releases','post-release-asset-upload-confirmation','--repo',CNB_REPO,'--release-id',
+            String(vaultReleaseId),'--upload-token',token,'--asset-path',assetPath]);
+    }
+    const url=`https://cnb.cool/${CNB_REPO}/-/releases/download/beta-vault/${assetName}`;
+    const integrity=await fullDownloadAndVerifyUrl(url,cipherHash,encrypted.length);
+    if(!integrity.accessible) throw Error('delta_vault_ciphertext_verify_failed');
+    const range=await fetch(url,{headers:{Range:'bytes=0-0'}});
+    if(range.status!==206 || range.headers.get('content-range')!==`bytes 0-0/${encrypted.length}` ||
+        (await range.arrayBuffer()).byteLength!==1) throw Error('delta_vault_range_failed');
+    return {baseReleaseId:desc.baseReleaseId,baseVersionCode:desc.baseVersionCode,baseSha256:desc.baseSha256,
+        patchSha256:desc.patchSha256,patchSizeBytes:desc.patchSizeBytes,url,encoding:'aes-256-ctr',
+        assetKeyB64,ivB64,ciphertextSha256:cipherHash};
+}
+
 async function cmdSyncBetaVault(flags) {
     const source = await consoleRequest('/api/admin/beta/vault-source', { slot: 'admin' });
     const announcementsOnly = Boolean(flags['announcements-only']);
     const envelopeDir = announcementsOnly ? 'beta-vault/announcement-envelopes/' : 'beta-vault/envelopes/';
     const manifest = source.manifest;
+    const trusted = loadTrustedPublicKeys();
+    if (manifest && !(await verifyUpdateManifest(manifest,trusted)).ok) throw Error('vault_live_manifest_signature_invalid');
     let cnbMirror = null;
+    let verifiedCnbFull = null;
+    const cnbDeltaMirrors = [];
 
     if (!announcementsOnly && manifest && manifest.updateEnabled && source.apkObject) {
         const draftPath = path.join(WORK_DIR, 'candidate-private_beta.json');
@@ -1180,8 +1328,9 @@ async function cmdSyncBetaVault(flags) {
             const iv = randomBytes(16);
             const cipher = createCipheriv('aes-256-ctr', assetKey, iv);
             const encBytes = Buffer.concat([cipher.update(apkBytes), cipher.final()]);
+            const ciphertextSha256 = createHash('sha256').update(encBytes).digest('hex');
             const encName = 'private-beta-' + manifest.latestVersionCode + '-' + manifest.sha256.slice(0, 12)
-                + '-' + createHash('sha256').update(encBytes).digest('hex').slice(0, 12) + '.enc';
+                + '-' + ciphertextSha256.slice(0, 12) + '.enc';
             const vaultTag = 'beta-vault';
             let releaseObj = null;
             try {
@@ -1233,10 +1382,25 @@ async function cmdSyncBetaVault(flags) {
                 assetKeyB64: assetKey.toString('base64'),
                 ivB64: iv.toString('base64'),
             };
+            // New client only merges a signed CNB transport after byte/hash/Range readback.
+            try {
+                const check=await fullDownloadAndVerifyUrl(encUrl,ciphertextSha256,encBytes.length);
+                const range=check.accessible?await fetch(encUrl,{headers:{Range:'bytes=0-0'}}):null;
+                if (check.accessible && range?.status===206 &&
+                    range.headers.get('content-range')===`bytes 0-0/${encBytes.length}` &&
+                    (await range.arrayBuffer()).byteLength===1) {
+                    verifiedCnbFull={...cnbMirror,apkSha256:manifest.sha256,apkSizeBytes:manifest.apkSizeBytes,ciphertextSha256};
+                } else console.warn('[vault] CNB full transport hash/range pending; live R2 retained');
+            } catch { console.warn('[vault] CNB full transport readback unavailable; live R2 retained'); }
+            for(const desc of Array.isArray(manifest.deltaPackages)?manifest.deltaPackages.slice(0,5):[]) {
+                try {
+                    const mirror=await syncPrivateDeltaVaultAsset(manifest,desc,refreshed.id);
+                    if(mirror) cnbDeltaMirrors.push(mirror);
+                } catch { console.warn('[vault] encrypted optional difference unavailable; live R2 retained'); }
+            }
         }
     }
 
-    const trusted = loadTrustedPublicKeys();
     const filesToPush = {};
     const cred = readDpapiSlot('admin');
     for (const img of source.announcementImages || []) {
@@ -1247,6 +1411,16 @@ async function cmdSyncBetaVault(flags) {
         const bytes = Buffer.from(await response.arrayBuffer());
         if (createHash('sha256').update(bytes).digest('hex') !== img.sha256) throw new Error('加密公告图片校验失败');
         filesToPush[img.cnbPath] = bytes;
+    }
+    // Sign transport metadata with the *active* local policy key only; never load the cold
+    // backup or silently resign live policy with another key. Signed keys remain in memory,
+    // then inside the same device-bound AES-GCM envelope; no plaintext transport file/log.
+    let vaultSigner = null;
+    if (manifest && (verifiedCnbFull || cnbDeltaMirrors.length)) {
+        try {
+            const slot=readDpapiSlot('policy_signing_k1');
+            if(slot.keyId===manifest.keyId && (await verifyUpdateManifest(manifest,trusted)).ok) vaultSigner=slot;
+        } catch { console.warn('[vault] matching active policy signer unavailable; live R2 retained'); }
     }
     for (const dev of source.activeDevices || []) {
         if (source.announcementFeedRevision && !dev.announcementsFeed) throw new Error('缺少设备专用公告签名');
@@ -1259,6 +1433,18 @@ async function cmdSyncBetaVault(flags) {
             }
         }
         const devHash = createHash('sha256').update(dev.id).digest('hex');
+        let vaultTransportPolicy = null;
+        const basePolicy=dev.policy || manifest;
+        if(vaultSigner && basePolicy?.keyId===vaultSigner.keyId &&
+            basePolicy.channel==='private_beta' && (await verifyUpdateManifest(basePolicy,trusted)).ok) {
+            try {
+                const vaultTransport={deviceId:dev.id,generatedAtMs:Date.now(),
+                    expiresAtMs:Math.min(basePolicy.policyExpiresAtEpochMs,dev.expiresAt||Number.MAX_SAFE_INTEGER),
+                    ...(verifiedCnbFull?{full:verifiedCnbFull}:{}),deltas:cnbDeltaMirrors};
+                const signedTransport=await signUpdateManifest({...basePolicy,vaultTransport},vaultSigner.privateKeyJwk,vaultSigner.keyId);
+                if((await verifyUpdateManifest(signedTransport,trusted)).ok) vaultTransportPolicy=signedTransport;
+            } catch { /* Existing signed full policy remains in envelope. */ }
+        }
         const payload = {
             status: 'active',
             deviceId: dev.id,
@@ -1266,7 +1452,7 @@ async function cmdSyncBetaVault(flags) {
             note: dev.note,
             expiresAtMs: dev.expiresAt || 0,
             generatedAtMs: Date.now(),
-            ...(!announcementsOnly && { policy: dev.policy || manifest, cnbMirror }),
+            ...(!announcementsOnly && { policy: dev.policy || manifest, cnbMirror, ...(vaultTransportPolicy?{vaultTransportPolicy}:{}) }),
             announcementsFeed: dev.announcementsFeed || null,
         };
         filesToPush[envelopeDir + devHash + '.json'] = JSON.stringify(encryptEnvelopeForDevice(dev.encPublicKeySpki, payload), null, 2);

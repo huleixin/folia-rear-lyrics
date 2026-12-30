@@ -42,3 +42,15 @@ target_include_directories(tingyu_alac PRIVATE "${ALAC_FFMPEG_DIR}/include")
 target_link_libraries(tingyu_alac PRIVATE tingyu_avcodec tingyu_avutil log m)
 # Prevent exporting vendored symbols or interposing the platform codec libraries.
 target_link_options(tingyu_alac PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,-z,max-page-size=16384")
+
+# APK binary patch decoder, pinned HDiffPatch v5.1.3 MIT; platform zlib only.
+# Exact target hash and signature are independently verified before installation.
+add_library(tingyu_apk_delta SHARED
+    tingyu_apk_delta.c
+    third_party/hdiffpatch/libHDiffPatch/HPatch/patch.c)
+target_compile_definitions(tingyu_apk_delta PRIVATE
+    _IS_USED_MULTITHREAD=0 _IS_NEED_CACHE_OLD_BY_COVERS=0 _IS_NEED_CACHE_OLD_ALL=0
+    _IS_RUN_MEM_SAFE_CHECK=1 _CompressPlugin_zlib=1 _IS_NEED_DEFAULT_ChecksumPlugin=0)
+target_compile_options(tingyu_apk_delta PRIVATE -fvisibility=hidden)
+target_link_libraries(tingyu_apk_delta PRIVATE z log)
+target_link_options(tingyu_apk_delta PRIVATE "-Wl,-z,max-page-size=16384")

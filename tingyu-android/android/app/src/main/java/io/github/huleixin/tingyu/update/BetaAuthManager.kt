@@ -41,6 +41,7 @@ class BetaAuthManager(
             val nodeId: String,
             val rawJson: String,
             val extraPrimaryMirror: DownloadMirror? = null,
+            val extraDeltaMirrors: Map<String, DownloadMirror> = emptyMap(),
         ) : PrivatePolicyResult()
         data class NoPublishedPolicy(val nodeId: String, val code: String = "policy_not_published") : PrivatePolicyResult()
         data class Revoked(val code: String) : PrivatePolicyResult()
@@ -230,7 +231,16 @@ class BetaAuthManager(
                     val raw = res.body?.string().orEmpty()
                     if (res.isSuccessful && raw.isNotBlank()) {
                         store.updateLastVerifiedAt(System.currentTimeMillis())
-                        return@withContext PrivatePolicyResult.Success(base, raw)
+                        val verified = (UpdatePolicy.verifyManifest(raw) as? ManifestVerifyResult.Valid)?.manifest
+                        // CNB transport is accepted only after this live PoP succeeds and the signed
+                        // envelope exactly matches this live policy. Never use cached/old envelope as authorization.
+                        val vault = if (verified != null && verified.channel == activeChannel && verified.updateEnabled &&
+                            verified.latestVersionCode > BuildConfig.VERSION_CODE.toLong() &&
+                            verified.policyExpiresAtEpochMs > System.currentTimeMillis()) {
+                            BetaVaultTransport.select(verified, fetchCnbVaultEnvelope(current.deviceId, forUpdate = true),
+                                current.deviceId, System.currentTimeMillis())
+                        } else BetaVaultTransport.Mirrors()
+                        return@withContext PrivatePolicyResult.Success(base, raw, vault.full, vault.deltas)
                     }
                     val errCode = runCatching { JSONObject(raw).optString("error", "") }.getOrNull().orEmpty()
                     if (res.code == 404 && errCode == "policy_not_published") {
@@ -311,7 +321,8 @@ class BetaAuthManager(
         best?.second ?: PrivateAnnouncementsResult(ok = false, deviceId = current.deviceId)
     }
 
-    private fun fetchCnbVaultEnvelope(deviceId: String, announcementsOnly: Boolean = false): JSONObject? {
+    private fun fetchCnbVaultEnvelope(deviceId: String, announcementsOnly: Boolean = false,
+                                      forUpdate: Boolean = false): JSONObject? {
         if (BuildConfig.DEBUG && BuildConfig.LOCAL_UPDATE_TEST_BASE_URL.isNotBlank()) return null
         val url = UpdateTrustAnchors.betaVaultEnvelopeUrl(deviceId, announcementsOnly)
         val req = Request.Builder()
@@ -322,9 +333,17 @@ class BetaAuthManager(
             .header("User-Agent", "Tingyu-Android-BetaVault/1.0")
             .build()
         return try {
-            httpClient.newCall(req).execute().use { res ->
+            val client = if (forUpdate) httpClient.newBuilder().callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .followSslRedirects(false).build() else httpClient
+            client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return null
-                val raw = res.body?.string().orEmpty()
+                val body = res.body ?: return null
+                if (forUpdate && body.contentLength() > 512 * 1024) return null
+                val raw = if (forUpdate) {
+                    val source = body.source()
+                    if (source.request(512L * 1024L + 1L)) return null
+                    source.readUtf8()
+                } else body.string()
                 if (raw.isBlank()) return null
                 store.decryptBetaVaultEnvelope(raw)
             }

@@ -285,6 +285,7 @@ object UpdatePolicy {
                 keyId = keyId,
                 signature = signatureBase64,
                 rawJson = rawJson,
+                deltaPackages = DeltaPolicy.parse(root),
             )
         )
     }

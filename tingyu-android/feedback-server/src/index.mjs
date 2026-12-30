@@ -1,3 +1,4 @@
+import { uploadReleaseDelta, reviewReleaseDelta, downloadPrivateDelta, downloadStableDelta } from './release-deltas.mjs';
 import { readClientProProducts, readProProducts, updateProProducts } from './proProducts.mjs';
 import { hasDriveAccess, forwardDrive } from './console-products.mjs';
 import { getUnifiedReleases } from './unified-releases.mjs';
@@ -187,6 +188,9 @@ async function route(req, env, trace, ctx) {
   if (privateAnnImage && req.method === 'GET') return privateAnnouncementImage(env, decodeURIComponent(privateAnnImage[1]));
   if (p === '/api/beta/announcements' && req.method === 'POST') return getPrivateBetaAnnouncements(req, env);
   if (p === '/api/beta/download' && (req.method === 'GET' || req.method === 'HEAD')) return downloadPrivateBetaApk(req, env, url);
+  if (p === '/api/beta/delta' && (req.method === 'GET' || req.method === 'HEAD')) return downloadPrivateDelta(req, env, url);
+  const stableDelta = /^\/api\/public\/update\/stable\/delta\/([A-Za-z0-9._-]{1,96})\/([A-Za-z0-9._-]{1,96})\/([a-f0-9]{64})$/.exec(p);
+  if (stableDelta && (req.method === 'GET' || req.method === 'HEAD')) return downloadStableDelta(req, env, stableDelta[1], stableDelta[2], stableDelta[3]);
 
   // Cloud promote runner endpoints (authenticated by PROMOTE_RUNNER_SECRET or single-job signed APK ticket)
   const runnerMatch = /^\/api\/promote\/runner\/jobs\/([a-zA-Z0-9_-]{1,64})\/(claim|apk|progress|finalize|sync-result|fail)$/.exec(p);
@@ -293,6 +297,10 @@ async function route(req, env, trace, ctx) {
 
     if (p.startsWith('/api/admin/drive/')) return forwardDrive(req,env);
     if (req.headers.get('X-Tingyu-Product') === 'drive') return json({error:'product_mismatch'},403);
+
+    const deltaUpload = /^\/api\/admin\/releases\/deltas\/([A-Za-z0-9._-]{1,96})\/([A-Za-z0-9._-]{1,96})$/.exec(p);
+    if (deltaUpload && req.method === 'PUT') return uploadReleaseDelta(req,env,deltaUpload[1],deltaUpload[2],role);
+    if (deltaUpload && ['GET','HEAD','POST'].includes(req.method)) return reviewReleaseDelta(req,env,deltaUpload[1],deltaUpload[2],role);
 
     // `prepare` role is strictly isolated to candidate preparation & static node sync reporting
     if (role === 'prepare') {

@@ -1,3 +1,4 @@
+import { preparedDeltaDescriptors, pruneRetiredDeltas } from './release-deltas.mjs';
 import { scrubText } from '../../src/services/feedback/schema.mjs';
 import {
     TINGYU_APP_ID,
@@ -37,6 +38,7 @@ export async function computeApprovalDigest({
     forceUpdate,
     releaseNotes,
     source,
+    deltaPackages = [],
 }) {
     const raw = JSON.stringify([
         String(id),
@@ -47,9 +49,11 @@ export async function computeApprovalDigest({
         Boolean(forceUpdate),
         String(releaseNotes).trim(),
     ]);
-    return hash(channel === 'stable' && source
+    const previous = channel === 'stable' && source
         ? JSON.stringify([raw, source.commit, source.archiveSha256, source.archiveSizeBytes])
-        : raw);
+        : raw;
+    // Empty optional metadata preserves existing approval hashes and compatibility.
+    return hash(deltaPackages.length ? JSON.stringify([previous, deltaPackages]) : previous);
 }
 
 export async function appendAuditLog(env, {
@@ -874,6 +878,7 @@ export async function updateReleaseReview(req, env, id, role) {
             forceUpdate: nextForce,
             releaseNotes: nextNotes,
             source,
+            deltaPackages: await preparedDeltaDescriptors(env, existing),
         });
         approvedAt = now;
     } else {
@@ -989,6 +994,7 @@ export async function publishApprovedRelease(req, env, id, role) {
     }
 
     // 校验管理员确认绑定的摘要与当前候选完全一致（任何参数修改都会导致摘要失配，要求重新审核）
+    const deltaPackages = await preparedDeltaDescriptors(env, release);
     const currentDigest = await computeApprovalDigest({
         id: release.id,
         channel: release.channel,
@@ -998,6 +1004,7 @@ export async function publishApprovedRelease(req, env, id, role) {
         forceUpdate: Boolean(release.force_update),
         releaseNotes: release.release_notes,
         source: correspondingSource,
+        deltaPackages,
     });
     if (currentDigest !== release.approved_digest || (body.expectedDigest && body.expectedDigest !== currentDigest)) {
         return json({ error: 'approval_digest_mismatch_reapproval_required' }, 409);
@@ -1134,6 +1141,7 @@ export async function publishApprovedRelease(req, env, id, role) {
         minSdk: release.min_sdk,
         supportedAbis: parseJsonSafe(release.abis_json, ['arm64-v8a', 'armeabi-v7a']),
         downloadUrls,
+        ...(deltaPackages.length ? { deltaPackages } : {}),
     };
 
     const signedManifest = await signUpdateManifest(
@@ -1195,9 +1203,11 @@ export async function publishApprovedRelease(req, env, id, role) {
             forceUpdate: Boolean(release.force_update),
             minSupportedVersionCode: signedManifest.minSupportedVersionCode,
             reachableNodes: reachableCount,
+            deltaPackageCount: deltaPackages.length,
         },
     });
 
+    await pruneRetiredDeltas(env, release.channel);
     return json({
         ok: true,
         policyRevision: nextRevision,
@@ -1281,6 +1291,7 @@ export async function mutateChannelPolicy(req, env, channel, mode, role) {
         minSdk: baseManifest?.minSdk || 24,
         supportedAbis: baseManifest?.supportedAbis || ['arm64-v8a', 'armeabi-v7a'],
         downloadUrls: baseManifest?.downloadUrls || [],
+        ...(Array.isArray(baseManifest?.deltaPackages) ? { deltaPackages: baseManifest.deltaPackages } : {}),
     };
 
     const signedManifest = await signUpdateManifest(

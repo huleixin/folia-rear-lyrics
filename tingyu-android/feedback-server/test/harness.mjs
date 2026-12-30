@@ -34,6 +34,7 @@ export function fixture({ includeStagePro = true } = {}){
     '../migrations/0021_stage_workshop_stable.sql',
     '../migrations/0022_stage_workshop_mobile_preview.sql',
     '../migrations/0023_stage_workshop_stable_v2.sql',
+    '../migrations/0024_release_delta_objects.sql',
   ];
   sql.exec('PRAGMA foreign_keys=ON;'+migrations.map(m=>readFileSync(new URL(m,import.meta.url),'utf8')).join('\n'));
   sql.exec("UPDATE settings SET value='true' WHERE key='uploads_enabled'");
@@ -85,6 +86,7 @@ export function fixture({ includeStagePro = true } = {}){
       }
       return {etag:o.etag,body:new Uint8Array(o.body),arrayBuffer:async()=>new Uint8Array(o.body).buffer,json:async()=>JSON.parse(o.body.toString())};
     },
+    async head(key){const o=objects.get(key);return o?{size:o.body.byteLength,etag:o.etag}:null;},
     async delete(key){if(this.failDelete)throw Error('injected');objects.delete(key);},
     async list({prefix,cursor,limit}){const all=[...objects].filter(([k])=>k.startsWith(prefix)&&(!cursor||k>cursor)).sort(([a],[b])=>a<b?-1:a>b?1:0);const page=all.slice(0,limit);return {objects:page.map(([key,o])=>({key,uploaded:o.uploaded})),truncated:all.length>limit,cursor:page.at(-1)?.[0]};}
   };
