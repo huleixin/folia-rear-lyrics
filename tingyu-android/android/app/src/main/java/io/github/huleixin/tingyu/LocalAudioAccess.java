@@ -87,6 +87,13 @@ final class LocalAudioAccess {
         return true;
     }
 
+    /** Android JSON boxes ordinary byte sizes as Integer, but Capacitor getLong accepts only Long. */
+    static long deletionRequestInteger(Object raw) {
+        if (!(raw instanceof Integer || raw instanceof Long)) return 0L;
+        long value = ((Number) raw).longValue();
+        return value > 0L ? value : 0L;
+    }
+
     /** Recheck the indexed audio and build a volume-specific URI for the system confirmation. */
     static Uri mediaStoreDeletionTarget(Context context, String ref, String source, String name, long size, long modifiedMs) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isMediaStoreId(ref) || size <= 0 || modifiedMs <= 0) return null;

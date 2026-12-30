@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import type { MotionValue } from 'framer-motion';
 import type { Line, LyricData } from '../../../types';
 import { findLatestActiveLineIndex } from '../../../utils/appPlaybackHelpers';
+import { useLyricPreviewClock } from '../../../hooks/useLyricPreviewClockDemand';
 
 // src/components/modal/settings/GlobalLyricOffsetPreview.tsx
 // 全局时间偏移校准窗口的实时歌词预览：沿用 LyricPreviewPanel 的逐字渐变高亮做法，
@@ -59,6 +60,7 @@ const GlobalLyricOffsetPreview: React.FC<GlobalLyricOffsetPreviewProps> = ({
     isDaylight,
 }) => {
     const { t } = useTranslation();
+    useLyricPreviewClock(Boolean(lyrics?.lines.length));
     const [display, setDisplay] = useState<PreviewDisplay>(EMPTY_DISPLAY);
     const displayRef = useRef(display);
     const wordRefs = useRef<HTMLElement[]>([]);

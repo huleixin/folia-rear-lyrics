@@ -3253,7 +3253,9 @@ public class FoliaNativePlugin extends Plugin {
         }
         try {
             android.net.Uri target = LocalAudioAccess.mediaStoreDeletionTarget(getContext(), call.getString("ref"),
-                call.getString("source"), call.getString("name", ""), call.getLong("size", 0L), call.getLong("modifiedMs", 0L));
+                call.getString("source"), call.getString("name", ""),
+                LocalAudioAccess.deletionRequestInteger(call.getData().opt("size")),
+                LocalAudioAccess.deletionRequestInteger(call.getData().opt("modifiedMs")));
             if (target == null) {
                 call.reject("文件已变化，请重新扫描后再试", "STALE_FILE");
                 return;

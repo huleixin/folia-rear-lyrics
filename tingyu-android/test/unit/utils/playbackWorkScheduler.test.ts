@@ -51,3 +51,20 @@ it('publishes only on demand while Android is paused and keeps desktop behaviour
     expect(update).toHaveBeenCalledTimes(2);
     expect(playbackWorkPolicy(false,true,true,false,false).animate).toBe(true);
 });
+
+it('calibration requests a foreground clock only and never starts analysis or high-frequency background work', () => {
+    expect(playbackWorkPolicy(true,true,false,false,true,true)).toEqual({ animate:true,sampleAudio:false,delay:250,clockOnly:true });
+    expect(playbackWorkPolicy(true,false,false,false,true,true)).toEqual({ animate:false,sampleAudio:false,delay:1000 });
+    expect(playbackWorkPolicy(true,true,false,false,false,true)).toEqual({ animate:false,sampleAudio:false,delay:null });
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame',(cb:FrameRequestCallback)=>window.setTimeout(()=>cb(performance.now()),16));
+    vi.stubGlobal('cancelAnimationFrame',clearTimeout);
+    const update=vi.fn();
+    const stop=startPlaybackWorkScheduler(update,()=>playbackWorkPolicy(true,true,false,true,true,true),{current:0});
+    vi.advanceTimersByTime(1000);
+    // Rear analysis remains at or below its original 10Hz cadence during calibration.
+    const audioCalls=update.mock.calls.filter(([sample])=>sample).length;
+    expect(audioCalls).toBeLessThanOrEqual(11);
+    expect(update.mock.calls.length).toBeGreaterThan(30);
+    stop(); expect(vi.getTimerCount()).toBe(0);
+});

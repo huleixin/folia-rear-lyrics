@@ -9,6 +9,7 @@ import { selectDisplayLyrics, usePlaybackStore } from '../stores/usePlaybackStor
 import { audioBands, audioPower, currentTime, lyricCurrentTime } from '../stores/motionSignals';
 import type { RearPlaybackClockReader } from '../types/rearLyricsClock';
 import { usePlayerFrameDemand } from './usePlayerFrameDemand';
+import { useLyricPreviewClockDemand } from './useLyricPreviewClockDemand';
 import { useRearRuntimeStore } from '../stores/useRearRuntimeStore';
 import { isMainStageActive } from '../utils/stageActivity';
 import { isAndroidNativeRuntime } from '../utils/platform';
@@ -82,6 +83,7 @@ export function usePlaybackVisualizerBridge({
     // The lyrics on screen, matching the deck getDisplayElement points at.
     const lyrics = usePlaybackStore(selectDisplayLyrics);
     const frameDemand = usePlayerFrameDemand();
+    const lyricPreviewDemand = useLyricPreviewClockDemand();
     const rearAwake = useRearRuntimeStore(state => state.enabled && !state.sleeping);
 
     const currentLineIndexRef = useRef(-1);
@@ -321,9 +323,9 @@ export function usePlaybackVisualizerBridge({
 
     useEffect(() => {
         return startPlaybackWorkScheduler(updateLoop, () => playbackWorkPolicy(
-            isAndroidNativeRuntime(), isMainStageActive(), frameDemand, rearAwake && playerState === PlayerState.PLAYING, playerState === PlayerState.PLAYING,
+            isAndroidNativeRuntime(), isMainStageActive(), frameDemand, rearAwake && playerState === PlayerState.PLAYING, playerState === PlayerState.PLAYING, lyricPreviewDemand,
         ), animationFrameRef);
-    }, [animationFrameRef, updateLoop, frameDemand, rearAwake, playerState]);
+    }, [animationFrameRef, updateLoop, frameDemand, rearAwake, playerState, lyricPreviewDemand]);
 
     // The rear publisher must sample independently of this WebView's RAF lifecycle.
     return useCallback<RearPlaybackClockReader>(() => {
