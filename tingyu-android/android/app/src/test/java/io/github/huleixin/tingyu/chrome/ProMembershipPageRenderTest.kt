@@ -110,6 +110,27 @@ class ProMembershipPageRenderTest {
         }
     }
 
+    @Test fun boundDeviceManagementRowHasNoRedundantStatusAndKeepsDisableAction() {
+        show(account.copy(deviceBindingEnabled = true), "永久有效", "device-management-bound.png")
+        ui.onNodeWithText("本机重装恢复已开启").assertDoesNotExist()
+        ui.onNodeWithText("本机重装恢复未开启").assertDoesNotExist()
+        ui.onNodeWithTag("entitlements-manage-device").performScrollTo().performClick()
+        ui.onNodeWithText("设备及恢复码").assertIsDisplayed()
+        ui.onNodeWithText("关闭本机重装恢复").assertIsDisplayed()
+        ui.onNodeWithText("使用恢复码").assertIsDisplayed()
+        ui.onNodeWithText("重置恢复码").assertIsDisplayed()
+        ui.onNodeWithText("解绑本设备").assertIsDisplayed()
+    }
+
+    @Test fun unboundRecoveryEnrollmentRowHasNoRedundantStatusAndKeepsEnableAction() {
+        show(account.copy(deviceBindingEnabled = false), "永久有效", "device-management-unenrolled.png")
+        ui.onNodeWithText("本机重装恢复已开启").assertDoesNotExist()
+        ui.onNodeWithText("本机重装恢复未开启").assertDoesNotExist()
+        ui.onNodeWithTag("entitlements-manage-device").performScrollTo().performClick()
+        ui.onNodeWithText("开启本机重装恢复").assertIsDisplayed()
+        ui.onNodeWithText("使用恢复码").assertIsDisplayed()
+    }
+
     private fun screenshot(shot: String) {
         val target = System.getenv("TINGYU_MEMBERSHIP_SCREENSHOTS") ?: return
         ui.runOnIdle {

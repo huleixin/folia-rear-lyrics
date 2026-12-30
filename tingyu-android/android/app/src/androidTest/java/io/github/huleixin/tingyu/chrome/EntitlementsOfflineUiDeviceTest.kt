@@ -55,7 +55,7 @@ class EntitlementsOfflineUiDeviceTest {
             accountId = "offline-entitlements-fixture", deviceToken = "offline-fixture-only",
             tier = "pro", isPro = true, isLifetime = true, hifiProActive = true, hifiIsLifetime = true,
             unifiedProGrant = UnifiedProGrant(true, true, null, "paid_full_pro", now - 10 * 60_000L),
-            isInternalTester = true,
+            isInternalTester = true, deviceBindingEnabled = true,
             hifiSource = "full_pro", rearQualitySource = "bundle", aiCallsRemaining = 200, paidAiCallsRemaining = 200,
         )
         val firstReceipt = JSONObject().put("id", "fixture-lifetime").put("cardType", "full_lifetime")
@@ -118,8 +118,14 @@ class EntitlementsOfflineUiDeviceTest {
             ui.onNodeWithTag("entitlements-quota-value").assertTextEquals("200")
             screenshot("09-device-permanent.png")
 
-            ui.onNodeWithTag("entitlements-manage-device").performScrollTo().performClick()
+            ui.onNodeWithTag("entitlements-manage-device").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("本机重装恢复已开启").assertDoesNotExist()
+            ui.onNodeWithText("本机重装恢复未开启").assertDoesNotExist()
+            screenshot("09-device-management-compact.png")
+            ui.onNodeWithTag("entitlements-manage-device").performClick()
             ui.onNodeWithText("设备及恢复码").assertIsDisplayed()
+            ui.onNodeWithText("关闭本机重装恢复").assertIsDisplayed()
+            screenshot("09-device-management-dialog.png")
             ui.onNodeWithText("使用恢复码", substring = false).performClick()
             ui.onNodeWithText("使用恢复码找回权益").assertIsDisplayed()
             ui.onNodeWithText("取消").performClick()

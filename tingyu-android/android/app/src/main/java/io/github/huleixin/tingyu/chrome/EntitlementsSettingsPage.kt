@@ -373,7 +373,6 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
                             isError = false
                             accountAction = "manage"
                         }
-                        Text(if (account.deviceToken.isBlank()) "重装后可尝试恢复已登记的本机授权" else if (account.deviceBindingEnabled) "本机重装恢复已开启" else "本机重装恢复未开启", modifier=Modifier.padding(horizontal=14.dp,vertical=4.dp), color=theme.muted, fontSize=12.sp)
                         if (account.convenienceRestored) Text("本机已恢复使用权益；重置恢复码、兑换新卡须先使用原恢复码验证。", modifier=Modifier.padding(horizontal=14.dp,vertical=4.dp),color=theme.muted,fontSize=12.sp)
                         HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = theme.line)
                         EntitlementActionRow("兑换记录", "history", theme, tag = "entitlements-history", expanded = historyExpanded) {
