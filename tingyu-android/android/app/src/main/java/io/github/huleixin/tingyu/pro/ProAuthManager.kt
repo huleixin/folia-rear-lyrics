@@ -37,8 +37,10 @@ class ProAuthManager(
     private val entitlementOrigins: List<String> =
         if (BetaShop.enabled) listOf(BetaShop.origin) else UpdateTrustAnchors.betaBaseUrls(),
 ) {
+    private val appContext = context.applicationContext
     private val store = ProAuthStore(context)
     private val betaAi by lazy { BetaAuthManager(context.applicationContext, httpClient) }
+    private val bindingHttpClient by lazy { httpClient.newBuilder().followRedirects(false).followSslRedirects(false).callTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build() }
     private val shopHttpClient by lazy { httpClient.newBuilder().followRedirects(false).followSslRedirects(false).build() }
     private val paletteRequests by lazy {
         context.applicationContext.getSharedPreferences("tingyu_palette_requests" + BetaShop.storageSuffix, Context.MODE_PRIVATE)
@@ -80,6 +82,10 @@ class ProAuthManager(
     suspend fun loadInitialAuthoritativeState(): Pair<ProEntitlementRecord, SharedAiQuotaSnapshot> =
         withContext(Dispatchers.IO) {
             sharedAiLock.withLock {
+                if (redemptionRequests.all.isEmpty() && store.beginAutomaticRestore()) {
+                    val restored=restoreBoundDeviceLocked()
+                    store.markAutomaticRestoreOutcome(restored.optString("code")=="network_error")
+                }
                 val ent = store.loadEntitlement()
                 publishEntitlement(ent)
                 val snapshot = hydrateQuotaStateLocked(ent)
@@ -107,6 +113,7 @@ class ProAuthManager(
     suspend fun redeemCard(
         code: String,
         baseUrls: List<String> = entitlementOrigins,
+        enableDeviceBinding: Boolean = false,
     ): JSONObject = withContext(Dispatchers.IO) {
         sharedAiLock.withLock {
             val normalized = code.uppercase(Locale.ROOT).filter { it in 'A'..'Z' || it in '0'..'9' }
@@ -134,17 +141,100 @@ class ProAuthManager(
             if (res.optBoolean("ok", false)) {
                 val epoch = authEpoch.incrementAndGet()
                 persistServerEntitlement(res)
+                if (enableDeviceBinding && !store.loadEntitlement().deviceBindingEnabled) {
+                    store.requestDeviceBinding(true)
+                    val binding = enrollDeviceBindingLocked(baseUrls)
+                    res.put("deviceBindingEnabled", binding.optBoolean("ok"))
+                    res.put("entitlement",store.loadEntitlement().toJson())
+                } else if (!store.loadEntitlement().deviceBindingEnabled) store.requestDeviceBinding(false)
                 inheritBetaRearQuality(res, baseUrls)
                 fetchSharedAiStatusLocked(baseUrls, epoch, invalidateCacheOnError = true)
             }
             if (res.optBoolean("ok") || res.optString("code") in finalRedemptionCodes) {
                 redemptionRequests.edit().remove(fingerprint).apply()
             }
+            if (res.optString("code") == "recovery_proof_required") res.put("message", recoveryErrorMessage("recovery_proof_required"))
             if (res.optString("code") == "network_error") {
                 res.put("message", "网络异常，重试将继续同一次兑换")
             }
             res
         }
+    }
+
+    /** Enrollment requires existing valid PoP and explicit informed action in the entitlement UI. */
+    suspend fun enableDeviceBinding(): JSONObject = withContext(Dispatchers.IO) {
+        sharedAiLock.withLock {
+            store.requestDeviceBinding(true)
+            enrollDeviceBindingLocked(entitlementOrigins)
+        }
+    }
+
+    private fun canEnroll(current: ProEntitlementRecord): Boolean = current.deviceToken.isNotBlank() &&
+        !current.convenienceRestored && (current.deviceBindingEligible ?:
+        (!current.isInternalTester && (current.hasUnifiedPro() || current.effectiveEntitlementSource()=="paid_pro" ||
+         current.isCurrentlyHifiPro() || current.hasRearQuality())))
+
+    private fun enrollDeviceBindingLocked(baseUrls: List<String>): JSONObject {
+        val current = store.loadEntitlement()
+        if (!canEnroll(current)) return recoveryFailure("device_restore_unavailable")
+        store.markBindingAttempt(System.currentTimeMillis())
+        if (!store.hasKeystoreDeviceKey()) return recoveryFailure("device_restore_unsupported")
+        val digest = DeviceScope.read(appContext) ?: return recoveryFailure("device_restore_unsupported")
+        val r = postSigned("/api/pro/device-binding/enroll", JSONObject().put("deviceScopeHash",digest).put("consent",true).put("product","tingyu_android"),baseUrls)
+        if (r.optBoolean("ok")) {
+            val next = current.copy(deviceBindingEnabled = true)
+            store.saveEntitlement(next); publishEntitlement(next)
+        }
+        return r
+    }
+
+    suspend fun disableDeviceBinding(): JSONObject = withContext(Dispatchers.IO) {
+        sharedAiLock.withLock {
+            val r = postSigned("/api/pro/device-binding/disable",JSONObject(),entitlementOrigins)
+            if (r.optBoolean("ok")) {
+                store.requestDeviceBinding(false)
+                val next=store.loadEntitlement().copy(deviceBindingEnabled=false)
+                store.saveEntitlement(next); publishEntitlement(next)
+            }
+            r
+        }
+    }
+
+    /** No card/passphrase required, but only an already enrolled same-device slot is eligible. */
+    suspend fun restoreBoundDevice(): JSONObject = withContext(Dispatchers.IO) {
+        sharedAiLock.withLock { restoreBoundDeviceLocked() }
+    }
+
+    suspend fun retryAutomaticRestoreIfNeeded(): Unit = withContext(Dispatchers.IO) {
+        sharedAiLock.withLock {
+            if (store.isAutomaticRestorePending() && redemptionRequests.all.isEmpty() && store.beginAutomaticRestore()) {
+                val result=restoreBoundDeviceLocked()
+                store.markAutomaticRestoreOutcome(result.optString("code")=="network_error")
+            }
+        }
+    }
+
+    private suspend fun restoreBoundDeviceLocked(): JSONObject {
+            if (store.loadEntitlement().deviceToken.isNotBlank()) return recoveryFailure("device_restore_unavailable")
+            val digest=DeviceScope.read(appContext) ?: return recoveryFailure("device_restore_unsupported")
+            val (installId,requestId)=store.prepareDeviceRestore() ?: return recoveryFailure("local_storage_error")
+            val ts=System.currentTimeMillis()
+            val publicKey=runCatching { store.getOrCreateDevicePublicKeySpki(requireKeystore=true) }.getOrNull()
+                ?: return recoveryFailure("device_restore_unsupported")
+            val proof=runCatching { store.signPopPayload("mobile-device-restore|$digest|$installId|$requestId|$ts",requireKeystore=true) }.getOrNull()
+                ?: return recoveryFailure("device_restore_unsupported")
+            val payload=JSONObject().put("product","tingyu_android").put("deviceScopeHash",digest)
+                .put("installId",installId).put("requestId",requestId).put("timestamp",ts)
+                .put("publicKeySpki",publicKey).put("proof",proof)
+            val reply=postUnsigned("/api/pro/device-binding/restore",payload.toString(),entitlementOrigins)
+            if (reply.optBoolean("ok") && reply.optString("deviceToken").isNotBlank() &&
+                !reply.optJSONObject("entitlement")?.optString("accountId").isNullOrBlank()) {
+                val epoch=authEpoch.incrementAndGet()
+                persistServerEntitlement(reply)
+                store.finishDeviceRestore()
+                fetchSharedAiStatusLocked(entitlementOrigins,epoch,invalidateCacheOnError=true)
+            } else if (reply.optBoolean("ok")) return recoveryFailure("recovery_response_invalid")
+            return reply
     }
 
     internal suspend fun listRedemptions(beforeAt: Long = 0, beforeId: String = ""): JSONObject = withContext(Dispatchers.IO) {
@@ -189,6 +279,7 @@ class ProAuthManager(
                 }
                 val epoch = authEpoch.incrementAndGet()
                 persistServerEntitlement(res)
+                if (store.deviceBindingRequested()) enrollDeviceBindingLocked(baseUrls)
                 inheritBetaRearQuality(res, baseUrls)
                 fetchSharedAiStatusLocked(baseUrls, epoch, invalidateCacheOnError = true)
                 // Keep retry identity if local secure persistence failed after the server issued a replacement.
@@ -212,6 +303,7 @@ class ProAuthManager(
             val now = System.currentTimeMillis()
             val grant = current.unifiedProGrant
             if (!force && current.deviceToken.isNotBlank() && grant != null &&
+                !((current.deviceBindingEligible == null || canEnroll(current)) && !current.deviceBindingEnabled && !current.convenienceRestored && store.shouldAttemptBinding(now)) &&
                 grant.fresh(now) && now - grant.verifiedAtMs < 5L * 60 * 1000) {
                 publishEntitlement(current)
                 return@withLock JSONObject().put("ok", true).put("entitlement", current.toJson())
@@ -225,8 +317,10 @@ class ProAuthManager(
             val res = postSigned("/api/pro/status", JSONObject(), baseUrls)
             if (res.optBoolean("ok", false)) {
                 persistServerEntitlement(res)
+                if (store.shouldAttemptBinding(now) && canEnroll(store.loadEntitlement()) && !store.loadEntitlement().deviceBindingEnabled) enrollDeviceBindingLocked(baseUrls)
                 inheritBetaRearQuality(res, baseUrls)
                 reconcileQuotaWithEntitlementLocked(store.loadEntitlement())
+                res.put("entitlement",store.loadEntitlement().toJson())
             } else if (res.optString("code") in setOf("device_revoked", "pro_device_revoked", "pro_device_unbound", "pro_device_not_bound", "pro_token_invalid", "pro_account_inactive") &&
                 current.deviceToken.isNotBlank()) {
                 authEpoch.incrementAndGet()
@@ -284,7 +378,7 @@ class ProAuthManager(
                 val issued = res.optString("recoveryCode")
                 if (issued.isBlank()) return@withLock recoveryFailure("recovery_response_invalid")
                 val existing = store.loadEntitlement()
-                val updated = existing.copy(recoveryRevision = res.optLong("recoveryRevision", 0L))
+                val updated = existing.copy(recoveryRevision = res.optLong("recoveryRevision", 0L), deviceBindingEnabled = false)
                 res.put("recoverySavedLocally", store.saveEntitlement(updated, issued))
                 publishEntitlement(updated)
             } else res.put("message", recoveryErrorMessage(res.optString("code")))
@@ -974,6 +1068,9 @@ class ProAuthManager(
             hifiSource = hifiSource,
             lastVerifiedAtMs = System.currentTimeMillis(),
             recoveryRevision = nextRecoveryRevision,
+            deviceBindingEnabled = if (res.has("bindingEnabled")) res.optBoolean("bindingEnabled") else existing.deviceBindingEnabled && nextToken == existing.deviceToken && nextRecoveryRevision == existing.recoveryRevision,
+            convenienceRestored = if (res.has("autoRestored")) res.optBoolean("autoRestored") else existing.convenienceRestored && nextToken == existing.deviceToken,
+            deviceBindingEligible = (res.opt("deviceBindingEligible") as? Boolean) ?: existing.deviceBindingEligible.takeIf { accountId == existing.accountId && nextToken == existing.deviceToken },
         )
         val issuedRecovery = res.optString("recoveryCode").takeIf { it.isNotBlank() }
         val saved = store.saveEntitlement(record, issuedRecovery)
@@ -987,7 +1084,7 @@ class ProAuthManager(
             ?: return 401 to JSONObject().put("ok", false).put("code", "beta_shop_auth_required")
                 .put("message", "请先激活听屿内测资格")
         else req
-        val client = if (BetaShop.enabled) shopHttpClient else httpClient
+        val client = if (BetaShop.enabled) shopHttpClient else if (req.url.encodedPath.startsWith("/api/pro/device-binding/")) bindingHttpClient else httpClient
         client.newCall(request).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             val parsed = if (raw.isNotBlank()) runCatching { JSONObject(raw) }.getOrNull() else null

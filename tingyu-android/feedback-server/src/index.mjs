@@ -141,6 +141,7 @@ import { routeStageWorkshopStableV2 } from './stage-workshop-stable-v2.mjs';
 import { routeStageWorkshopPreview } from './stage-workshop-preview.mjs';
 import { verified as workshopVerified } from './security.mjs';
 import { authenticateProDevice, formatProEntitlementSnapshot } from './proCards.mjs';
+import { enrollDeviceBinding, restoreDeviceBinding, disableDeviceBinding } from './proDeviceBinding.mjs';
 const workshopQaDeps = { identity, rate, ipKey, signed, verified:workshopVerified, authenticateProDevice, formatProEntitlementSnapshot };
 
 // feedback-server/src/index.mjs: unified Tingyu Developer Console + public feedback & signed update policy endpoints.
@@ -220,6 +221,9 @@ async function route(req, env, trace, ctx) {
   if (p === '/api/pro/redemptions' && req.method === 'POST') return listProRedemptions(req, env);
   if (p === '/api/pro/recover' && req.method === 'POST') return recoverProAccount(req, env);
   if (p === '/api/pro/products' && req.method === 'GET') return json(await readClientProProducts(env));
+  if (p === '/api/pro/device-binding/enroll' && req.method === 'POST') return enrollDeviceBinding(req, env);
+  if (p === '/api/pro/device-binding/restore' && req.method === 'POST') return restoreDeviceBinding(req, env);
+  if (p === '/api/pro/device-binding/disable' && req.method === 'POST') return disableDeviceBinding(req, env);
   if (p === '/api/pro/status' && req.method === 'POST') return getProStatus(req, env);
   if (p === '/api/pro/unbind' && req.method === 'POST') return unbindProDevice(req, env);
   if (p === '/api/pro/reset-recovery' && req.method === 'POST') return resetProRecoveryCode(req, env);

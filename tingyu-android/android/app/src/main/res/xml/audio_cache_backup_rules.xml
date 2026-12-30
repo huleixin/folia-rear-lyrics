@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="file" path="audio-offline-v1" />
+        <exclude domain="sharedpref" path="tingyu_pro_entitlement_v1.xml" />
+        <exclude domain="sharedpref" path="tingyu_pro_entitlement_v1_beta_shop.xml" />
+        <exclude domain="sharedpref" path="tingyu_redemption_requests.xml" />
+        <exclude domain="sharedpref" path="tingyu_redemption_requests_beta_shop.xml" />
 </full-backup-content>

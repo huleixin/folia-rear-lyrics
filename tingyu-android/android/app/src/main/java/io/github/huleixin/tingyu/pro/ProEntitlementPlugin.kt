@@ -49,6 +49,7 @@ class ProEntitlementPlugin : Plugin() {
         super.handleOnResume()
         scope.launch {
             if (manager.getEntitlementSnapshot().deviceToken.isNotBlank()) manager.refreshStatus(force = false)
+            else manager.retryAutomaticRestoreIfNeeded()
         }
     }
 

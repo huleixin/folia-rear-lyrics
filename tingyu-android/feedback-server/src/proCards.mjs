@@ -64,7 +64,7 @@ export async function hashProSecret(env, domain, rawValue) {
     return hash(`ty-pro-${domain}-v1:${pepper}:${rawValue}`);
 }
 
-async function verifyDevicePopSignature(spkiBase64, signatureBase64, payloadString) {
+export async function verifyDevicePopSignature(spkiBase64, signatureBase64, payloadString) {
     try {
         const spkiBytes = base64ToBytes(spkiBase64);
         const key = await crypto.subtle.importKey(
@@ -229,6 +229,30 @@ export async function readUnifiedProGrant(env, account, now = Date.now()) {
     if (end <= now || (end !== Infinity && !Number.isSafeInteger(end))) return none;
     return { active: true, lifetime: end === Infinity,
         expiresAtMs: end === Infinity ? null : end, source: 'paid_full_pro' };
+}
+
+export async function paidDeviceBindingEligible(env,account,now) {
+    if (account.status!=='active') return false;
+    if ((await readUnifiedProGrant(env,account,now)).active) return true;
+    // Historical paid individual rights remain supported; require a current real card receipt,
+    // not merely a promo/internal/test/account flag. Lifetime cards need no synthetic migration.
+    const receipts=(await env.DB.prepare(`SELECT card_type,duration_days,redeemed_at,entitlement_scope FROM pro_cards
+      WHERE redeemed_account_id=? AND status='redeemed' AND redeemed_at>0 AND redeemed_at<=?
+      AND card_type IN ('monthly','yearly','lifetime','full_monthly','full_yearly','full_lifetime','hifi_monthly','hifi_yearly','hifi_lifetime','rear_quality_lifetime')
+      ORDER BY redeemed_at,id`).bind(account.id,now).all()).results;
+    let soundEnd=0,hifiEnd=0,rear=false;
+    for(const row of receipts){
+      const days=Number(row.duration_days), redeemed=Number(row.redeemed_at);
+      if(!Number.isSafeInteger(days)||days<0)continue;
+      if(row.card_type==='rear_quality_lifetime'){rear=true;continue;}
+      const life=row.card_type.endsWith('lifetime')&&days===0;
+      if(!life&&days===0)continue;
+      if(!row.card_type.startsWith('hifi_')&&row.entitlement_scope!=='hifi_pro')soundEnd=life?Infinity:Math.max(soundEnd,redeemed)+days*86400000;
+      if(row.card_type.startsWith('hifi_')||row.card_type.startsWith('full_')||row.entitlement_scope==='full_pro'||row.entitlement_scope==='hifi_pro')hifiEnd=life?Infinity:Math.max(hifiEnd,redeemed)+days*86400000;
+    }
+    return soundEnd>now&&account.tier==='pro'&&(account.pro_expires_at===0||account.pro_expires_at>now) ||
+      hifiEnd>now&&account.hifi_pro_active===1&&(account.hifi_expires_at===0||account.hifi_expires_at>now) ||
+      rear&&!!account.rear_quality_source&&(account.rear_quality_expires_at===0||account.rear_quality_expires_at>now);
 }
 
 export async function authenticatedProEntitlementSnapshot(env, account, now = Date.now()) {
@@ -508,6 +532,7 @@ export async function redeemProCard(req, env, { requireProof = false } = {}) {
         if (existing && device.public_key_spki !== publicKeySpki) {
             return json({ ok: false, code: 'device_key_mismatch', message: '设备凭证已变更，请使用恢复码恢复权益' }, 403);
         }
+        if (existing && await isConvenienceRestored(env, device)) return json({ok:false,code:'recovery_proof_required'},403);
         const account = existing
             ? await inheritRearQuality(env, await env.DB.prepare('SELECT * FROM pro_accounts WHERE id=? AND status=?').bind(device.account_id, 'active').first(), now)
             : null;
@@ -552,6 +577,7 @@ export async function redeemProCard(req, env, { requireProof = false } = {}) {
 async function redeemedCardResponse(env, card, account, now, extra, redeemedAt = card.redeemed_at) {
     return json({
         ok: true, entitlement: await authenticatedProEntitlementSnapshot(env, account, now), ...extra,
+        ...(await optionalDeviceBindingEligibility(env,account,now)),
         cardType: card.card_type, entitlementScope: cardPerks(card).scope, receipt: cardReceipt(card, redeemedAt),
     });
 }
@@ -700,10 +726,13 @@ export async function getProStatus(req, env) {
     if (!auth.ok) {
         return json({ ok: false, code: auth.error, message: '设备尚未激活或授权已失效' }, auth.status);
     }
+    const revision=await currentProRecoveryRevision(env,auth.account.id);
+    const binding=await env.DB.prepare('SELECT 1 FROM pro_device_bindings WHERE device_id=? AND token_hash=? AND recovery_revision=?').bind(auth.device.id,auth.device.token_hash,revision).first();
     return json({
         ok: true,
         entitlement: await authenticatedProEntitlementSnapshot(env, await inheritRearQuality(env, auth.account, auth.now), auth.now),
-        recoveryRevision: await currentProRecoveryRevision(env, auth.account.id),
+        recoveryRevision: revision, bindingEnabled: !!binding, autoRestored: await isConvenienceRestored(env,auth.device),
+        ...(await optionalDeviceBindingEligibility(env,auth.account,auth.now)),
     });
 }
 
@@ -729,6 +758,7 @@ export async function resetProRecoveryCode(req, env) {
     if (!auth.ok) {
         return json({ ok: false, code: auth.error, message: '当前设备未授权或授权已失效' }, auth.status);
     }
+    if (await isConvenienceRestored(env, auth.device)) return json({ok:false,code:'recovery_proof_required'},403);
     const newRecoveryCode = generateRandomCode('TYR', 4, 4);
     const recoveryCodeHash = await hashProSecret(env, 'recovery', normalizeCardCode(newRecoveryCode));
     const revision=Math.max(auth.now, Number(await currentProRecoveryRevision(env,auth.account.id)||0)+1);
@@ -737,4 +767,15 @@ export async function resetProRecoveryCode(req, env) {
         env.DB.prepare("INSERT INTO pro_recovery_audit(id,account_id,action,result,reason,created_at) SELECT ?,?,'reset','success','device_reset',? WHERE changes()=1").bind(crypto.randomUUID(),auth.account.id,auth.now)]);
     if(Number(results[0]?.meta?.changes||0)!==1)return recoveryError('recovery_conflict',409);
     return json({ok:true,recoveryCode:newRecoveryCode,recoveryRevision:revision});
+}
+
+// Convenience restoration is weaker than an existing recovery-code proof. Never let it
+// mint or rotate account-wide credentials or merge new card grants.
+async function isConvenienceRestored(env, device) {
+    if (!device?.id || !device?.token_hash) return false;
+    return !!await env.DB.prepare('SELECT 1 FROM pro_device_auto_restored WHERE device_id=? AND token_hash=?').bind(device.id,device.token_hash).first();
+}
+
+async function optionalDeviceBindingEligibility(env,account,now) {
+    try { return {deviceBindingEligible:await paidDeviceBindingEligible(env,account,now)}; } catch { return {}; }
 }

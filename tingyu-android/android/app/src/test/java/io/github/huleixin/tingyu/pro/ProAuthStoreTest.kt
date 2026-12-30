@@ -66,4 +66,51 @@ class ProAuthStoreTest {
         store.clearDeviceBinding()
         assertFalse(ProAuthStore(app).loadEntitlement().hasUnifiedPro(now))
     }
+    @Test fun missingOrUnreadableTokenNeverRestoresFeatureFlagsFromBackup() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val store=ProAuthStore(app)
+        store.saveEntitlement(ProEntitlementRecord(accountId="owner",deviceToken="test-token",tier="pro",isPro=true,isLifetime=true,hifiProActive=true,hifiIsLifetime=true,isInternalTester=true))
+        val prefs=app.getSharedPreferences("tingyu_pro_entitlement_v1" + BetaShop.storageSuffix,Context.MODE_PRIVATE)
+        prefs.edit().putString("enc_device_token","invalid ciphertext").commit()
+        val restored=ProAuthStore(app).loadEntitlement()
+        assertFalse(restored.isCurrentlyPro());assertFalse(restored.isCurrentlyHifiPro());assertFalse(restored.isInternalTester)
+        prefs.edit().remove("enc_device_token").commit()
+        assertFalse(ProAuthStore(app).loadEntitlement().isCurrentlyPro())
+    }
+
+    @Test fun freshInstallRestoresOnceAndRetainsRequestAcrossRetryWithoutOldIdentity() {
+        val app=ApplicationProvider.getApplicationContext<Context>()
+        val store=ProAuthStore(app)
+        assertTrue(store.beginAutomaticRestore());assertFalse(store.beginAutomaticRestore())
+        val request=store.prepareDeviceRestore()!!
+        assertEquals(request,ProAuthStore(app).prepareDeviceRestore())
+        store.clearDeviceBinding()
+        assertFalse(ProAuthStore(app).beginAutomaticRestore())
+        assertFalse(ProAuthStore(app).deviceBindingRequested())
+        assertTrue(request != store.prepareDeviceRestore())
+    }
+
+    @Test fun scopedIdentifierHashIsStableButRejectsInvalidAndKnownDefaultValues() {
+        val raw="1234567890abcdef"
+        assertEquals(DeviceScope.digest(raw),DeviceScope.digest(raw.uppercase()))
+        assertEquals(64,DeviceScope.digest(raw)!!.length)
+        assertTrue(DeviceScope.digest(raw)!=raw)
+        assertEquals(null,DeviceScope.digest(null));assertEquals(null,DeviceScope.digest("0000000000000000"))
+        assertEquals(null,DeviceScope.digest("9774d56d682e549c"));assertEquals(null,DeviceScope.digest("abc"))
+    }
+    @Test fun automaticRestoreRetriesNetworkFailureOnceAndAllowsEarlierInstallInitialization() {
+        val app=ApplicationProvider.getApplicationContext<Context>()
+        val store=ProAuthStore(app);store.getOrCreateProInstallId()
+        assertTrue(store.beginAutomaticRestore(100000));store.markAutomaticRestoreOutcome(true)
+        assertFalse(store.beginAutomaticRestore(101000));assertTrue(store.beginAutomaticRestore(116000))
+        store.markAutomaticRestoreOutcome(true);assertFalse(store.beginAutomaticRestore(140000))
+    }
+    @Test fun oldBackupWithUnreadableTokenCanTryReinstallWithANewInstallId() {
+        val app=ApplicationProvider.getApplicationContext<Context>()
+        val store=ProAuthStore(app);val old=store.getOrCreateProInstallId()
+        store.saveEntitlement(ProEntitlementRecord(accountId="owner",deviceToken="old-token",tier="pro",isPro=true,isLifetime=true))
+        app.getSharedPreferences("tingyu_pro_entitlement_v1" + BetaShop.storageSuffix,Context.MODE_PRIVATE).edit().remove("enc_device_token").commit()
+        val fresh=ProAuthStore(app)
+        assertTrue(fresh.beginAutomaticRestore());assertTrue(fresh.prepareDeviceRestore()!!.first!=old)
+    }
 }

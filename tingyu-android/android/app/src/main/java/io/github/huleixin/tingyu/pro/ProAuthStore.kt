@@ -94,6 +94,9 @@ data class ProEntitlementRecord(
     val stageProExpiresAtMs: Long = 0L, // -1 permanent; 0 no grant
     val unifiedProGrant: UnifiedProGrant? = null,
     val unifiedProGrantGeneration: Long = 0L,
+    val deviceBindingEnabled: Boolean = false,
+    val convenienceRestored: Boolean = false,
+    val deviceBindingEligible: Boolean? = null,
 ) {
     fun hasUnifiedPro(nowMs: Long = System.currentTimeMillis()): Boolean =
         accountId.isNotBlank() && deviceToken.isNotBlank() && unifiedProGrant?.grantsAccess(nowMs) == true
@@ -196,6 +199,8 @@ data class ProEntitlementRecord(
         put("entitlementScope", scope)
         put("lastVerifiedAt", lastVerifiedAtMs)
         put("hasBoundDevice", deviceToken.isNotBlank())
+        put("deviceBindingEnabled", deviceBindingEnabled)
+        put("convenienceRestored", convenienceRestored)
     }
 }
 
@@ -274,11 +279,16 @@ class ProAuthStore(context: Context) {
     }
 
     @Synchronized
-    fun getOrCreateDevicePublicKeySpki(): String = getOrCreateEcKeyPair().spkiBase64
+    fun getOrCreateDevicePublicKeySpki(requireKeystore: Boolean = false): String = getOrCreateEcKeyPair(!requireKeystore).spkiBase64
+
+    @Synchronized fun hasKeystoreDeviceKey(): Boolean = runCatching {
+        val ks=KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        ks.getKey(popKeyAlias,null) is PrivateKey && ks.getCertificate(popKeyAlias)!=null
+    }.getOrDefault(false)
 
     @Synchronized
-    fun signPopPayload(payload: String): String {
-        val kp = getOrCreateEcKeyPair()
+    fun signPopPayload(payload: String, requireKeystore: Boolean = false): String {
+        val kp = getOrCreateEcKeyPair(!requireKeystore)
         val sig = Signature.getInstance("SHA256withECDSA")
         sig.initSign(kp.privateKey)
         sig.update(payload.toByteArray(StandardCharsets.UTF_8))
@@ -312,6 +322,9 @@ class ProAuthStore(context: Context) {
             put("hifiSource", record.hifiSource)
             put("lastVerifiedAtMs", record.lastVerifiedAtMs)
             put("recoveryRevision", record.recoveryRevision)
+            put("deviceBindingEnabled", record.deviceBindingEnabled)
+            put("convenienceRestored", record.convenienceRestored)
+            record.deviceBindingEligible?.let { put("deviceBindingEligible",it) }
             if (record.accountId.isNotBlank() && record.deviceToken.isNotBlank()) {
                 record.unifiedProGrant?.let { grant ->
                     val secured = JSONObject().put("accountId", record.accountId).put("deviceToken", record.deviceToken)
@@ -387,6 +400,9 @@ class ProAuthStore(context: Context) {
         val token = if (encTok.isNotBlank()) decryptSecret(encTok).orEmpty() else ""
         return try {
             val obj = JSONObject(rawJson)
+            // Restored backup metadata is not an authorization. Missing/unreadable Keystore token
+            // fails closed for every persisted feature, without deleting the remote entitlement.
+            if (obj.optString("accountId").isNotBlank() && token.isBlank()) return ProEntitlementRecord()
             ProEntitlementRecord(
                 accountId = obj.optString("accountId", ""),
                 deviceToken = token,
@@ -413,6 +429,9 @@ class ProAuthStore(context: Context) {
                 hifiSource = obj.optString("hifiSource", "free"),
                 lastVerifiedAtMs = obj.optLong("lastVerifiedAtMs", 0L),
                 recoveryRevision = obj.optLong("recoveryRevision", 0L),
+                deviceBindingEnabled = obj.optBoolean("deviceBindingEnabled"),
+                convenienceRestored = obj.optBoolean("convenienceRestored"),
+                deviceBindingEligible = obj.opt("deviceBindingEligible") as? Boolean,
                 unifiedProGrant = runCatching {
                     if (token.isBlank()) return@runCatching null
                     val secured = JSONObject(decryptSecret(obj.optString("encUnifiedProGrant")) ?: return@runCatching null)
@@ -433,11 +452,41 @@ class ProAuthStore(context: Context) {
     }
 
     @Synchronized
+    fun prepareDeviceRestore(): Pair<String, String>? {
+        if (loadEntitlement().deviceToken.isNotBlank()) return null
+        val previous = prefs.getString("device_restore_request", null)
+        val installId = prefs.getString(KEY_PRO_INSTALL_ID, null)
+        if (!previous.isNullOrBlank() && !installId.isNullOrBlank()) return installId to previous
+        // A backup may have retained an old install ID but not its Keystore. Never overwrite that
+        // slot by ID alone; use a new install ID with a new proof and the server's enrolled match.
+        val fresh = if (prefs.contains(KEY_ENTITLEMENT_JSON) || installId.isNullOrBlank()) UUID.randomUUID().toString() else installId
+        val request = UUID.randomUUID().toString()
+        return if (prefs.edit().putString(KEY_PRO_INSTALL_ID,fresh).putString("device_restore_request",request).commit()) fresh to request else null
+    }
+
+    @Synchronized fun finishDeviceRestore() { prefs.edit().remove("device_restore_request").commit() }
+    @Synchronized fun deviceBindingRequested(): Boolean = prefs.getBoolean("device_binding_requested", true)
+    @Synchronized fun requestDeviceBinding(value: Boolean) { prefs.edit().putBoolean("device_binding_requested",value).remove("device_binding_attempt_at").commit() }
+    @Synchronized fun shouldAttemptBinding(now: Long): Boolean = deviceBindingRequested() && now-prefs.getLong("device_binding_attempt_at",0L)>=60*60*1000
+    @Synchronized fun markBindingAttempt(now: Long) { prefs.edit().putLong("device_binding_attempt_at",now).apply() }
+    @Synchronized fun beginAutomaticRestore(now: Long = System.currentTimeMillis()): Boolean {
+        if (loadEntitlement().deviceToken.isNotBlank()) return false
+        val attempts=prefs.getInt("device_restore_attempt_count",0)
+        if (prefs.getBoolean("device_restore_attempted",false) &&
+            (!prefs.getBoolean("device_restore_pending",false) || attempts>=2 || now-prefs.getLong("device_restore_last",0L)<15000)) return false
+        return prefs.edit().putBoolean("device_restore_attempted",true).putInt("device_restore_attempt_count",attempts+1)
+            .putLong("device_restore_last",now).putBoolean("device_restore_pending",false).commit()
+    }
+    @Synchronized fun markAutomaticRestoreOutcome(networkFailure: Boolean) { prefs.edit().putBoolean("device_restore_pending",networkFailure).apply() }
+    @Synchronized fun isAutomaticRestorePending(): Boolean = prefs.getBoolean("device_restore_pending",false)
+
+
+    @Synchronized
     fun clearDeviceBinding() {
         cachedRawJson = null
         cachedEncToken = null
         cachedEntitlement = null
-        prefs.edit().remove(KEY_ENTITLEMENT_JSON).remove(KEY_ENC_DEVICE_TOKEN).remove(KEY_ENC_RECOVERY).apply()
+        prefs.edit().remove(KEY_ENTITLEMENT_JSON).remove(KEY_ENC_DEVICE_TOKEN).remove(KEY_ENC_RECOVERY).remove("device_restore_request").putBoolean("device_binding_requested",false).putBoolean("device_restore_attempted",true).putBoolean("device_restore_pending",false).apply()
     }
 
     @Synchronized
@@ -502,7 +551,7 @@ class ProAuthStore(context: Context) {
 
     private data class EcKeyMaterial(val privateKey: PrivateKey, val spkiBase64: String)
 
-    private fun getOrCreateEcKeyPair(): EcKeyMaterial {
+    private fun getOrCreateEcKeyPair(allowFallback: Boolean = true): EcKeyMaterial {
         try {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             val existingPriv = ks.getKey(popKeyAlias, null) as? PrivateKey
@@ -518,7 +567,8 @@ class ProAuthStore(context: Context) {
             kpg.initialize(spec)
             val kp: KeyPair = kpg.generateKeyPair()
             return EcKeyMaterial(kp.private, Base64.encodeToString(kp.public.encoded, Base64.NO_WRAP))
-        } catch (_: Throwable) {
+        } catch (failure: Throwable) {
+            if (!allowFallback) throw failure
             // JVM 单元测试降级路径（无 AndroidKeyStore）
             val savedPriv = prefs.getString(KEY_FALLBACK_EC_PRIV, null)
             val savedPub = prefs.getString(KEY_FALLBACK_EC_PUB, null)

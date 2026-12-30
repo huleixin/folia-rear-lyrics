@@ -33,4 +33,25 @@ class EntitlementRecoveryDialogTest {
         ui.onNodeWithText("确认").assertIsEnabled().performClick()
         ui.runOnIdle { assertEquals(1, copied); assertEquals(1, unbound) }
     }
+    @Test fun unboundDeviceOffersExistingEnrollmentRecoveryWithoutCardInput() {
+        var choice = ""
+        ui.setContent { MaterialTheme {
+            EntitlementAccountDialog("manage",false,onDismiss={},onChoose={choice=it},onConfirm={_,_->})
+        } }
+        ui.onNodeWithText("恢复本机授权").assertIsDisplayed().performClick()
+        ui.runOnIdle { assertEquals("restore-device",choice) }
+        ui.onNodeWithText("使用恢复码").assertIsDisplayed()
+        ui.onNodeWithText("解绑设备").assertDoesNotExist()
+    }
+
+    @Test fun convenienceRestoredDeviceCanDisableBindingButCannotResetAccountRecoveryCode() {
+        var choice = ""
+        ui.setContent { MaterialTheme {
+            EntitlementAccountDialog("manage",true,bindingEnabled=true,convenienceRestored=true,onDismiss={},onChoose={choice=it},onConfirm={_,_->})
+        } }
+        ui.onNodeWithText("关闭本机重装恢复").assertIsDisplayed().performClick()
+        ui.runOnIdle { assertEquals("disable-device",choice) }
+        ui.onNodeWithText("使用恢复码").assertIsDisplayed()
+        ui.onNodeWithText("重置恢复码").assertDoesNotExist()
+    }
 }

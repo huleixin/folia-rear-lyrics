@@ -269,7 +269,8 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
                     onSuccess(reply)
                 } else {
                     isError = true
-                    notice = if (accountOperation) recoveryErrorMessage(reply.optString("code"))
+                    notice = if (accountOperation && reply.optString("code")=="rate_limit" && reply.optInt("retryAfterSeconds")>0) "请在 ${reply.optInt("retryAfterSeconds")} 秒后再试。"
+                    else if (accountOperation) recoveryErrorMessage(reply.optString("code"))
                     else reply.optString("message").ifBlank { "操作失败，请稍后重试" }
                 }
             } catch (cancelled: CancellationException) {
@@ -282,11 +283,12 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
             }
         }
     }
+    var enableBindingOnRedeem by remember { mutableStateOf(true) }
     val redeem: () -> Unit = {
         if (code.isNotBlank()) {
             keyboard?.hide()
             val submitted = code
-            perform({ manager.redeemCard(submitted) }) { reply ->
+            perform({ manager.redeemCard(submitted, enableDeviceBinding = if(account.deviceToken.isBlank()) enableBindingOnRedeem else store.deviceBindingRequested()) }) { reply ->
                 code = ""
                 val receipt = CardReceipt.read(reply.optJSONObject("receipt"))
                 if (receipt != null && account.deviceToken.isNotBlank()) {
@@ -341,6 +343,11 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
                                     modifier = Modifier.heightIn(min = 48.dp).testTag("entitlements-card-paste")) { Text("粘贴") }
                             },
                         )
+                        if (account.deviceToken.isBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = enableBindingOnRedeem, onCheckedChange = { enableBindingOnRedeem = it }, enabled = !busy)
+                            Text("绑定本机，重装后可尝试恢复会员", color = theme.text, fontSize = 12.sp)
+                        }
+                        Text("使用应用签名与系统用户范围内的标识，不读取 IMEI。仅原设备可尝试恢复；换机、恢复出厂或解绑后请使用恢复码。", color = theme.muted, fontSize = 12.sp)
                         Button(onClick = redeem, enabled = code.isNotBlank() && !busy,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("entitlements-card-submit"),
                             shape = RoundedCornerShape(12.dp),
@@ -366,6 +373,8 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
                             isError = false
                             accountAction = "manage"
                         }
+                        Text(if (account.deviceToken.isBlank()) "重装后可尝试恢复已登记的本机授权" else if (account.deviceBindingEnabled) "本机重装恢复已开启" else "本机重装恢复未开启", modifier=Modifier.padding(horizontal=14.dp,vertical=4.dp), color=theme.muted, fontSize=12.sp)
+                        if (account.convenienceRestored) Text("本机已恢复使用权益；重置恢复码、兑换新卡须先使用原恢复码验证。", modifier=Modifier.padding(horizontal=14.dp,vertical=4.dp),color=theme.muted,fontSize=12.sp)
                         HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = theme.line)
                         EntitlementActionRow("兑换记录", "history", theme, tag = "entitlements-history", expanded = historyExpanded) {
                             historyExpanded = !historyExpanded
@@ -412,12 +421,16 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
             val confirmedRecoveryRevision = remember(accountAction) { account.recoveryRevision }
             EntitlementAccountDialog(accountAction, account.deviceToken.isNotBlank(),
                 busy = busy, error = notice.takeIf { isError }.orEmpty(), knownRecovery = recovery.isNotBlank(),
+                bindingEnabled=account.deviceBindingEnabled, convenienceRestored=account.convenienceRestored,
                 onCopyRecovery = { if (recovery.isNotBlank()) copyRecoveryCode(context, recovery) },
                 onDismiss = { if (!busy) { accountAction = ""; notice = ""; isError = false } },
                 onChoose = { accountAction = it; notice = ""; isError = false },
                 onConfirm = { action, input ->
                     perform({
                         when (action) {
+                            "restore-device" -> manager.restoreBoundDevice()
+                            "enable-device" -> manager.enableDeviceBinding()
+                            "disable-device" -> manager.disableDeviceBinding()
                             "reset" -> manager.resetRecoveryCode()
                             "unbind" -> manager.unbindCurrentDevice(expectedRecoveryRevision = confirmedRecoveryRevision)
                             else -> manager.recoverAccount(input)
@@ -425,6 +438,9 @@ internal fun EntitlementsSettingsPage(onClose: () -> Unit, onRearQualityAcquired
                     }, accountOperation = true) { reply ->
                         accountAction = ""
                         notice = when (action) {
+                            "restore-device" -> "已恢复本机授权，原恢复码保持有效"
+                            "enable-device" -> "本机重装恢复已开启"
+                            "disable-device" -> "已关闭本机重装恢复"
                             "reset" -> "已生成新的恢复码"
                             "unbind" -> "本设备已解绑"
                             else -> if (reply.optString("recoveryCode").isNotBlank()) "已恢复已有权益，请保存新的恢复码"
@@ -508,6 +524,7 @@ private fun copyRecoveryCode(context: Context, code: String) {
 @Composable
 internal fun EntitlementAccountDialog(action: String, bound: Boolean,
                                      busy: Boolean = false, error: String = "", knownRecovery: Boolean = false,
+                                     bindingEnabled: Boolean = false, convenienceRestored: Boolean = false,
                                      onCopyRecovery: () -> Unit = {}, onDismiss: () -> Unit,
                                      onChoose: (String) -> Unit, onConfirm: (String, String) -> Unit) {
     var input by remember(action) { mutableStateOf("") }
@@ -516,18 +533,21 @@ internal fun EntitlementAccountDialog(action: String, bound: Boolean,
     var submitting by remember(action) { mutableStateOf(false) }
     // Busy is set synchronously at the actual host entry; guard any repeated callback before recomposition.
     LaunchedEffect(busy, error) { if (!busy) submitting = false }
-    if (action == "manage" && bound) {
+    if (action == "manage") {
         AlertDialog(onDismissRequest = onDismiss, title = { Text("设备及恢复码") }, text = {
             Column {
+                Text("本机重装恢复使用应用范围内的设备标识，不是硬件安全凭证。建议保留恢复码。", fontSize=12.sp)
+                if (bound) TextButton(onClick = { onChoose(if (bindingEnabled) "disable-device" else "enable-device") }) { Text(if (bindingEnabled) "关闭本机重装恢复" else "开启本机重装恢复") }
+                else TextButton(onClick = { onChoose("restore-device") }) { Text("恢复本机授权") }
                 TextButton(onClick = { onChoose("recover") }) { Text("使用恢复码") }
-                TextButton(onClick = { onChoose("reset") }) { Text("重置恢复码") }
-                TextButton(onClick = { onChoose("unbind") }) { Text("解绑本设备") }
+                if (bound && !convenienceRestored) TextButton(onClick = { onChoose("reset") }) { Text("重置恢复码") }
+                if (bound) TextButton(onClick = { onChoose("unbind") }) { Text("解绑本设备") }
             }
         }, confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } })
         return
     }
     val mode = if (action == "manage") "recover" else action
-    val title = when (mode) { "reset" -> "重置恢复码"; "unbind" -> "解绑本设备"; else -> "使用恢复码找回权益" }
+    val title = when (mode) { "restore-device" -> "恢复本机授权"; "enable-device" -> "开启本机重装恢复"; "disable-device" -> "关闭本机重装恢复"; "reset" -> "重置恢复码"; "unbind" -> "解绑本设备"; else -> "使用恢复码找回权益" }
     val enabled = !busy && !submitting && when (mode) {
         "recover" -> canonicalRecoveryInput(input).length in 10..64
         "unbind" -> saved
@@ -542,6 +562,9 @@ internal fun EntitlementAccountDialog(action: String, bound: Boolean,
     AlertDialog(onDismissRequest = { if (!busy && !submitting) onDismiss() }, title = { Text(title) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (mode) {
+                "restore-device" -> Text("尝试恢复原来绑定在本机的会员授权，不需要重新输入卡密。")
+                "enable-device" -> Text("绑定当前应用范围内的设备标识，允许同一设备重装恢复。请保管原恢复码。")
+                "disable-device" -> Text("关闭后不影响当前授权，重装时需使用恢复码。")
                 "reset" -> Text("生成新的恢复码后，旧恢复码将失效。请妥善保存新码。")
                 "unbind" -> {
                     Text("解绑后，本设备需要有效恢复码才能重新使用已有权益。")
