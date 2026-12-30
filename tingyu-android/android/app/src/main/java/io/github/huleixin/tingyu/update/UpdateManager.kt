@@ -397,8 +397,10 @@ class UpdateManager internal constructor(
                             lastCheckedAtMs = now,
                             decision = decision,
                             dialogVisible = updateDialogVisible(prev, decision, manual),
-                            selectedMirrorId = prev.selectedMirrorId.takeIf { id -> activeManifest.downloadUrls.any { it.id == id } }
-                                ?: activeManifest.downloadUrls.firstOrNull()?.id.orEmpty(),
+                            selectedMirrorId = if(prev.decision.manifest?.channel==activeManifest.channel)
+                                UpdateDownloadPresentation.ordered(activeManifest.downloadUrls,prev.selectedMirrorId).firstOrNull()?.id.orEmpty()
+                                else prev.selectedMirrorId.takeIf { id -> activeManifest.downloadUrls.any { it.id==id } }
+                                    ?: activeManifest.downloadUrls.firstOrNull()?.id.orEmpty(),
                             download = mergedDownload,
                         )
                     }
@@ -494,6 +496,8 @@ class UpdateManager internal constructor(
         }
         _state.update { it.copy(dialogVisible = false) }
     }
+
+    internal suspend fun previewDelta(manifest: UpdateManifest): ApkDelta? = downloader.previewDelta(manifest)
 
     fun selectDownloadMirror(mirrorId: String) {
         _state.update { it.copy(selectedMirrorId = mirrorId) }
@@ -612,12 +616,12 @@ class UpdateManager internal constructor(
                             _state.update { state ->
                                 state.copy(
                                     decision = refreshedDecision,
-                                    selectedMirrorId = activeManifest.downloadUrls.firstOrNull()?.id.orEmpty(),
+                                    selectedMirrorId = UpdateDownloadPresentation.ordered(activeManifest.downloadUrls,state.selectedMirrorId).firstOrNull()?.id.orEmpty(),
                                     checkPhase = CheckPhase.UPDATE_AVAILABLE,
                                     checkMessage = "内测下载凭证已刷新，正在恢复下载。",
                                 )
                             }
-                            dl = downloader.downloadApk(activeManifest, "") { progressSnap ->
+                            dl = downloader.downloadApk(activeManifest, _state.value.selectedMirrorId) { progressSnap ->
                                 _state.update { s -> s.copy(download = progressSnap, selectedMirrorId = progressSnap.activeNodeId.ifBlank { s.selectedMirrorId }) }
                             }
                         } else {
@@ -637,9 +641,9 @@ class UpdateManager internal constructor(
                         it.copy(
                             download = it.download.copy(
                                 phase = DownloadPhase.VERIFYING,
-                                isDelta = false,
-                                downloadedBytes = activeManifest.apkSizeBytes,
-                                totalBytes = activeManifest.apkSizeBytes,
+                                isDelta = dl.usedDelta,
+                                downloadedBytes = if(dl.usedDelta) it.download.totalBytes else activeManifest.apkSizeBytes,
+                                totalBytes = if(dl.usedDelta) it.download.totalBytes else activeManifest.apkSizeBytes,
                                 speedBytesPerSec = 0L,
                             )
                         )
@@ -661,8 +665,9 @@ class UpdateManager internal constructor(
                                 it.copy(
                                     download = DownloadSnapshot(
                                         phase = DownloadPhase.READY_TO_INSTALL,
-                                        downloadedBytes = activeManifest.apkSizeBytes,
-                                        totalBytes = activeManifest.apkSizeBytes,
+                                        downloadedBytes = if(dl.usedDelta) it.download.totalBytes else activeManifest.apkSizeBytes,
+                                        totalBytes = if(dl.usedDelta) it.download.totalBytes else activeManifest.apkSizeBytes,
+                                        isDelta = dl.usedDelta,
                                         activeNodeId = dl.node.id,
                                         activeNodeLabel = dl.node.label,
                                         verifiedApkPath = verifyResult.apkFile.absolutePath,
@@ -745,11 +750,14 @@ class UpdateManager internal constructor(
         }
     }
 
-    fun switchToNextMirrorAndRetry(activity: Activity?) {
-        val manifest = _state.value.decision.manifest ?: return
-        val mirrors = manifest.downloadUrls
+    fun switchToNextMirrorAndRetry(activity: Activity?, candidate: ApkDelta? = null) {
+        val current=_state.value
+        val manifest = current.decision.manifest ?: return
+        val actual=UpdateDownloadPresentation.activeCandidate(manifest,currentVersionCode,current.download,candidate)
+        val mirrors=UpdateDownloadPresentation.mirrors(manifest,current.download,actual)
         if (mirrors.size > 1) {
-            val currentIdx = mirrors.indexOfFirst { it.id == _state.value.selectedMirrorId }
+            val chosen=UpdateDownloadPresentation.ordered(mirrors,current.selectedMirrorId).firstOrNull()?.id
+            val currentIdx = mirrors.indexOfFirst { it.id == chosen }
             val nextMirror = mirrors[(currentIdx + 1).mod(mirrors.size)]
             _state.update { it.copy(selectedMirrorId = nextMirror.id) }
         }
@@ -796,8 +804,8 @@ class UpdateManager internal constructor(
 
     fun openManualDownloadFallback() {
         val manifest = _state.value.decision.manifest ?: return
-        val chosen = manifest.downloadUrls.firstOrNull { it.id == _state.value.selectedMirrorId }
-            ?: manifest.downloadUrls.firstOrNull()
+        // A system browser cannot decrypt the encrypted CNB vault file or install a patch.
+        val chosen = UpdateDownloadPresentation.ordered(manifest.downloadUrls.filter { it.encoding.isEmpty() },_state.value.selectedMirrorId).firstOrNull()
             ?: return
         ApkInstaller.openManualDownloadInBrowser(appContext, chosen.url)
     }

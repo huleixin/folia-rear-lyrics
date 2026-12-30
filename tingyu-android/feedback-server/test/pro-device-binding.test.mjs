@@ -21,7 +21,7 @@ import { enrollDeviceBinding, restoreDeviceBinding, disableDeviceBinding } from 
 
 const base='/api/pro/device-binding/';
 const digest=await hash('synthetic-device-1');
-const enroll=(f,owner,token,scope=digest,product='tingyu_android')=>owner.proof(base+'enroll',{deviceScopeHash:scope,consent:true,product},token).then(r=>enrollDeviceBinding(r,f.env)).then(read);
+const enroll=(f,owner,token,scope=digest,product='tingyu_android',legacySeedSupported=true)=>owner.proof(base+'enroll',{deviceScopeHash:scope,consent:true,product,legacySeedSupported},token).then(r=>enrollDeviceBinding(r,f.env)).then(read);
 async function restoreRequest(dev,scope=digest,id=randomUUID(),product='tingyu_android'){
  const timestamp=Date.now(), proof=await dev.sign(`mobile-device-restore|${scope}|${dev.installId}|${id}|${timestamp}`);
  return request(base+'restore',{product,deviceScopeHash:scope,installId:dev.installId,requestId:id,publicKeySpki:dev.spki,timestamp,proof});
@@ -123,5 +123,34 @@ test('wrong signature and stale proof deny without exposing grant or consuming b
  raw.timestamp=Date.now()-600000;raw.publicKeySpki=fresh.spki;raw.proof=await fresh.sign(`mobile-device-restore|${raw.deviceScopeHash}|${raw.installId}|${raw.requestId}|${raw.timestamp}`);
  assert.equal((await read(await restoreDeviceBinding(request(base+'restore',raw),f.env))).ok,false);
  assert.ok((await restore(f,fresh)).ok);
+ }finally{f.sql.close();}
+});
+
+test('legacy paid account lazily seeds revision without rotating original recovery code or grant',async()=>{
+ const f=fixture();try{
+ const {owner,initial,account}=await start(f);
+ f.sql.prepare('DELETE FROM pro_recovery_state WHERE account_id=?').run(account.id);
+ const before=await read(await getProStatus(await owner.proof('/api/pro/status',{},initial.deviceToken),f.env));
+ assert.equal(before.deviceBindingEligible,true);assert.equal(before.bindingEnabled,false);assert.equal(before.recoveryRevision,null);
+ assert.equal((await enroll(f,owner,initial.deviceToken,digest,'drive')).ok,false);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM pro_recovery_state').get().n,0);
+ assert.equal((await enroll(f,owner,initial.deviceToken,digest,'tingyu_android',false)).ok,false);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM pro_recovery_state').get().n,0);
+ const binding=await enroll(f,owner,initial.deviceToken);
+ assert.equal(binding.ok,true);assert.equal(binding.bindingEnabled,true);assert.equal(binding.recoveryRevision,1);assert.equal(binding.recoveryRevisionLegacySeed,true);
+ assert.equal((await enroll(f,owner,initial.deviceToken)).recoveryRevision,1);
+ const oldStatus=await read(await getProStatus(await owner.proof('/api/pro/status',{},initial.deviceToken),f.env));
+ assert.equal(oldStatus.recoveryRevision,null);assert.equal(oldStatus.bindingEnabled,true);
+ assert.equal((await enroll(f,owner,initial.deviceToken,digest,'tingyu_android',false)).recoveryRevision,null);
+ const status=await read(await getProStatus(await owner.proof('/api/pro/status',{legacySeedSupported:true},initial.deviceToken),f.env));
+ assert.equal(status.recoveryRevision,1);assert.equal(status.recoveryRevisionLegacySeed,true);assert.equal(status.bindingEnabled,true);
+ assert.deepEqual(f.sql.prepare('SELECT * FROM pro_accounts WHERE id=?').get(account.id),account);
+ const fresh=await device(), restored=await restore(f,fresh);
+ assert.equal(restored.ok,true);assert.equal(restored.recoveryRevision,1);assert.equal(restored.recoveryCode,undefined);
+ assert.equal(restored.entitlement.aiCallsRemaining,initial.entitlement.aiCallsRemaining);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM pro_devices').get().n,1);
+ const recovered=await read(await recoverProAccount(await fresh.recover(initial.recoveryCode),f.env));
+ assert.equal(recovered.ok,true);assert.ok(recovered.recoveryRevision>1);
+ assert.equal((await restore(f,await device())).ok,false);
  }finally{f.sql.close();}
 });

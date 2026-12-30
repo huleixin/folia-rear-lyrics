@@ -604,4 +604,59 @@ class UpdateSystemTest {
 
         tempApk.delete()
     }
+    @Test fun dialogPreviewRequiresExactInstalledBaseAndRejectsFullResumeAndExpiredPolicy() {
+        val info=context.applicationInfo;val previous=info.sourceDir;val splits=info.splitSourceDirs
+        val base=File(context.cacheDir,"preview-installed.apk").apply { writeBytes(ByteArray(1024){12}) }
+        val descriptor=deltaEntry(base,"a".repeat(64))
+        val now=System.currentTimeMillis()
+        val signed=buildSignedManifestJson(latestVersionCode=BuildConfig.VERSION_CODE.toLong()+1,
+            publishedAtMs=now-60_000,expiresAtMs=now+60_000,deltaPackages=JSONArray().put(descriptor))
+        val manifest=(UpdatePolicy.verifyManifest(signed,trustedKeys) as ManifestVerifyResult.Valid).manifest
+        val downloader=UpdateDownloader(context);val dir=downloader.updatesDirectory()
+        ShadowStatFs.registerStats(dir,100_000,100_000,100_000)
+        info.sourceDir=base.absolutePath;info.splitSourceDirs=null
+        try {
+            assertEquals(manifest.deltaPackages.single(),runBlocking { downloader.previewDelta(manifest) })
+            assertNull(runBlocking{downloader.previewDelta(manifest.copy(policyExpiresAtEpochMs=now-1))})
+            downloader.partApkFile(manifest).writeBytes(byteArrayOf(1))
+            assertNull(runBlocking{downloader.previewDelta(manifest)})
+            downloader.partApkFile(manifest).delete()
+            base.writeBytes(ByteArray(1024){13});assertNull(runBlocking{downloader.previewDelta(manifest)})
+            base.writeBytes(ByteArray(1024){12});info.splitSourceDirs=arrayOf("split.apk")
+            assertNull(runBlocking{downloader.previewDelta(manifest)}); info.splitSourceDirs=null
+            ShadowStatFs.registerStats(dir,10,10,10)
+            assertNull(runBlocking{downloader.previewDelta(manifest)})
+        } finally {
+            info.sourceDir=previous;info.splitSourceDirs=splits;downloader.cleanObsoleteFiles();ShadowStatFs.unregisterStats(dir)
+        }
+    }
+
+    @Test fun actual623SignedBaselineMatches624DeltaHeader() {
+        val path=System.getenv("TINGYU_UI_REAL_BASE_APK")
+        org.junit.Assume.assumeTrue("Real signed APK fixture supplied by local QA", !path.isNullOrBlank())
+        val base=File(path!!)
+        val targetHash="10ba8b302cb24d9e4b44c79d71715b03fa740a4a51a7ab1863d6dfc9957a9b82"
+        val baseHash="e7e79df536f1f2c7467184f70d056fb096d6ac4da857ece43b479053c5eb59f3"
+        assertEquals(61177023L,base.length());assertEquals(baseHash,ApkVerifier.computeFileSha256(base))
+        val descriptor=deltaEntry(base,targetHash,"private_beta",624L)
+            .put("targetReleaseId","rel-2.0.65-624").put("patchSizeBytes",7712473L)
+            .put("patchSha256","db43ca0b8c9935d2f90baf601a6d6c4c262be989cb1dae32f9809d3bcf6036b8")
+        val signed=buildSignedManifestJson(latestVersionName="2.0.65",latestVersionCode=624L,channel="private_beta",
+            apkSizeBytes=61193688L,sha256=targetHash,deltaPackages=JSONArray().put(descriptor),policyRevision=294)
+        val m=(UpdatePolicy.verifyManifest(signed,trustedKeys) as ManifestVerifyResult.Valid).manifest
+        val selected=DeltaPolicy.select(m,623L,base,false)
+        assertNotNull(selected);assertEquals("增量更新 · 7.4 MB",UpdateDownloadPresentation.sizeLabel(m,DownloadSnapshot(),selected))
+        assertEquals("完整包 · 58.4 MB",UpdateDownloadPresentation.sizeLabel(m,DownloadSnapshot(),null))
+    }
+
+    @Test fun sameRouteAliasesSelectRealDifferenceAndFullFallbackWithoutFakeNodes() {
+        fun n(id:String,priority:Int,encoding:String="")=DownloadMirror(id,"fixture-$id","https://fixture.invalid/$id",priority,encoding)
+        val full=listOf(n("cnb-beta-primary",0,"aes-256-ctr"),n("beta-r2-primary",1),n("beta-r2-backup",2))
+        val delta=listOf(n("cnb-beta-delta-primary",0,"aes-256-ctr"),n("beta-delta-primary",1),n("beta-delta-backup",2))
+        assertEquals(listOf("beta-delta-backup","cnb-beta-delta-primary","beta-delta-primary"),UpdateDownloadPresentation.ordered(delta,"beta-r2-backup").map{it.id})
+        assertEquals("beta-r2-primary",UpdateDownloadPresentation.ordered(full,"beta-delta-primary").first().id)
+        assertEquals(listOf("CNB 加速","主节点","备用节点"),delta.map(UpdateDownloadPresentation::shortLabel))
+        assertEquals("fixture-custom",UpdateDownloadPresentation.shortLabel(n("custom",1)))
+        assertEquals("beta-delta-primary",UpdateDownloadPresentation.ordered(delta.drop(1),"cnb-beta-primary").first().id)
+    }
 }

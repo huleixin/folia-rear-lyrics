@@ -1,4 +1,4 @@
-import { authenticateProDevice, authenticatedProEntitlementSnapshot, paidDeviceBindingEligible, verifyDevicePopSignature, hashProSecret } from './proCards.mjs';
+import { LEGACY_RECOVERY_SEED_REVISION,  authenticateProDevice, authenticatedProEntitlementSnapshot, paidDeviceBindingEligible, verifyDevicePopSignature, hashProSecret } from './proCards.mjs';
 import { json, hash, rate, ipKey } from './security.mjs';
 
 const PREFIX = '/api/pro/device-binding/';
@@ -31,12 +31,25 @@ export async function enrollDeviceBinding(req,env) {
     if(!validDigest(data.deviceScopeHash)||data.consent!==true||data.product!=='tingyu_android')return DENIED();
     if(!await paidDeviceBindingEligible(env,auth.account,auth.now))return DENIED();
     const scope=await hmac(env,'scope',data.deviceScopeHash);if(!scope)return DENIED();
-    const rev=(await env.DB.prepare('SELECT revision FROM pro_recovery_state WHERE account_id=?').bind(auth.account.id).first())?.revision;
+    // 0019 deliberately introduced the revision table without backfilling legacy accounts.
+    // Seed only after existing paid entitlement + PoP, and only while that exact account's
+    // original recovery verifier and active device token still match. Never rotate the verifier.
+    let rev=(await env.DB.prepare('SELECT revision FROM pro_recovery_state WHERE account_id=?').bind(auth.account.id).first())?.revision;
+    if (!rev && data.legacySeedSupported===true) {
+        await env.DB.prepare(`INSERT OR IGNORE INTO pro_recovery_state(account_id,revision)
+          SELECT a.id,? FROM pro_accounts a JOIN pro_devices d ON d.account_id=a.id
+          WHERE a.id=? AND a.status='active' AND a.recovery_code_hash=? AND length(a.recovery_code_hash)>0
+          AND d.id=? AND d.status='active' AND d.token_hash=?
+          AND NOT EXISTS(SELECT 1 FROM pro_device_auto_restored t WHERE t.device_id=d.id AND t.token_hash=d.token_hash)`)
+          .bind(LEGACY_RECOVERY_SEED_REVISION,auth.account.id,auth.account.recovery_code_hash,auth.device.id,auth.device.token_hash).run();
+        rev=(await env.DB.prepare('SELECT revision FROM pro_recovery_state WHERE account_id=?').bind(auth.account.id).first())?.revision;
+    }
     if(!rev)return DENIED();
+    const reply=()=>json({ok:true,bindingEnabled:true,recoveryRevision:rev===LEGACY_RECOVERY_SEED_REVISION && data.legacySeedSupported!==true ? null : rev,recoveryRevisionLegacySeed:rev===LEGACY_RECOVERY_SEED_REVISION && data.legacySeedSupported===true});
     // Cannot create a second association from an automatically restored credential. A matching existing
     // enrollment is allowed to remain active without writing anything (including its restore quota).
     const old=await env.DB.prepare('SELECT * FROM pro_device_bindings WHERE device_id=?').bind(auth.device.id).first();
-    if(old?.scope_hash===scope && old.account_id===auth.account.id && old.token_hash===auth.device.token_hash && old.recovery_revision===rev)return json({ok:true,bindingEnabled:true});
+    if(old?.scope_hash===scope && old.account_id===auth.account.id && old.token_hash===auth.device.token_hash && old.recovery_revision===rev)return reply();
     try {
         const res=await env.DB.prepare(`INSERT INTO pro_device_bindings(device_id,account_id,scope_hash,recovery_revision,token_hash)
             SELECT d.id,d.account_id,?,?,d.token_hash FROM pro_devices d JOIN pro_recovery_state r ON r.account_id=d.account_id
@@ -46,7 +59,7 @@ export async function enrollDeviceBinding(req,env) {
             recovery_revision=excluded.recovery_revision,token_hash=excluded.token_hash,last_restore_at=0
             WHERE pro_device_bindings.token_hash<>excluded.token_hash OR pro_device_bindings.recovery_revision<>excluded.recovery_revision`)
             .bind(scope,rev,auth.device.id,auth.account.id,auth.device.token_hash,rev).run();
-        return res.meta.changes===1?json({ok:true,bindingEnabled:true}):DENIED();
+        return res.meta.changes===1?reply():DENIED();
     }catch{return DENIED();}
 }
 export async function disableDeviceBinding(req,env) {

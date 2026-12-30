@@ -14,12 +14,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import io.github.huleixin.tingyu.chrome.InterfacePalette
 import io.github.huleixin.tingyu.chrome.LocalInterfacePalette
+import io.github.huleixin.tingyu.chrome.releaseComposeHost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -34,8 +39,8 @@ import java.io.File
 @Config(sdk = [34], qualifiers = "w393dp-h852dp-160dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class UpdateDialogLayoutTest {
-    @get:Rule
-    val compose = createAndroidComposeRule<ComponentActivity>()
+    private val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val rules = releaseComposeHost(compose)
 
     private fun sampleManifest(force: Boolean): UpdateManifest {
         val now = 1794970000000L
@@ -308,4 +313,50 @@ class UpdateDialogLayoutTest {
     @Test
     @Config(qualifiers = "w1024dp-h768dp-160dpi")
     fun tabletViewportKeepsDialogCenteredAndButtonsVisible() = verifyViewport(1024, 768, "pad")
+    private fun verifyRealUpdateNodes(width:Int,fontScale:Float,tag:String) {
+        fun node(id:String,priority:Int,encrypted:Boolean=false)=DownloadMirror(id,
+            "测试节点 $id","https://fixture.invalid/$id",priority,if(encrypted) "aes-256-ctr" else "")
+        val patch=ApkDelta("rel-base-623",623L,"e7e79df536f1f2c7467184f70d056fb096d6ac4da857ece43b479053c5eb59f3",61177023L,
+            "db43ca0b8c9935d2f90baf601a6d6c4c262be989cb1dae32f9809d3bcf6036b8",7712473L,
+            listOf(node("cnb-beta-delta-primary",0,true),node("beta-delta-primary",1),node("beta-delta-backup",2)))
+        val m=sampleManifest(false).copy(channel="private_beta",latestVersionName="2.0.65",latestVersionCode=624,
+            apkSizeBytes=61193688L,sha256="10ba8b302cb24d9e4b44c79d71715b03fa740a4a51a7ab1863d6dfc9957a9b82",policyRevision=294,
+            downloadUrls=listOf(node("cnb-beta-primary",0,true),node("beta-r2-primary",1),node("beta-r2-backup",2)),deltaPackages=listOf(patch))
+        var state by mutableStateOf(UpdateUiState("2.0.64",623,"private_beta",decision=UpdateDecision(UpdateDecisionMode.OPTIONAL_UPDATE,"update",m),dialogVisible=true,selectedMirrorId="cnb-beta-primary"))
+        var proof by mutableStateOf<ApkDelta?>(patch)
+        compose.setContent {
+            CompositionLocalProvider(LocalInterfacePalette provides InterfacePalette(true,"glacier"),LocalDensity provides Density(1f,fontScale)) {
+                Box(Modifier.width(width.dp).height(852.dp).background(Color(0xFFE6EDF5))) {
+                    UpdateDialogSurface(state,m,24f,16f,onPrimaryAction={},onCancelDownload={},onDismissOptional={},onSwitchMirrorRetry={},onSelectMirror={ state=state.copy(selectedMirrorId=it) },onRecheck={},onManualBrowserDownload={},onExitApp={},eligibleDelta=proof)
+                }
+            }
+        }
+        compose.onNodeWithText("发现新版本 v2.0.65").assertIsDisplayed()
+        compose.onNodeWithText("增量更新 · 7.4 MB").assertIsDisplayed()
+        compose.onNodeWithText("下载节点").assertIsDisplayed()
+        compose.onNodeWithText("CNB 加速").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithText("主节点").assertIsDisplayed()
+        compose.onNodeWithText("备用节点").assertIsDisplayed().performClick()
+        compose.waitForIdle();compose.onNodeWithText("备用节点").assertIsSelected()
+        assertEquals("beta-delta-backup",state.selectedMirrorId)
+        assertEquals(0,compose.onAllNodesWithText("听屿 Tingyu 官方签名校验",substring=true).fetchSemanticsNodes().size)
+        val nodes=listOf("CNB 加速","主节点","备用节点").map { compose.onNodeWithText(it).fetchSemanticsNode().boundsInRoot }
+        for(b in nodes)assertTrue(b.left>=0&&b.right<=width+1f&&b.top>=0&&b.bottom<=852f)
+        if(fontScale==1f) assertTrue(nodes.all { kotlin.math.abs(it.top-nodes.first().top)<6f })
+        else assertTrue(nodes.map { it.top }.distinct().size>1)
+        compose.onNodeWithText("立即更新").assertIsDisplayed()
+        saveScreenshot("actual-623-to-624-$tag",width,852)
+        compose.runOnIdle { state=state.copy(download=DownloadSnapshot(phase=DownloadPhase.VERIFYING,totalBytes=7712473L,downloadedBytes=7712473L,activeNodeId="beta-delta-backup",isDelta=true));proof=null }
+        compose.onNodeWithText("增量更新 · 7.4 MB").assertIsDisplayed();compose.onNodeWithText("备用节点").assertIsSelected()
+        compose.runOnIdle { state=state.copy(download=state.download.copy(phase=DownloadPhase.READY_TO_INSTALL)) }
+        compose.onNodeWithText("增量更新 · 7.4 MB").assertIsDisplayed()
+        compose.runOnIdle { state=state.copy(download=DownloadSnapshot(phase=DownloadPhase.DOWNLOADING,totalBytes=61193688L,downloadedBytes=1024L,activeNodeId="beta-r2-backup"),selectedMirrorId="beta-r2-backup") }
+        compose.onNodeWithText("完整包 · 58.4 MB").assertIsDisplayed();compose.onNodeWithText("备用节点").assertIsSelected()
+        compose.runOnIdle { state=state.copy(download=DownloadSnapshot(),selectedMirrorId="beta-r2-primary");proof=null }
+        compose.onNodeWithText("完整包 · 58.4 MB").assertIsDisplayed()
+    }
+
+    @Test fun realDeltaDialogShowsShortActualNodesAndFallbackAtNormalWidth()=verifyRealUpdateNodes(393,1f,"normal")
+    @Test @Config(qualifiers="w320dp-h852dp-160dpi")
+    fun realDeltaDialogWrapsNodesAtNarrowLargeFont()=verifyRealUpdateNodes(320,1.5f,"narrow-large-font")
 }

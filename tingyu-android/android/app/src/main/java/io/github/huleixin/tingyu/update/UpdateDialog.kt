@@ -28,6 +28,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -113,6 +118,17 @@ fun UpdateOverlayHost(
     val shouldShowUpdate = manifest != null && (uiState.isForceUpdateActive || uiState.dialogVisible)
 
     if (shouldShowUpdate && manifest != null) {
+        // Never hash an installed APK on the Compose thread. Remember is keyed by signed target,
+        // not by a mutable progress value; stale coroutine results cannot cross release changes.
+        var eligibleDelta by remember(manifest.channel,manifest.releaseId,manifest.sha256,manifest.policyRevision,
+            manifest.deltaPackages.map { Triple(it.baseSha256,it.patchSha256,it.patchSizeBytes) }) { mutableStateOf<ApkDelta?>(null) }
+        val phase=uiState.download.phase
+        LaunchedEffect(manifest,phase) {
+            if (phase==DownloadPhase.IDLE || phase==DownloadPhase.FAILED || phase==DownloadPhase.AWAITING_CELLULAR_CONFIRM) {
+                eligibleDelta=null
+                eligibleDelta=manager.previewDelta(manifest)
+            }
+        }
         BackHandler(enabled = true) {
             if (!uiState.isForceUpdateActive) {
                 manager.dismissOptionalDialog()
@@ -140,11 +156,12 @@ fun UpdateOverlayHost(
             },
             onCancelDownload = { manager.cancelDownload() },
             onDismissOptional = { manager.dismissOptionalDialog() },
-            onSwitchMirrorRetry = { manager.switchToNextMirrorAndRetry(activity) },
+            onSwitchMirrorRetry = { manager.switchToNextMirrorAndRetry(activity,eligibleDelta) },
             onSelectMirror = { manager.selectDownloadMirror(it) },
             onRecheck = { manager.checkNowManual() },
             onManualBrowserDownload = { manager.openManualDownloadFallback() },
             onExitApp = { activity?.finishAffinity() },
+            eligibleDelta = eligibleDelta,
             modifier = modifier,
         )
         return
@@ -194,11 +211,13 @@ internal fun UpdateDialogSurface(
     onManualBrowserDownload: () -> Unit,
     onExitApp: () -> Unit,
     modifier: Modifier = Modifier,
+    eligibleDelta: ApkDelta? = null,
 ) {
     val colors = rememberUpdateDialogColors()
     val isForce = state.isForceUpdateActive
     val dl = state.download
     val appLogoBitmap = rememberTingyuLogoBitmap()
+    val candidate = UpdateDownloadPresentation.activeCandidate(manifest,state.currentVersionCode,dl,eligibleDelta)
 
     val noteParagraphs = remember(manifest.releaseNotes) {
         manifest.releaseNotes
@@ -237,6 +256,7 @@ internal fun UpdateDialogSurface(
         contentAlignment = Alignment.Center,
     ) {
         val compactHeight = maxHeight < 460.dp
+        val adaptiveHeader = maxWidth < 330.dp || LocalDensity.current.fontScale > 1.2f
         val dialogShape = RoundedCornerShape(if (compactHeight) 20.dp else 24.dp)
         Column(
             modifier = Modifier
@@ -254,73 +274,48 @@ internal fun UpdateDialogSurface(
                 )
                 .padding(horizontal = 20.dp, vertical = if (compactHeight) 12.dp else 20.dp),
         ) {
-            // 1. 紧凑精致水平头部：44dp 正式 Logo + 版本标题/大小 + 右上角更新类型标签（告别大块突兀空白）
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                val logoSize = if (compactHeight) 36.dp else 44.dp
+            // Keep the existing single-row header on normal screens. On narrow screens or large
+            // fonts put the badge next to the logo above the metadata instead of truncating version text.
+            val logoSize = if (compactHeight || adaptiveHeader) 36.dp else 44.dp
+            val logo: @Composable () -> Unit = {
                 if (appLogoBitmap != null) {
-                    Image(
-                        bitmap = appLogoBitmap,
-                        contentDescription = "听屿 Logo",
-                        modifier = Modifier
-                            .size(logoSize)
-                            .clip(RoundedCornerShape(12.dp)),
-                    )
+                    Image(appLogoBitmap, contentDescription = "听屿 Logo",
+                        modifier = Modifier.size(logoSize).clip(RoundedCornerShape(12.dp)))
                 } else {
-                    Box(
-                        Modifier
-                            .size(logoSize)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colors.primaryBtnBg),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("听屿", color = colors.primaryBtnText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Box(Modifier.size(logoSize).clip(RoundedCornerShape(12.dp)).background(colors.primaryBtnBg),
+                        contentAlignment = Alignment.Center) {
+                        Text("听屿",color=colors.primaryBtnText,fontSize=14.sp,fontWeight=FontWeight.Bold)
                     }
                 }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = "发现新版本 v${manifest.latestVersionName}",
-                        color = colors.ink,
-                        fontSize = if (compactHeight) 16.sp else 18.sp,
-                        lineHeight = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val metaParts = buildList {
-                        add("当前 v${state.currentVersionName}")
-                        if (dl.isDelta && dl.totalBytes > 0L) add("增量包 ${UpdateManager.formatSizeMb(dl.totalBytes)}")
-                        else if (manifest.apkSizeBytes > 0L) add(UpdateManager.formatSizeMb(manifest.apkSizeBytes))
-                    }
-                    Text(
-                        text = metaParts.joinToString(" · "),
-                        color = colors.muted,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            }
+            val badge: @Composable () -> Unit = {
+                Box(Modifier.clip(RoundedCornerShape(999.dp)).background(if(isForce) colors.badgeForceBg else colors.badgeNormalBg)
+                    .padding(horizontal=10.dp,vertical=4.dp)) {
+                    Text(if(isForce) "强制更新" else "版本更新",color=if(isForce) colors.badgeForceText else colors.badgeNormalText,
+                        fontSize=11.sp,fontWeight=FontWeight.SemiBold)
                 }
-
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (isForce) colors.badgeForceBg else colors.badgeNormalBg)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = if (isForce) "强制更新" else "版本更新",
-                        color = if (isForce) colors.badgeForceText else colors.badgeNormalText,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+            }
+            val versionText: @Composable (Modifier) -> Unit = { mod ->
+                Column(mod,verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                    Text("发现新版本 v${manifest.latestVersionName}",color=colors.ink,
+                        fontSize=if(compactHeight) 16.sp else 18.sp,lineHeight=24.sp,fontWeight=FontWeight.Bold,
+                        maxLines=if(adaptiveHeader) Int.MAX_VALUE else 1,overflow=if(adaptiveHeader) TextOverflow.Clip else TextOverflow.Ellipsis)
+                    Text("当前 v${state.currentVersionName}",color=colors.muted,fontSize=12.sp,lineHeight=16.sp)
+                    UpdateDownloadPresentation.sizeLabel(manifest,dl,candidate)?.let { size ->
+                        Text(size,color=colors.muted,fontSize=12.sp,lineHeight=16.sp)
+                    }
+                }
+            }
+            if (adaptiveHeader) {
+                Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                        logo(); badge()
+                    }
+                    versionText(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    logo(); versionText(Modifier.weight(1f)); badge()
                 }
             }
 
@@ -379,59 +374,18 @@ internal fun UpdateDialogSurface(
                 }
             }
 
-            // 3. 多节点下载源切换（仅当配置了多下载源时展示，无边框柔和胶囊）
-            if (manifest.downloadUrls.size > 1) {
+            val actualMirrors = UpdateDownloadPresentation.mirrors(manifest,dl,candidate)
+            if (actualMirrors.size > 1) {
                 Spacer(Modifier.height(if (compactHeight) 8.dp else 12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    manifest.downloadUrls.forEach { mirror ->
-                        val selected = mirror.id == state.selectedMirrorId
-                        val shape = RoundedCornerShape(10.dp)
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = if (compactHeight) 30.dp else 34.dp)
-                                .clip(shape)
-                                .background(if (selected) colors.secondaryBtnBg else colors.cardBg)
-                                .clickable(enabled = dl.phase != DownloadPhase.DOWNLOADING) {
-                                    onSelectMirror(mirror.id)
-                                }
-                                .padding(horizontal = 10.dp, vertical = if (compactHeight) 4.dp else 6.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = mirror.label,
-                                color = if (selected) colors.secondaryBtnText else colors.muted,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
+                UpdateNodeSelector(actualMirrors,state.selectedMirrorId,colors,compactHeight,
+                    dl.phase != DownloadPhase.DOWNLOADING && dl.phase != DownloadPhase.VERIFYING,
+                    onSelectMirror)
             }
 
             // 4. 实时下载进度条 / 校验状态 / 异常提示（紧贴主按钮上方固定可见）
             if (dl.phase != DownloadPhase.IDLE || !dl.errorMessage.isNullOrBlank()) {
                 Spacer(Modifier.height(if (compactHeight) 8.dp else 12.dp))
                 UpdateDownloadStatusBlock(dl = dl, colors = colors)
-            }
-
-            if (!compactHeight) {
-                Spacer(Modifier.height(10.dp))
-
-                // 5. 弱化清晰的版本来源与数据保留说明
-                Text(
-                    text = "听屿 Tingyu 官方签名校验 · 覆盖安装完整保留收藏、歌单与账号登录态",
-                    color = colors.muted.copy(alpha = 0.85f),
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
 
             Spacer(Modifier.height(if (compactHeight) 8.dp else 14.dp))
@@ -548,7 +502,7 @@ internal fun UpdateDialogSurface(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (dl.phase == DownloadPhase.FAILED && manifest.downloadUrls.size > 1) {
+                    if (dl.phase == DownloadPhase.FAILED && actualMirrors.size > 1) {
                         UpdateCompactAction("切换备用节点", colors.secondaryBtnText, onSwitchMirrorRetry)
                     }
                     UpdateCompactAction(
@@ -566,7 +520,7 @@ internal fun UpdateDialogSurface(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (manifest.downloadUrls.size > 1) {
+                    if (actualMirrors.size > 1) {
                         UpdateCompactAction("切换备用节点", colors.secondaryBtnText, onSwitchMirrorRetry)
                     }
                     UpdateCompactAction("浏览器手动下载", colors.muted, onManualBrowserDownload)
@@ -579,6 +533,43 @@ internal fun UpdateDialogSurface(
 /**
  * 听屿专属「版本更新日志」原生弹窗：只展示听屿自身真实已发布版本记录，绝不混入任何上游 Folia 更新内容。
  */
+@Composable
+internal fun UpdateNodeSelector(mirrors: List<DownloadMirror>, selectedId: String, colors: UpdateDialogColors,
+                                compactHeight: Boolean, enabled: Boolean, onSelect: (String)->Unit) {
+    val selection=UpdateDownloadPresentation.ordered(mirrors,selectedId).firstOrNull()?.id
+    val textMeasurer=rememberTextMeasurer()
+    val density=LocalDensity.current
+    val style=TextStyle(fontSize=12.sp,fontWeight=FontWeight.SemiBold)
+    Column(verticalArrangement=Arrangement.spacedBy(if(compactHeight) 4.dp else 6.dp)) {
+        Text("下载节点",color=colors.muted,fontSize=12.sp,fontWeight=FontWeight.Medium)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val labels=mirrors.map(UpdateDownloadPresentation::shortLabel)
+            val widest=with(density){ labels.maxOf { textMeasurer.measure(it,style=style).size.width }.toDp() }+16.dp
+            val columns=(1..minOf(3,mirrors.size)).lastOrNull { n -> (widest*n + 8.dp*(n-1)) <= maxWidth } ?: 1
+            val shape=RoundedCornerShape(10.dp)
+            Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                mirrors.chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        row.forEach { mirror ->
+                            val selected=selection==mirror.id
+                            Box(Modifier.weight(1f).heightIn(min=if(compactHeight) 32.dp else 42.dp).clip(shape)
+                                .background(if(selected) colors.secondaryBtnBg else colors.cardBg)
+                                .border(0.8.dp,if(selected) colors.secondaryBtnText.copy(alpha=.42f) else colors.border.copy(alpha=.65f),shape)
+                                .semantics { this.selected=selected }
+                                .clickable(enabled=enabled,role=Role.RadioButton){onSelect(mirror.id)}
+                                .padding(horizontal=8.dp,vertical=6.dp),contentAlignment=Alignment.Center) {
+                                Text(UpdateDownloadPresentation.shortLabel(mirror),color=if(selected) colors.secondaryBtnText else colors.muted,
+                                    fontSize=12.sp,fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Normal,textAlign=TextAlign.Center)
+                            }
+                        }
+                        repeat(columns-row.size){Spacer(Modifier.weight(1f))}
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun UpdateHistoryDialogSurface(
     state: UpdateUiState,

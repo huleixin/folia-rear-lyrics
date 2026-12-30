@@ -36,6 +36,9 @@ class ProAuthManager(
     private val betaStore: BetaAuthStore = BetaAuthStore(context),
     private val entitlementOrigins: List<String> =
         if (BetaShop.enabled) listOf(BetaShop.origin) else UpdateTrustAnchors.betaBaseUrls(),
+    private val bindingScopeProvider: (Context, ProAuthStore) -> String? = { ctx, authStore ->
+        if (authStore.hasKeystoreDeviceKey()) DeviceScope.read(ctx) else null
+    },
 ) {
     private val appContext = context.applicationContext
     private val store = ProAuthStore(context)
@@ -113,7 +116,7 @@ class ProAuthManager(
     suspend fun redeemCard(
         code: String,
         baseUrls: List<String> = entitlementOrigins,
-        enableDeviceBinding: Boolean = false,
+        enableDeviceBinding: Boolean = store.deviceBindingRequested(),
     ): JSONObject = withContext(Dispatchers.IO) {
         sharedAiLock.withLock {
             val normalized = code.uppercase(Locale.ROOT).filter { it in 'A'..'Z' || it in '0'..'9' }
@@ -178,12 +181,13 @@ class ProAuthManager(
         val current = store.loadEntitlement()
         if (!canEnroll(current)) return recoveryFailure("device_restore_unavailable")
         store.markBindingAttempt(System.currentTimeMillis())
-        if (!store.hasKeystoreDeviceKey()) return recoveryFailure("device_restore_unsupported")
-        val digest = DeviceScope.read(appContext) ?: return recoveryFailure("device_restore_unsupported")
-        val r = postSigned("/api/pro/device-binding/enroll", JSONObject().put("deviceScopeHash",digest).put("consent",true).put("product","tingyu_android"),baseUrls)
-        if (r.optBoolean("ok")) {
-            val next = current.copy(deviceBindingEnabled = true)
-            store.saveEntitlement(next); publishEntitlement(next)
+        val digest = bindingScopeProvider(appContext, store) ?: return recoveryFailure("device_restore_unsupported")
+        val r = postSigned("/api/pro/device-binding/enroll", JSONObject().put("deviceScopeHash",digest).put("consent",true).put("product","tingyu_android").put("legacySeedSupported",true),baseUrls)
+        if (r.optBoolean("ok") && r.optBoolean("bindingEnabled")) {
+            val nextRevision = r.optLong("recoveryRevision").takeIf { it > 0L } ?: current.recoveryRevision
+            val next = current.copy(deviceBindingEnabled = true, recoveryRevision = nextRevision)
+            store.saveEntitlement(next, legacySeed = r.optBoolean("recoveryRevisionLegacySeed"))
+            publishEntitlement(next)
         }
         return r
     }
@@ -314,10 +318,17 @@ class ProAuthManager(
             }
             lastStatusAttemptOwner = owner
             lastStatusAttemptAtMs = now
-            val res = postSigned("/api/pro/status", JSONObject(), baseUrls)
+            val res = postSigned("/api/pro/status", JSONObject().put("legacySeedSupported",true), baseUrls)
             if (res.optBoolean("ok", false)) {
                 persistServerEntitlement(res)
-                if (store.shouldAttemptBinding(now) && canEnroll(store.loadEntitlement()) && !store.loadEntitlement().deviceBindingEnabled) enrollDeviceBindingLocked(baseUrls)
+                if (store.shouldAttemptBinding(now, force) && canEnroll(store.loadEntitlement()) && !store.loadEntitlement().deviceBindingEnabled) {
+                    val enrollment = enrollDeviceBindingLocked(baseUrls)
+                    if (enrollment.optBoolean("ok") && enrollment.optBoolean("bindingEnabled")) {
+                        res.put("bindingEnabled", true)
+                        res.put("recoveryRevision", store.loadEntitlement().recoveryRevision)
+                        res.put("recoveryRevisionLegacySeed", enrollment.optBoolean("recoveryRevisionLegacySeed"))
+                    }
+                }
                 inheritBetaRearQuality(res, baseUrls)
                 reconcileQuotaWithEntitlementLocked(store.loadEntitlement())
                 res.put("entitlement",store.loadEntitlement().toJson())
@@ -1073,7 +1084,7 @@ class ProAuthManager(
             deviceBindingEligible = (res.opt("deviceBindingEligible") as? Boolean) ?: existing.deviceBindingEligible.takeIf { accountId == existing.accountId && nextToken == existing.deviceToken },
         )
         val issuedRecovery = res.optString("recoveryCode").takeIf { it.isNotBlank() }
-        val saved = store.saveEntitlement(record, issuedRecovery)
+        val saved = store.saveEntitlement(record, issuedRecovery, legacySeed = res.optBoolean("recoveryRevisionLegacySeed"))
         if (issuedRecovery != null) res.put("recoverySavedLocally", saved)
         publishEntitlement(record)
         res.put("entitlement", record.toJson())

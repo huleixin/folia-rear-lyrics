@@ -613,6 +613,9 @@ async function recoveryVerifiers(env, normalized) {
     return result;
 }
 
+// Reserved initial metadata revision for a pre-0019 account. Modern issuance/rotation
+// always advances to a positive wall-clock revision; this marker never rotates the verifier.
+export const LEGACY_RECOVERY_SEED_REVISION = 1;
 export async function currentProRecoveryRevision(env, accountId) {
     return (await env.DB.prepare('SELECT revision FROM pro_recovery_state WHERE account_id=?').bind(accountId).first())?.revision ?? null;
 }
@@ -731,7 +734,8 @@ export async function getProStatus(req, env) {
     return json({
         ok: true,
         entitlement: await authenticatedProEntitlementSnapshot(env, await inheritRearQuality(env, auth.account, auth.now), auth.now),
-        recoveryRevision: revision, bindingEnabled: !!binding, autoRestored: await isConvenienceRestored(env,auth.device),
+        recoveryRevision: revision===LEGACY_RECOVERY_SEED_REVISION && auth.body?.legacySeedSupported!==true ? null : revision,
+        recoveryRevisionLegacySeed: revision===LEGACY_RECOVERY_SEED_REVISION && auth.body?.legacySeedSupported===true, bindingEnabled: !!binding, autoRestored: await isConvenienceRestored(env,auth.device),
         ...(await optionalDeviceBindingEligibility(env,auth.account,auth.now)),
     });
 }

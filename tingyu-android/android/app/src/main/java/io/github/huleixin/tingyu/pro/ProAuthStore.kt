@@ -296,7 +296,15 @@ class ProAuthStore(context: Context) {
     }
 
     @Synchronized
-    fun saveEntitlement(record: ProEntitlementRecord, issuedRecovery: String? = null): Boolean {
+    fun saveEntitlement(record: ProEntitlementRecord, issuedRecovery: String? = null, legacySeed: Boolean = false): Boolean {
+        // A legacy revision seed starts tracking an unchanged server verifier; it is not a rotation.
+        // Preserve a previously issued code only on the exact same authenticated account/device.
+        val migratedRecovery = if (issuedRecovery.isNullOrBlank() && legacySeed && record.recoveryRevision == 1L) {
+            val old = loadEntitlement()
+            if (old.recoveryRevision == 0L && old.accountId == record.accountId && old.deviceToken.isNotBlank() &&
+                old.deviceToken == record.deviceToken) loadSavedRecovery(old, requireExactRevision = true) else null
+        } else null
+        val recoveryToPersist = issuedRecovery?.takeIf { it.isNotBlank() } ?: migratedRecovery
         val obj = JSONObject().apply {
             put("accountId", record.accountId)
             put("tier", record.tier)
@@ -340,11 +348,11 @@ class ProAuthStore(context: Context) {
         cachedEntitlement = record
         val previous = loadSavedRecovery(record)
         val editor = prefs.edit().putString(KEY_ENTITLEMENT_JSON, rawObj).putString(KEY_ENC_DEVICE_TOKEN, encToken)
-        if (!issuedRecovery.isNullOrBlank() && record.accountId.isNotBlank() && record.deviceToken.isNotBlank()) {
+        if (!recoveryToPersist.isNullOrBlank() && record.accountId.isNotBlank() && record.deviceToken.isNotBlank()) {
             // Recovery secrets are persisted only with real Android Keystore encryption, not the JVM fallback.
             val encrypted = runCatching {
                 encryptSecret(JSONObject().put("accountId", record.accountId)
-                    .put("revision", record.recoveryRevision).put("code", issuedRecovery).toString(), allowFallback = false)
+                    .put("revision", record.recoveryRevision).put("code", recoveryToPersist).toString(), allowFallback = false)
             }.getOrNull()
             if (encrypted != null) editor.putString(KEY_ENC_RECOVERY, encrypted) else editor.remove(KEY_ENC_RECOVERY)
             val committed = editor.commit()
@@ -357,7 +365,7 @@ class ProAuthStore(context: Context) {
 
     /** Only an issued code of the same bound account and known revision may be shown again. */
     @Synchronized
-    fun loadSavedRecovery(record: ProEntitlementRecord = loadEntitlement()): String? {
+    fun loadSavedRecovery(record: ProEntitlementRecord = loadEntitlement(), requireExactRevision: Boolean = false): String? {
         if (record.accountId.isBlank() || record.deviceToken.isBlank()) return null
         val encoded = prefs.getString(KEY_ENC_RECOVERY, null) ?: return null
         val raw = decryptSecret(encoded, allowFallback = false) ?: return null
@@ -365,7 +373,7 @@ class ProAuthStore(context: Context) {
             val data = JSONObject(raw)
             val revision = data.optLong("revision")
             data.optString("code").takeIf { it.isNotBlank() && data.optString("accountId") == record.accountId &&
-                (record.recoveryRevision == 0L || revision == record.recoveryRevision) }
+                (revision == record.recoveryRevision || (!requireExactRevision && record.recoveryRevision == 0L)) }
         }.getOrNull()
     }
 
@@ -467,7 +475,9 @@ class ProAuthStore(context: Context) {
     @Synchronized fun finishDeviceRestore() { prefs.edit().remove("device_restore_request").commit() }
     @Synchronized fun deviceBindingRequested(): Boolean = prefs.getBoolean("device_binding_requested", true)
     @Synchronized fun requestDeviceBinding(value: Boolean) { prefs.edit().putBoolean("device_binding_requested",value).remove("device_binding_attempt_at").commit() }
-    @Synchronized fun shouldAttemptBinding(now: Long): Boolean = deviceBindingRequested() && now-prefs.getLong("device_binding_attempt_at",0L)>=60*60*1000
+    @Synchronized fun shouldAttemptBinding(now: Long, force: Boolean = false): Boolean =
+        deviceBindingRequested() && (force || !prefs.contains("device_binding_attempt_at") ||
+            now - prefs.getLong("device_binding_attempt_at", 0L) !in 0L until 30_000L)
     @Synchronized fun markBindingAttempt(now: Long) { prefs.edit().putLong("device_binding_attempt_at",now).apply() }
     @Synchronized fun beginAutomaticRestore(now: Long = System.currentTimeMillis()): Boolean {
         if (loadEntitlement().deviceToken.isNotBlank()) return false

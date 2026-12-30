@@ -141,4 +141,71 @@ class ProRecoveryClientTest {
         assertTrue(store.loadEntitlement().deviceToken.isBlank())
         store.clearDeviceBinding()
     }
+
+    @Test fun existingPaidMemberAutomaticallyEnrollsAndForceRefreshRetriesWithoutLyingAboutBinding() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("tingyu_pro_entitlement_v1" + BetaShop.storageSuffix, Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val store = ProAuthStore(context)
+        val now = System.currentTimeMillis()
+        store.saveEntitlement(ProEntitlementRecord(accountId="legacy-owner", deviceToken="fixture-token",
+            tier="pro", isPro=true, isLifetime=true, lastVerifiedAtMs=now, aiCallsRemaining=200,
+            unifiedProGrant=UnifiedProGrant(true,true,null,"paid_full_pro",now)))
+        assertTrue(store.deviceBindingRequested())
+        var attempts = 0
+        var enabled = false
+        var statusCount = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val (http, result) = when (req.url.encodedPath) {
+                "/api/pro/status" -> {
+                    ++statusCount
+                    200 to JSONObject().put("ok", true).put("deviceBindingEligible", true)
+                        .put("bindingEnabled", enabled).put("recoveryRevision", if (enabled) 1L else JSONObject.NULL)
+                        .put("recoveryRevisionLegacySeed", enabled)
+                        .put("entitlement", JSONObject().put("accountId","legacy-owner").put("tier","pro")
+                            .put("isPro",true).put("isLifetime",true).put("aiCallsRemaining",200)
+                            .put("paidAiCallsRemaining",200).put("entitlementSource","paid_pro"))
+                }
+                "/api/pro/device-binding/enroll" -> {
+                    assertFalse(req.header("X-Pro-Signature").isNullOrBlank())
+                    ++attempts
+                    if (attempts == 1) 503 to JSONObject().put("ok",false).put("code","network_error")
+                    else {
+                        enabled = true
+                        200 to JSONObject().put("ok",true).put("bindingEnabled",true)
+                            .put("recoveryRevision",1L).put("recoveryRevisionLegacySeed",true)
+                    }
+                }
+                "/api/pro/device-binding/disable" -> {
+                    enabled = false
+                    200 to JSONObject().put("ok",true)
+                }
+                else -> 200 to JSONObject().put("ok",true).put("remoteEnabled",false).put("entitled",false)
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(http).message("fixture")
+                .body(result.toString().toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val mgr = ProAuthManager(context, httpClient = client, entitlementOrigins = listOf("https://binding.invalid"),
+            bindingScopeProvider = { _, _ -> DeviceScope.digest("1234567890abcdef") })
+        assertTrue(mgr.refreshStatus(force=false).optBoolean("ok"))
+        assertEquals(1, statusCount)
+        assertEquals(1, attempts)
+        assertFalse(store.loadEntitlement().deviceBindingEnabled)
+        assertFalse(store.shouldAttemptBinding(System.currentTimeMillis()))
+        val retry = mgr.refreshStatus(force=true)
+        assertTrue(retry.optBoolean("bindingEnabled"))
+        assertEquals(2, attempts)
+        val restored = store.loadEntitlement()
+        assertTrue(restored.deviceBindingEnabled)
+        assertEquals(1L, restored.recoveryRevision)
+        assertTrue(restored.isLifetime)
+        assertEquals(200, restored.aiCallsRemaining)
+        assertTrue(mgr.disableDeviceBinding().optBoolean("ok"))
+        assertFalse(store.deviceBindingRequested())
+        assertTrue(mgr.refreshStatus(force=true).optBoolean("ok"))
+        assertEquals(2, attempts)
+        assertFalse(store.loadEntitlement().deviceBindingEnabled)
+        store.clearDeviceBinding()
+    }
 }

@@ -154,24 +154,36 @@ class UpdateDownloader(
         )
     } }
 
+    /** The dialog's estimate uses the same exact-base proof and space admission as downloadApk. */
+    internal suspend fun previewDelta(manifest: UpdateManifest): ApkDelta? = withContext(Dispatchers.IO) {
+        if (manifest.policyExpiresAtEpochMs <= System.currentTimeMillis() || !manifest.updateEnabled) return@withContext null
+        val final=targetApkFile(manifest)
+        val part=partApkFile(manifest)
+        // A resumable full download (or an already complete candidate) is not a new delta transfer.
+        if (part.exists() || File(part.parentFile,"${part.name}.enc").exists() || final.exists()) return@withContext null
+        try { eligibleDelta(manifest) } catch (ce: CancellationException) { throw ce } catch (_: Exception) { null }
+    }
+
+    private fun eligibleDelta(manifest: UpdateManifest): ApkDelta? {
+        if(manifest.deltaPackages.isEmpty()) return null
+        val source=File(context.applicationInfo.sourceDir)
+        val initialSize=source.length(); val initialMtime=source.lastModified()
+        val delta=DeltaPolicy.select(manifest,BuildConfig.VERSION_CODE.toLong(),source,
+            !context.applicationInfo.splitSourceDirs.isNullOrEmpty()) ?: return null
+        if(source.length()!=initialSize || source.lastModified()!=initialMtime) return null
+        val available=runCatching { StatFs(updatesDirectory().absolutePath).availableBytes }.getOrDefault(0L)
+        return delta.takeIf { available>=DeltaPolicy.requiredSpace(it,manifest.apkSizeBytes) }
+    }
+
     private suspend fun tryDelta(
         manifest: UpdateManifest,
         preferredMirrorId: String,
         finalFile: File,
         onProgress: (DownloadSnapshot) -> Unit,
     ): DownloadResult? {
-        if (manifest.deltaPackages.isEmpty()) return null
         val source = File(context.applicationInfo.sourceDir)
-        val delta = try {
-            DeltaPolicy.select(manifest, BuildConfig.VERSION_CODE.toLong(), source,
-                !context.applicationInfo.splitSourceDirs.isNullOrEmpty())
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Exception) {
-            return null
-        } ?: return null
-        val available = runCatching { StatFs(updatesDirectory().absolutePath).availableBytes }.getOrDefault(0L)
-        if (available < DeltaPolicy.requiredSpace(delta, manifest.apkSizeBytes)) return null
+        val delta = try { eligibleDelta(manifest) } catch (ce: CancellationException) { throw ce }
+            catch (_: Exception) { null } ?: return null
         val name = "tingyu-${manifest.latestVersionCode}-${manifest.sha256.take(12)}-delta-${delta.patchSha256.take(16)}"
         // Safe on the serialized download path: remove only this target's abandoned temporary outputs.
         updatesDirectory().listFiles()?.filter { it.name.startsWith("$name-") && it.name.endsWith(".rebuilt.apk") }
@@ -430,10 +442,7 @@ class UpdateDownloader(
         mirrors: List<DownloadMirror>,
         preferredId: String,
     ): List<DownloadMirror> {
-        if (preferredId.isBlank()) return mirrors.sortedBy { it.priority }
-        val preferred = mirrors.filter { it.id == preferredId }
-        val rest = mirrors.filter { it.id != preferredId }.sortedBy { it.priority }
-        return preferred + rest
+        return UpdateDownloadPresentation.ordered(mirrors,preferredId)
     }
 
     companion object {
